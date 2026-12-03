@@ -28,7 +28,7 @@
  *                          data-mention (it mentions you), data-whisper (private) and
  *                          data-grouped (one more from the same person, just after)
  *   [data-panes]           the row the window's panes sit in, after the rail: each child is
- *                          a pane (the sidebar, the page, a side panel). Glacier detaches them;
+ *                          a pane (the sidebar, the page, a side panel). Glacier and Liquid detach them;
  *                          the child with .bg-sidebar is the sidebar (Sunset's horizon grid)
  *   [data-slot='card']     a card: one thing's box in a grid or list (Sumi rules it off instead)
  *   [data-backdrop]        an app's own quiet pattern inside a surface (Nocturne's start-page
@@ -150,7 +150,8 @@
     [data-style='panel'],
     [data-style='vesper'],
     [data-style='glacier'],
-    [data-style='sumi']
+    [data-style='sumi'],
+    [data-style='liquid']
   )
   .font-display {
   font-family: var(--font-heading);
@@ -222,7 +223,8 @@
     [data-style='panel'],
     [data-style='vesper'],
     [data-style='glacier'],
-    [data-style='sumi']
+    [data-style='sumi'],
+    [data-style='liquid']
   )
   .uppercase:not(.font-display) {
   font-family: var(--font-code);
@@ -238,15 +240,15 @@
   text-transform: uppercase;
 }
 /* Pills. */
-:scope:is([data-style='sunset'], [data-style='grove'], [data-style='abyss'], [data-style='glacier']) [data-slot='button']:not([data-size^='icon']) {
+:scope:is([data-style='sunset'], [data-style='grove'], [data-style='abyss'], [data-style='glacier'], [data-style='liquid']) [data-slot='button']:not([data-size^='icon']) {
   border-radius: 9999px;
 }
 /* Round avatars. */
-:scope:is([data-style='codex'], [data-style='orbit'], [data-style='sunset'], [data-style='blueprint'], [data-style='abyss'], [data-style='panel'], [data-style='vesper'], [data-style='glacier']) [data-slot='avatar'] {
+:scope:is([data-style='codex'], [data-style='orbit'], [data-style='sunset'], [data-style='blueprint'], [data-style='abyss'], [data-style='panel'], [data-style='vesper'], [data-style='glacier'], [data-style='liquid']) [data-slot='avatar'] {
   border-radius: 9999px;
 }
-/* Status lights: round where they glow, square where nothing is round. */
-:scope:is([data-style='voltage'], [data-style='orbit'], [data-style='sunset'], [data-style='phosphor'], [data-style='abyss']) :is(.led-unread, .led-online) {
+/* Status lights: round where they glow or everything is, square where nothing is round. */
+:scope:is([data-style='voltage'], [data-style='orbit'], [data-style='sunset'], [data-style='phosphor'], [data-style='abyss'], [data-style='liquid']) :is(.led-unread, .led-online) {
   border-radius: 9999px;
 }
 :scope:is([data-style='cartridge'], [data-style='sumi']) :is(.led-unread, .led-online) {
@@ -570,5 +572,62 @@
 /* (A card you can click gets its own fill back while pointed at, as a row's highlight.) */
 :scope[data-style='sumi'] [data-slot='card']:not(:is(a, button, [role='button'], [tabindex]):hover) {
   background-color: transparent;
+}
+
+/* Liquid: clear glass over warm light, after Apple's Liquid Glass. The light (--field) is behind
+   everything and the rail is clear over it. The panes float apart: the page solid, the sidebar
+   glass with a lit rim, bending what's behind it a little (#monospace-lens, the filter
+   components/themes/applyAppearance.ts puts in the page). Only what floats is glass, so what you
+   read is never on the light itself; the page draws nothing, so an app's own pattern shows there.
+   (The glass is the style's material, not an effect: Reduce effects keeps it, without the bending.) */
+:scope[data-style='liquid'] body {
+  background: var(--field) fixed;
+}
+:scope[data-style='liquid'] .bg-rail:not([data-style]) {
+  background-color: transparent;
+}
+:scope[data-style='liquid'] [data-panes] {
+  gap: 8px;
+  padding: 0 8px 8px 0;
+}
+:scope[data-style='liquid'] [data-panes] > * {
+  border-radius: 22px;
+  box-shadow: 0 0 0 1px var(--border), var(--glass-lift);
+}
+:scope[data-style='liquid'] [data-panes] > .bg-sidebar {
+  background-image: var(--glass-sheen);
+  box-shadow: var(--glass-rim), var(--glass-lift);
+  -webkit-backdrop-filter: blur(4px) saturate(1.8);
+  backdrop-filter: blur(4px) saturate(1.8);
+}
+:scope[data-style='liquid']:not([data-effects='reduced']) [data-panes] > .bg-sidebar {
+  backdrop-filter: url(#monospace-lens) blur(1.5px) saturate(1.8) brightness(1.04);
+}
+/* What floats over the window (dialogs, sheets, menus, popovers, lists to pick from): thick glass,
+   so what's behind is a soft blur and never reads through the text. */
+:scope[data-style='liquid']
+  :is(
+    [data-slot='dialog-content'],
+    [data-slot='alert-dialog-content'],
+    [data-slot='sheet-content'],
+    [data-slot='popover-content'],
+    [data-slot='hover-card-content'],
+    [data-slot='select-content'],
+    [data-slot='dropdown-menu-content'],
+    [data-slot='dropdown-menu-sub-content'],
+    [data-slot='context-menu-content'],
+    [data-slot='context-menu-sub-content']
+  ) {
+  background-color: var(--glass-thick);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  backdrop-filter: blur(24px) saturate(1.6);
+  box-shadow: var(--glass-rim), 0 18px 48px rgb(0 0 0 / 0.22);
+}
+:scope[data-style='liquid'] :is([data-slot='dialog-content'], [data-slot='popover-content']) [data-slot='command'] {
+  background-color: transparent;
+}
+/* Solid keys catch the light along their top edge. */
+:scope[data-style='liquid'] [data-slot='button'][data-variant='default'] {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), 0 2px 8px rgb(40 40 20 / 0.18);
 }
 }

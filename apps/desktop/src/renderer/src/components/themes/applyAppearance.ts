@@ -20,5 +20,26 @@ export function applyAppearance(appearance: Appearance, systemDark: boolean, red
   html.dataset.effects = appearance.effects === 'reduced' || reducedMotion ? 'reduced' : 'full';
   // The kinds of surface with their style effects off (touches.css).
   html.dataset.surfaceOff = appearance.plainSurfaces.join(' ');
+  addLens();
   return mode;
+}
+
+/**
+ * The filter Liquid's glass bends what's behind it with (touches.css:
+ * backdrop-filter: url(#monospace-lens)). A filter has to be in the page to
+ * be used, so this puts it there once: a hidden SVG, out of the way of
+ * everything else. Low, smooth noise pushes each point a little out of place,
+ * like looking through water.
+ */
+function addLens() {
+  if (document.getElementById('monospace-lens') || !document.body) return;
+  const holder = document.createElement('div');
+  holder.innerHTML =
+    '<svg aria-hidden="true" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden">' +
+    '<filter id="monospace-lens" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">' +
+    '<feTurbulence type="fractalNoise" baseFrequency="0.008 0.013" numOctaves="2" seed="7" result="noise"/>' +
+    '<feGaussianBlur in="noise" stdDeviation="2.5" result="smooth"/>' +
+    '<feDisplacementMap in="SourceGraphic" in2="smooth" scale="26" xChannelSelector="R" yChannelSelector="G"/>' +
+    '</filter></svg>';
+  document.body.appendChild(holder.firstChild!);
 }

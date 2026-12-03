@@ -27,6 +27,7 @@ export const STYLE_IDS = [
   'vesper',
   'glacier',
   'sumi',
+  'liquid',
 ] as const;
 export type StyleId = (typeof STYLE_IDS)[number];
 
@@ -69,6 +70,7 @@ export const STYLES: readonly SuiteStyle[] = [
   { id: 'vesper', name: 'Vesper', group: 'worlds', blurb: 'Near-black, bone and blood red.', signature: 'dark', window: { light: '#1c1215', dark: '#050405' } },
   { id: 'glacier', name: 'Glacier', group: 'worlds', blurb: 'Frosted glass over an aurora.', signature: 'dark', window: { light: '#d3ebff', dark: '#0b1d3a' } },
   { id: 'sumi', name: 'Sumi', group: 'worlds', blurb: 'Ink on paper, one vermilion seal.', signature: 'light', window: { light: '#e8e2d2', dark: '#0e0e0d' } },
+  { id: 'liquid', name: 'Liquid', group: 'worlds', blurb: 'Clear glass over warm stone and sage.', signature: 'light', window: { light: '#dcd5ca', dark: '#161512' } },
 ];
 
 /** The picker's sections, in order (each lists its styles in STYLES' order: Display, the default, always first). Standard sits with the classic four. */
