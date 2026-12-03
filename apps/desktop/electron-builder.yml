@@ -1,5 +1,5 @@
 # Installers: `npm run dist` (from the repo root). Output goes to apps/desktop/release/<version>/.
-# Code signing / notarization and auto-update publishing aren't set up yet.
+# Windows code signing: win below. macOS signing / notarization and auto-update publishing aren't set up yet.
 appId: com.ballad.desktop
 productName: Ballad
 # Package the Electron that's already installed (at the workspace root) instead of downloading
@@ -24,10 +24,22 @@ extraResources:
   - from: build/icons
     to: icons
     filter: ['*.ico']
+# Windows signing's other half (scripts/sign-windows.mjs): signs the installer's first build, which
+# writes the uninstaller, before it runs (Smart App Control won't start it unsigned), and where the
+# Electron packaged is already signed, takes that off the executable packaging changes.
+afterExtract: ../../scripts/sign-windows.mjs
 win:
   target: nsis
   # Set explicitly: with a build/icons/ folder present, electron-builder doesn't fall back to icon.png.
   icon: build/icons/ballad-dark.ico
+  # Signed with your own certificate (Azure Artifact Signing) where that's set up on this computer:
+  # the app, its libraries, the uninstaller and the installer,
+  # each by scripts/sign-windows.mjs (a copy of the suite repo's; its README, Code Signing).
+  # Where it isn't set up, the build is unsigned, as before.
+  signExts: ['.dll']
+  signtoolOptions:
+    sign: ../../scripts/sign-windows.mjs
+    signingHashAlgorithms: [sha256]
 nsis:
   artifactName: Ballad_Setup.${ext}
   oneClick: false
