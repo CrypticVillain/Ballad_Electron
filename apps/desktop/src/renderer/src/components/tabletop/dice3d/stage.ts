@@ -79,7 +79,9 @@ export class DiceStage {
 
     const pmrem = new PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.7;
+    // Soft reflections: the camera looks straight down at the top faces, and the room's
+    // ceiling lights reflected there at full strength washed out the numbers.
+    this.scene.environmentIntensity = 0.35;
     pmrem.dispose();
     this.scene.add(new HemisphereLight(0xffffff, 0x444444, 0.6));
     // From the top left of the screen (−x, −z), high up: shadows fall to the bottom right.
@@ -105,7 +107,13 @@ export class DiceStage {
     this.camera.lookAt(0, 0, 0);
     this.camera.updateProjectionMatrix();
     this.floor.scale.set(width * 1.2, depth * 1.2, 1);
-    this.light.position.set(-width * 0.25, 40, -depth * 0.35);
+    // Lower and further to the side than straight overhead (about 34° up, from the top
+    // left), so its highlight lands on the dice's sides, not on the top faces that show
+    // the result: the camera looks straight down at those. Its height follows the table's
+    // size, so the angle is the same on any window.
+    const lx = -width * 0.9;
+    const lz = -depth * 0.8;
+    this.light.position.set(lx, Math.hypot(lx, lz) * 0.67, lz);
     const shadow = this.light.shadow.camera;
     Object.assign(shadow, { left: -width * 0.7, right: width * 0.7, top: depth * 0.7, bottom: -depth * 0.7, near: 1, far: 120 });
     shadow.updateProjectionMatrix();
