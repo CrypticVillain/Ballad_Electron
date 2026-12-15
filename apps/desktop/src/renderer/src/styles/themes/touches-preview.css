@@ -495,20 +495,49 @@
   background-color: transparent;
 }
 
-/* The panes come apart: each a rounded sheet of frosted glass, with the aurora between them.
+/* The panes come apart: each a rounded sheet of frosted glass, with the aurora between them and
+   all around them (--panes-inset), so no rounded corner meets the window's edge. A box inside a
+   pane, the same gap in from its edge, is rounded to run with the pane's corner (--inner-corner:
+   the pane's, less the gap); an app that has such a box takes it from here. And no ruled lines
+   cross the aurora: the rail's and the status bar's are clear.
    (The glass is the style's material, not an effect: it stays when a surface's effects are off.) */
-:scope[data-style='glacier'] [data-panes] {
-  gap: 8px;
-  padding: 0 8px 8px 0;
+:scope[data-style='glacier'] {
+  --panes-inset: 8px;
+  --inner-corner: 6px;
 }
-:scope[data-style='glacier'] :is([data-panes] > *, [data-surface]:not([data-panes] *)) {
+:scope[data-style='glacier'] .rail-ink {
+  border-color: transparent;
+}
+:scope[data-style='glacier'] [data-panes] {
+  gap: var(--panes-inset);
+  padding: var(--panes-inset);
+}
+/* (A screen can hold its sidebar and page in a box of its own, a plain div: they're the panes, and
+   the box is only what keeps them together. As one pane, their square corners cut across its round ones.) */
+:scope[data-style='glacier'] :is([data-panes] > *, [data-surface]:not([data-panes] *)),
+:scope[data-style='glacier'] [data-panes] > div:not([data-surface]):has(> :is(aside, main)) > * {
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), 0 8px 24px rgb(0 0 0 / 0.12);
 }
-:scope[data-style='glacier'] [data-panes] > * {
+:scope[data-style='glacier'] [data-panes] > *,
+:scope[data-style='glacier'] [data-panes] > div:not([data-surface]):has(> :is(aside, main)) > * {
   border: 1px solid var(--border);
   border-radius: 14px;
+}
+:scope[data-style='glacier'] [data-panes] > div:not([data-surface]):has(> :is(aside, main)) {
+  gap: var(--panes-inset);
+  border: 0;
+  border-radius: 0;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+/* A toolbar or a desk inside a pane stops at the pane's round corners. (Not where the app says
+   itself what the pane does with what's too big for it: it may scroll.) */
+:scope[data-style='glacier'] [data-panes] > :is(main, aside):not([class*='overflow-']),
+:scope[data-style='glacier'] [data-panes] > div:not([data-surface]):has(> :is(aside, main)) > :is(main, aside):not([class*='overflow-']) {
+  overflow: clip;
 }
 
 /* Deco and Phosphor: icons drawn a little heavier, so they hold up beside thin gold and green ink. */
@@ -548,21 +577,43 @@
 :scope[data-style='liquid'] .bg-rail:not([data-style]) {
   background-color: transparent;
 }
-:scope[data-style='liquid'] [data-panes] {
-  gap: 8px;
-  padding: 0 8px 8px 0;
+/* (The gap around the panes, the corner of a box inside one, and no ruled lines: as Glacier's.) */
+:scope[data-style='liquid'] {
+  --panes-inset: 8px;
+  --inner-corner: 14px;
 }
-:scope[data-style='liquid'] [data-panes] > * {
+:scope[data-style='liquid'] .rail-ink {
+  border-color: transparent;
+}
+:scope[data-style='liquid'] [data-panes] {
+  gap: var(--panes-inset);
+  padding: var(--panes-inset);
+}
+:scope[data-style='liquid'] [data-panes] > *,
+:scope[data-style='liquid'] [data-panes] > div:not([data-surface]):has(> :is(aside, main)) > * {
   border-radius: 22px;
   box-shadow: 0 0 0 1px var(--border), var(--glass-lift);
 }
-:scope[data-style='liquid'] [data-panes] > .bg-sidebar {
+/* (And a box that only keeps a screen's panes together isn't one: as Glacier's.) */
+:scope[data-style='liquid'] [data-panes] > div:not([data-surface]):has(> :is(aside, main)) {
+  gap: var(--panes-inset);
+  border-radius: 0;
+  box-shadow: none;
+}
+/* (What's inside a pane stops at its round corners: as Glacier's.) */
+:scope[data-style='liquid'] [data-panes] > :is(main, aside):not([class*='overflow-']),
+:scope[data-style='liquid'] [data-panes] > div:not([data-surface]):has(> :is(aside, main)) > :is(main, aside):not([class*='overflow-']) {
+  overflow: clip;
+}
+:scope[data-style='liquid'] [data-panes] > .bg-sidebar,
+:scope[data-style='liquid'] [data-panes] > div:not([data-surface]):has(> :is(aside, main)) > .bg-sidebar {
   background-image: var(--glass-sheen);
   box-shadow: var(--glass-rim), var(--glass-lift);
   -webkit-backdrop-filter: blur(4px) saturate(1.8);
   backdrop-filter: blur(4px) saturate(1.8);
 }
-:scope[data-style='liquid']:not([data-effects='reduced']) [data-panes] > .bg-sidebar {
+:scope[data-style='liquid']:not([data-effects='reduced']) [data-panes] > .bg-sidebar,
+:scope[data-style='liquid']:not([data-effects='reduced']) [data-panes] > div:not([data-surface]):has(> :is(aside, main)) > .bg-sidebar {
   backdrop-filter: url(#monospace-lens) blur(1.5px) saturate(1.8) brightness(1.04);
 }
 /* What floats over the window (dialogs, sheets, menus, popovers, lists to pick from): thick glass,
