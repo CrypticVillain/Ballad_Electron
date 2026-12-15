@@ -12,12 +12,26 @@
  * effects included (touches-preview.css, for [data-preview]). Light or dark is
  * the preview's own, so either can be seen without changing the app's.
  *
+ * Its text is English unless the app passes `translate`, which is asked for
+ * every piece it shows (the styles' names and blurbs among them), "{0}"
+ * standing for what changes.
+ *
  * The source is the suite repo's themes/ folder (Monospace-Suite_Electron);
  * the copies in the apps are written by `npm run themes` there. Don't edit a copy.
  */
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { SURFACES, TEXT_FONTS, THEME_MODES, type Appearance, type SurfaceKind } from '../../../../shared/themes/appearance';
 import { DEFAULT_STYLE, STYLES, STYLE_SECTIONS, suiteStyle, type StyleId, type SuiteStyle } from '../../../../shared/themes/styles';
+
+/** An app's way to show text in its own language: the English, with "{0}", "{1}"… for what changes. */
+export type Translate = (english: string, args?: unknown[]) => string;
+/** English, its blanks filled in. */
+const english: Translate = (text, args) => (args ? text.replace(/\{(\d+)\}/g, (all, i: string) => (args[Number(i)] === undefined ? all : String(args[Number(i)]))) : text);
+/** A sentence with a part in it shown apart (bold, say): the text before "{0}" and after it. */
+const around = (text: string) => {
+  const at = text.indexOf('{0}');
+  return at < 0 ? [text, ''] : [text.slice(0, at), text.slice(at + 3)];
+};
 
 const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
 
@@ -60,7 +74,7 @@ function Segments<T extends string>({ label, value, options, onPick, small }: { 
  * the apps give touches.css (.rail-ink, data-panes, data-surface, .font-display,
  * .uppercase, data-slot), so it shows what the style does to them.
  */
-export function StylePreview({ style, mode, text, effects, plainSurfaces = [], className }: { style: StyleId; mode: 'light' | 'dark'; text: Appearance['text']; effects: Appearance['effects']; plainSurfaces?: SurfaceKind[]; className?: string }) {
+export function StylePreview({ style, mode, text, effects, plainSurfaces = [], className, translate: t = english }: { style: StyleId; mode: 'light' | 'dark'; text: Appearance['text']; effects: Appearance['effects']; plainSurfaces?: SurfaceKind[]; className?: string; translate?: Translate }) {
   const label = 'uppercase font-mono text-[9.5px] tracking-[var(--label-tracking)] text-muted-foreground';
   return (
     <div
@@ -82,29 +96,29 @@ export function StylePreview({ style, mode, text, effects, plainSurfaces = [], c
         <div data-panes="" className="flex min-w-0 flex-1">
           {/* Left out when the preview is narrow, so the page keeps its room. */}
           <div className="hidden w-[136px] shrink-0 flex-col gap-0.5 rounded-tl-[var(--radius)] @min-[380px]/preview:flex border-r border-sidebar-border bg-sidebar px-2 py-2.5 text-[12px] text-sidebar-foreground">
-            <span className={cx(label, 'px-1.5 pb-1')}>Chapters</span>
-            <span className="truncate rounded-[calc(var(--radius)-2px)] bg-sidebar-accent px-1.5 py-1 font-medium text-sidebar-accent-foreground">Low Water</span>
+            <span className={cx(label, 'px-1.5 pb-1')}>{t('Chapters')}</span>
+            <span className="truncate rounded-[calc(var(--radius)-2px)] bg-sidebar-accent px-1.5 py-1 font-medium text-sidebar-accent-foreground">{t('Low Water')}</span>
             <span className="flex items-center gap-1.5 px-1.5 py-1">
-              <span className="truncate">The Lamp</span>
+              <span className="truncate">{t('The Lamp')}</span>
               <span className="led-unread ml-auto grid h-4 min-w-4 place-items-center rounded-full bg-unread px-1 font-mono text-[9px] font-bold text-unread-foreground">2</span>
             </span>
-            <span className="truncate px-1.5 py-1">What It Uncovered</span>
+            <span className="truncate px-1.5 py-1">{t('What It Uncovered')}</span>
           </div>
           <div data-surface="page" className="flex min-w-0 flex-1 flex-col gap-1.5 bg-background px-4 py-3">
             {/* A short window gets a shorter preview: the label goes and the text keeps one line. */}
-            <span className={cx(label, '[@media(max-height:720px)]:hidden')}>Chapter one</span>
-            <span className="font-display truncate text-[24px] leading-tight">Low Water</span>
+            <span className={cx(label, '[@media(max-height:720px)]:hidden')}>{t('Chapter one')}</span>
+            <span className="font-display truncate text-[24px] leading-tight">{t('Low Water')}</span>
             <p className="line-clamp-2 text-[12.5px] [@media(max-height:720px)]:line-clamp-1 leading-snug text-muted-foreground">
-              The tide went out further than anyone alive had seen, and it did not come back. By noon the harbor was a field of wet glass.
+              {t('The tide went out further than anyone alive had seen, and it did not come back. By noon the harbor was a field of wet glass.')}
             </p>
             <div className="mt-auto flex items-center gap-2">
               <span data-slot="button" data-variant="default" data-size="sm" className="inline-flex h-7 items-center rounded-md bg-primary px-3 text-xs font-medium whitespace-nowrap text-primary-foreground">
-                Save
+                {t('Save')}
               </span>
               <span data-slot="button" data-variant="outline" data-size="sm" className="inline-flex h-7 items-center rounded-md border border-input bg-background px-3 text-xs font-medium whitespace-nowrap">
-                Share
+                {t('Share')}
               </span>
-              <span className="truncate text-xs text-link underline underline-offset-2">Notes</span>
+              <span className="truncate text-xs text-link underline underline-offset-2">{t('Notes')}</span>
               <span data-slot="avatar" className="ml-auto grid size-6 shrink-0 place-items-center rounded-md bg-avatar-1 text-[10px] font-semibold text-avatar-foreground">
                 W
               </span>
@@ -114,20 +128,20 @@ export function StylePreview({ style, mode, text, effects, plainSurfaces = [], c
       </div>
       <div className="rail-ink flex h-6 shrink-0 items-center gap-2 bg-rail px-3 font-mono text-[10px] whitespace-nowrap text-muted-foreground">
         <span className="led-online size-1.5 shrink-0 rounded-full bg-online" />
-        <span>Saved</span>
-        <span>· 412 words</span>
-        <span className="ml-auto">Ctrl K Search</span>
+        <span>{t('Saved')}</span>
+        <span>{t('· {0} words', [412])}</span>
+        <span className="ml-auto">{t('Ctrl K Search')}</span>
       </div>
     </div>
   );
 }
 
-function StyleTile({ style, picked, onPick, onPoint }: { style: SuiteStyle; picked: boolean; onPick: () => void; onPoint: (on: boolean) => void }) {
+function StyleTile({ style, picked, onPick, onPoint, t }: { style: SuiteStyle; picked: boolean; onPick: () => void; onPoint: (on: boolean) => void; t: Translate }) {
   return (
     <button
       type="button"
       aria-pressed={picked}
-      title={style.blurb}
+      title={t(style.blurb)}
       onClick={onPick}
       onMouseEnter={() => onPoint(true)}
       onFocus={() => onPoint(true)}
@@ -150,9 +164,9 @@ function StyleTile({ style, picked, onPick, onPoint }: { style: SuiteStyle; pick
           </span>
         </span>
       </span>
-      <span className="truncate px-0.5 text-xs leading-tight font-semibold">{style.name}</span>
+      <span className="truncate px-0.5 text-xs leading-tight font-semibold">{t(style.name)}</span>
       {/* Marked on the picture, so the name keeps its room in a narrow tile. */}
-      {style.id === DEFAULT_STYLE && <span className="absolute top-0.5 right-0.5 rounded-sm border border-border bg-card px-1 text-[9px] leading-[14px] font-medium text-muted-foreground">Default</span>}
+      {style.id === DEFAULT_STYLE && <span className="absolute top-0.5 right-0.5 rounded-sm border border-border bg-card px-1 text-[9px] leading-[14px] font-medium text-muted-foreground">{t('Default')}</span>}
     </button>
   );
 }
@@ -171,9 +185,11 @@ export interface AppearancePanelProps {
   /** More controls for this app, after the shared ones (the setup's app icon). */
   children?: ReactNode;
   className?: string;
+  /** The panel's text in the app's language (English without it). */
+  translate?: Translate;
 }
 
-export function AppearancePanel({ value, onChange, onApplyAll, applyAllNote, surfaces, paper, children, className }: AppearancePanelProps) {
+export function AppearancePanel({ value, onChange, onApplyAll, applyAllNote, surfaces, paper, children, className, translate: t = english }: AppearancePanelProps) {
   const current = suiteStyle(value.style);
   // The style the preview shows: the one pointed at, else the one in use.
   const [pointed, setPointed] = useState<StyleId | null>(null);
@@ -191,31 +207,31 @@ export function AppearancePanel({ value, onChange, onApplyAll, applyAllNote, sur
       <div className="flex flex-col gap-5">
         <div className="sticky top-0 z-10 -mt-1 flex flex-col gap-2 bg-background pt-1 pb-1">
           <div className="flex items-center justify-between gap-3">
-            <span className={LABEL}>Preview</span>
+            <span className={LABEL}>{t('Preview')}</span>
             <Segments
               small
-              label="Preview in"
+              label={t('Preview in')}
               value={mode}
               options={[
-                { id: 'light', name: 'Light' },
-                { id: 'dark', name: 'Dark' },
+                { id: 'light', name: t('Light') },
+                { id: 'dark', name: t('Dark') },
               ]}
               onPick={setPreviewMode}
             />
           </div>
-          <StylePreview style={shown.id} mode={mode} text={value.text} effects={value.effects} plainSurfaces={value.plainSurfaces} />
+          <StylePreview style={shown.id} mode={mode} text={value.text} effects={value.effects} plainSurfaces={value.plainSurfaces} translate={t} />
           <p className="min-h-[2lh] text-xs leading-snug text-muted-foreground" aria-live="polite">
-            <span className="font-semibold text-foreground">{shown.name}</span>
-            {shown.id === value.style ? ' · in use. ' : ' · click to use it. '}
-            {shown.blurb}
-            {shown.signature && ` Drawn around ${shown.signature} mode; both work.`}
+            <span className="font-semibold text-foreground">{t(shown.name)}</span>
+            {shown.id === value.style ? t(' · in use. ') : t(' · click to use it. ')}
+            {t(shown.blurb)}
+            {shown.signature && (shown.signature === 'dark' ? t(' Drawn around dark mode; both work.') : t(' Drawn around light mode; both work.'))}
           </p>
         </div>
 
         <div className="flex flex-col gap-3" onMouseLeave={() => setPointed(null)}>
           {STYLE_SECTIONS.map((section) => (
             <div key={section.name} className="flex flex-col gap-2">
-              <span className={LABEL}>{section.name}</span>
+              <span className={LABEL}>{t(section.name)}</span>
               <div className="grid grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-2">
                 {STYLES.filter((s) => section.groups.includes(s.group)).map((s) => (
                   <StyleTile
@@ -224,35 +240,40 @@ export function AppearancePanel({ value, onChange, onApplyAll, applyAllNote, sur
                     picked={s.id === value.style}
                     onPick={() => onChange({ style: s.id })}
                     onPoint={(on) => setPointed((was) => (on ? s.id : was === s.id ? null : was))}
+                    t={t}
                   />
                 ))}
               </div>
             </div>
           ))}
           <p className="text-xs leading-snug text-muted-foreground">
-            Point at a style to preview it above. <span className="font-semibold text-foreground">{current.name}</span> is in use.
+            {t('Point at a style to preview it above.')} {around(t('{0} is in use.'))[0]}
+            <span className="font-semibold text-foreground">{t(current.name)}</span>
+            {around(t('{0} is in use.'))[1]}
           </p>
         </div>
 
         <div className="@container/settings">
           <div className="grid grid-cols-1 gap-x-6 gap-y-5 @min-[460px]/settings:grid-cols-2">
             <div className="flex flex-col gap-2">
-              <span className={LABEL}>Theme</span>
+              <span className={LABEL}>{t('Theme')}</span>
               <Segments
-                label="Theme"
+                label={t('Theme')}
                 value={value.theme}
-                options={THEME_MODES}
+                options={THEME_MODES.map((m) => ({ ...m, name: t(m.name) }))}
                 onPick={(theme) => {
                   setPreviewMode(null);
                   onChange({ theme });
                 }}
               />
-              <span className="text-xs leading-snug text-muted-foreground">Match Windows follows your light or dark mode, and changes when it does.</span>
+              <span className="text-xs leading-snug text-muted-foreground">{t('Match Windows follows your light or dark mode, and changes when it does.')}</span>
             </div>
             <div className="flex flex-col gap-2">
-              <span className={LABEL}>Text font</span>
-              <Segments label="Text font" value={value.text} options={TEXT_FONTS} onPick={(text) => onChange({ text })} />
-              <span className="text-xs leading-snug text-muted-foreground">{TEXT_FONTS.find((t) => t.id === value.text)!.blurb} Plain is Inter Tight.</span>
+              <span className={LABEL}>{t('Text font')}</span>
+              <Segments label={t('Text font')} value={value.text} options={TEXT_FONTS.map((f) => ({ ...f, name: t(f.name) }))} onPick={(text) => onChange({ text })} />
+              <span className="text-xs leading-snug text-muted-foreground">
+                {t(TEXT_FONTS.find((f) => f.id === value.text)!.blurb)} {t('Plain is Inter Tight.')}
+              </span>
             </div>
             <label className="flex cursor-pointer items-start gap-2.5">
               <input
@@ -262,8 +283,8 @@ export function AppearancePanel({ value, onChange, onApplyAll, applyAllNote, sur
                 className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]"
               />
               <span className="flex flex-col gap-0.5">
-                <span className="text-[13px] font-medium">Reduce effects</span>
-                <span className="text-xs leading-snug text-muted-foreground">No scanlines, grain, glow or blinking. Always on when Windows has animations off.</span>
+                <span className="text-[13px] font-medium">{t('Reduce effects')}</span>
+                <span className="text-xs leading-snug text-muted-foreground">{t('No scanlines, grain, glow or blinking. Always on when Windows has animations off.')}</span>
               </span>
             </label>
             {children}
@@ -273,7 +294,7 @@ export function AppearancePanel({ value, onChange, onApplyAll, applyAllNote, sur
         {/* One switch per kind of working surface: on, a surface wears the style's effects (its
             pattern, grain, scanlines, glow); off, just its colors. Paper is never styled. */}
         <div className="flex flex-col gap-2">
-          <span className={LABEL}>Style effects on</span>
+          <span className={LABEL}>{t('Style effects on')}</span>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-x-6 gap-y-2.5">
             {SURFACES.filter((k) => !surfaces || surfaces.includes(k.id)).map((k) => {
               const on = !value.plainSurfaces.includes(k.id);
@@ -288,15 +309,16 @@ export function AppearancePanel({ value, onChange, onApplyAll, applyAllNote, sur
                     className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]"
                   />
                   <span className="flex flex-col gap-0.5">
-                    <span className="text-[13px] font-medium">{k.name}</span>
-                    <span className="text-xs leading-snug text-muted-foreground">{k.blurb}</span>
+                    <span className="text-[13px] font-medium">{t(k.name)}</span>
+                    <span className="text-xs leading-snug text-muted-foreground">{t(k.blurb)}</span>
                   </span>
                 </label>
               );
             })}
           </div>
           <span className="text-xs leading-snug text-muted-foreground">
-            Effects are a style’s patterns, grain, scanlines and glow; a surface without them keeps the style’s colors.{paper && <> {paper}</>}
+            {t('Effects are a style’s patterns, grain, scanlines and glow; a surface without them keeps the style’s colors.')}
+            {paper && <> {paper}</>}
           </span>
         </div>
 
@@ -309,10 +331,10 @@ export function AppearancePanel({ value, onChange, onApplyAll, applyAllNote, sur
               onClick={onApplyAll}
               className={cx('h-9 rounded-md border border-input bg-background px-4 text-sm font-medium whitespace-nowrap hover:bg-accent hover:text-accent-foreground', FOCUS)}
             >
-              Apply to all Monospace apps
+              {t('Apply to all Monospace apps')}
             </button>
             <span className="text-xs leading-snug text-muted-foreground" aria-live="polite">
-              {applyAllNote ?? 'Every Monospace app takes this look, open or not. Each can still be changed on its own afterward.'}
+              {applyAllNote ?? t('Every Monospace app takes this look, open or not. Each can still be changed on its own afterward.')}
             </span>
           </div>
         )}
