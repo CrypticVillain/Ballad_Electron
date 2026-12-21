@@ -6,12 +6,15 @@ import { RulesText } from '@/components/tabletop/RulesText';
 import { Label } from '@/components/shared/bits';
 import { AREA } from '@/components/shared/Field';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { updateRecord } from '@/lib/actions';
-import { classOf, featuresAt, mergeFeatures, refreshFeatures, slotsAt, spellCounts, toFeature, type Trait } from '@/lib/compendium/classes';
+import { CLASSES, classOf, featuresAt, mergeFeatures, refreshFeatures, slotsAt, spellCounts, toFeature, type Trait } from '@/lib/compendium/classes';
+import { addProficiencies, blockedBy, castingAbility, changeClasses, multiclassProficiencies, prerequisiteText, settleFeatures, spellListOf } from '@/lib/compendium/multiclass';
+import { classesOf, classLine, isMulticlass } from '@/lib/multiclass';
 import { ABILITY_NAME, actionKind, averageLevelHp, improve, modifier, proficiencyBonus, signed, usesFromText } from '@/lib/tabletop';
-import { ABILITIES, newId, type Ability, type Feature, type PlayerCharacter } from '@/lib/model';
+import { ABILITIES, newId, type Ability, type ClassEntry, type Feature, type PlayerCharacter } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { SpellPicker } from './CharacterCreator';
 
@@ -22,65 +25,150 @@ import { SpellPicker } from './CharacterCreator';
  * or a feat when the level brings one, and new spells and slots. A class from
  * the SRD fills it all in; any other class gets the same steps to fill by
  * hand. "Just Change The Number" skips it all.
+ *
+ * Add Another Class (or, for a multiclass character, the first step) picks
+ * the class the level goes in: one they have, or a new one, which the SRD's
+ * multiclassing rules apply to (lib/compendium/multiclass.ts): its
+ * prerequisites (a table can ignore them), its few proficiencies, its 1st-level
+ * features. Subclasses, improvements and spells go by the level in that class.
  */
-type Step = 'hp' | 'subclass' | 'features' | 'asi' | 'spells' | 'review';
-const STEP_LABEL: Record<Step, string> = { hp: 'Hit Points', subclass: 'Subclass', features: 'Features', asi: 'Ability Scores', spells: 'Spells', review: 'Review' };
+type Step = 'class' | 'hp' | 'subclass' | 'proficiencies' | 'features' | 'asi' | 'spells' | 'review';
+const STEP_LABEL: Record<Step, string> = { class: 'Class', hp: 'Hit Points', subclass: 'Subclass', proficiencies: 'Proficiencies', features: 'Features', asi: 'Ability Scores', spells: 'Spells', review: 'Review' };
 const ASI_LEVELS = [4, 8, 12, 16, 19];
 
+/** The level goes in a class they have, one of the SRD's they take up, or another class they name. */
+type Target = { kind: 'advance'; index: number } | { kind: 'join'; id: string } | { kind: 'other' };
+
 export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: () => void }) {
-  const cls = classOf(pc);
+  const classes = classesOf(pc);
+  const multi = isMulticlass(pc);
+  const [choosing, setChoosing] = useState(multi);
+  const [target, setTarget] = useState<Target>({ kind: 'advance', index: 0 });
+  const [otherName, setOtherName] = useState('');
+  const [ignore, setIgnore] = useState(false);
+  const joining = target.kind !== 'advance';
+  const joined = target.kind === 'join' ? CLASSES.find((c) => c.id === target.id) : undefined;
+  const entry: ClassEntry =
+    target.kind === 'advance' ? classes[target.index]! : target.kind === 'join' ? { className: joined!.name, classId: joined!.id, subclass: '', level: 0, hitDie: joined!.hitDie } : { className: otherName.trim(), subclass: '', level: 0 };
+  // A class named by hand is the table's own, even if it shares a name with one of the SRD's.
+  const cls = target.kind === 'other' ? undefined : target.kind === 'join' ? joined : classOf(entry);
   const level = Math.min(20, pc.level + 1);
-  const row = cls?.levels[level - 1];
-  const [hitDie, setHitDie] = useState(pc.hitDie ?? cls?.hitDie ?? 8);
+  const classLevel = entry.level + 1;
+  const row = cls?.levels[classLevel - 1];
+  const [hitDie, setHitDie] = useState(entry.hitDie ?? cls?.hitDie ?? 8);
   const [hp, setHp] = useState<{ how: 'average' | 'roll'; value: number }>({ how: 'average', value: averageLevelHp(hitDie, pc.abilities.con) });
   const [subclass, setSubclass] = useState<{ srd: boolean; name: string }>({ srd: Boolean(cls?.subclass), name: cls?.subclass?.name ?? '' });
-  const getsSubclass = Boolean(cls?.subclass && level === cls.subclass.level && !pc.subclass);
-  const hasSubclass = Boolean(cls?.subclass && level >= cls.subclass.level && (pc.subclassId === cls.subclass.id || (getsSubclass && subclass.srd) || pc.subclass === cls.subclass.name));
-  const gained = cls ? featuresAt(cls, level, hasSubclass) : [];
+  const getsSubclass = Boolean(cls?.subclass && classLevel === cls.subclass.level && !entry.subclass);
+  const hasSubclass = Boolean(cls?.subclass && classLevel >= cls.subclass.level && (entry.subclassId === cls.subclass.id || (getsSubclass && subclass.srd) || entry.subclass === cls.subclass.name));
+  // What another of their classes gave already (Extra Attack, Unarmored Defense) isn't gained twice.
+  const others = classes.filter((_, i) => !(target.kind === 'advance' && i === target.index));
+  const settled = settleFeatures(pc.traits ?? [], cls ? featuresAt(cls, classLevel, hasSubclass) : [], others);
+  const gained = settled.gained;
   const [skip, setSkip] = useState<string[]>([]);
   const [custom, setCustom] = useState<Trait>({ name: '', text: '' });
-  const asi = cls ? Boolean(row?.asi) : ASI_LEVELS.includes(level);
+  const asi = cls ? Boolean(row?.asi) : ASI_LEVELS.includes(classLevel);
   const [asiMode, setAsiMode] = useState<'two' | 'one' | 'feat'>('two');
   const [picks, setPicks] = useState<Ability[]>([]);
   const [feat, setFeat] = useState<Trait>({ name: '', text: '' });
   const scores = asi && asiMode !== 'feat' ? improve(pc.abilities, asiMode === 'one' ? picks.slice(0, 1).flatMap((a) => [a, a]) : picks.slice(0, 2)) : pc.abilities;
-  const before = spellCounts(cls, pc.level, pc.abilities);
-  const after = spellCounts(cls, level, scores);
+  const before = spellCounts(cls, entry.level, pc.abilities);
+  const after = spellCounts(cls, classLevel, scores);
   const newCantrips = Math.max(0, after.cantrips - before.cantrips);
   const newSpells = after.prepared ? Math.max(0, after.spells - before.spells) : Math.max(0, after.spells - before.spells);
   const [spells, setSpells] = useState<{ name: string; level: number }[]>([]);
   const casts = Boolean(cls?.spellcasting && (after.maxLevel > 0 || after.cantrips > 0));
-  const steps: Step[] = ['hp', ...(getsSubclass ? (['subclass'] as Step[]) : []), 'features', ...(asi ? (['asi'] as Step[]) : []), ...(casts ? (['spells'] as Step[]) : []), 'review'];
-  const [step, setStep] = useState<Step>('hp');
+  // A new class's proficiencies: the few it gives to someone joining it, and a skill to pick (a bard's, ranger's or rogue's).
+  const gives = joined ? multiclassProficiencies(joined) : { proficiencies: [], skills: [] };
+  const [skill, setSkill] = useState<string | null>(null);
+  const [instrument, setInstrument] = useState('');
+  const skillChoices = gives.skills.filter((k) => !pc.skills.includes(k));
+  const proficiencies = joined ? addProficiencies(pc.proficiencies ?? '', joined).replace('One Musical Instrument', instrument.trim() || 'One Musical Instrument') : (pc.proficiencies ?? '');
+  const addedProficiencies = proficiencies.slice((pc.proficiencies ?? '').trimEnd().length).trim();
+  const next: ClassEntry[] =
+    target.kind === 'advance'
+      ? classes.map((c, i) => (i === target.index ? { ...c, level: classLevel, hitDie, ...(getsSubclass ? { subclass: subclass.name.trim(), subclassId: subclass.srd ? cls!.subclass!.id : undefined } : {}) } : c))
+      : [...classes, { ...entry, level: 1, hitDie, ...(getsSubclass ? { subclass: subclass.name.trim(), subclassId: subclass.srd ? cls!.subclass!.id : undefined } : {}) }];
+  // One class before and after: the sheet changes just as it always has.
+  const single = !multi && !joining;
+  const multiSlots = single ? null : changeClasses(pc, next);
+  const steps: Step[] = [
+    ...(choosing ? (['class'] as Step[]) : []),
+    'hp',
+    ...(getsSubclass ? (['subclass'] as Step[]) : []),
+    ...(joined && (gives.proficiencies.length || skillChoices.length) ? (['proficiencies'] as Step[]) : []),
+    'features',
+    ...(asi ? (['asi'] as Step[]) : []),
+    ...(casts ? (['spells'] as Step[]) : []),
+    'review',
+  ];
+  const [step, setStep] = useState<Step>(choosing ? 'class' : 'hp');
   const at = steps.indexOf(step);
   const conChange = modifier(scores.con) - modifier(pc.abilities.con);
   const hpGain = Math.max(1, hp.value) + conChange * level;
+  const ready = target.kind !== 'other' || Boolean(otherName.trim());
+
+  /** The level goes in another class: the steps start over for it. */
+  const pick = (t: Target) => {
+    const was = t.kind === 'advance' ? classes[t.index]! : undefined;
+    const c = t.kind === 'join' ? CLASSES.find((x) => x.id === t.id) : t.kind === 'advance' ? classOf(was!) : undefined;
+    const die = was?.hitDie ?? c?.hitDie ?? 8;
+    setTarget(t);
+    setHitDie(die);
+    setHp({ how: 'average', value: averageLevelHp(die, pc.abilities.con) });
+    setSubclass({ srd: Boolean(c?.subclass), name: c?.subclass?.name ?? '' });
+    setSkip([]);
+    setCustom({ name: '', text: '' });
+    setPicks([]);
+    setSpells([]);
+    setSkill(null);
+  };
+  const addAnother = () => {
+    setChoosing(true);
+    setStep('class');
+  };
 
   const apply = () => {
     const kept = gained.filter((g) => !skip.includes(g.trait.name));
     const added: Feature[] = [
-      ...kept.map(({ trait, source }) => toFeature(trait, source, cls, level, scores)),
-      ...(!cls && custom.name.trim() ? [{ id: newId(), name: custom.name.trim(), source: 'Class', text: custom.text, uses: usesFromText(custom.text), action: actionKind(custom.text) } as Feature] : []),
+      ...kept.map(({ trait, source }) => toFeature(trait, source, cls, classLevel, scores)),
+      ...(!cls && custom.name.trim() ? [{ id: newId(), name: custom.name.trim(), source: single ? 'Class' : entry.className || 'Class', text: custom.text, uses: usesFromText(custom.text), action: actionKind(custom.text) } as Feature] : []),
       ...(asi && asiMode === 'feat' && feat.name.trim() ? [{ id: newId(), name: feat.name.trim(), source: 'Feat', text: feat.text, uses: usesFromText(feat.text), action: actionKind(feat.text) } as Feature] : []),
     ];
-    const prior = { level: pc.level, hp: pc.hp, abilities: pc.abilities, traits: pc.traits, slots: pc.slots, spells: pc.spells, subclass: pc.subclass, subclassId: pc.subclassId, hitDie: pc.hitDie };
-    updateRecord('pcs', pc.id, {
-      level,
-      hp: { ...pc.hp, max: pc.hp.max + hpGain, current: pc.hp.current + hpGain },
-      abilities: scores,
-      traits: mergeFeatures(refreshFeatures(pc.traits ?? [], cls, level, scores), added),
-      slots: cls ? slotsAt(cls, level, pc.slots) : pc.slots,
-      spells: [...pc.spells, ...spells.filter((s) => !pc.spells.some((p) => p.name.toLowerCase() === s.name.toLowerCase())).map((s) => ({ ...s, prepared: true }))],
-      hitDie,
-      ...(getsSubclass ? { subclass: subclass.name.trim(), subclassId: subclass.srd ? cls!.subclass!.id : undefined } : {}),
-    });
+    const traits = (pc.traits ?? []).filter((f) => !settled.replaced.includes(f.id));
+    const learned = spells.map((s) => ({ ...s, prepared: true, className: entry.className }));
+    const known = (s: { name: string }) => pc.spells.some((p) => p.name.toLowerCase() === s.name.toLowerCase() && (single || (p.className ?? classes[0]!.className) === entry.className));
+    // Taking up a second class: the spells they have are the first one's (so each is cast with its own ability).
+    const theirs = !multi && joining && (castingAbility(classes[0]!) || pc.spellcasting) ? pc.spells.map((s) => (s.className ? s : { ...s, className: classes[0]!.className })) : pc.spells;
+    const changes: Partial<PlayerCharacter> = single
+      ? {
+          level,
+          hp: { ...pc.hp, max: pc.hp.max + hpGain, current: pc.hp.current + hpGain },
+          abilities: scores,
+          traits: mergeFeatures(refreshFeatures(traits, next, scores), added),
+          slots: cls ? slotsAt(cls, level, pc.slots) : pc.slots,
+          spells: [...pc.spells, ...learned.filter((s) => !known(s))],
+          hitDie,
+          ...(getsSubclass ? { subclass: subclass.name.trim(), subclassId: subclass.srd ? cls!.subclass!.id : undefined } : {}),
+        }
+      : {
+          ...multiSlots,
+          hp: { ...pc.hp, max: pc.hp.max + hpGain, current: pc.hp.current + hpGain },
+          abilities: scores,
+          traits: mergeFeatures(refreshFeatures(traits, next, scores), added),
+          spells: [...theirs, ...learned.filter((s) => !known(s))],
+          ...(joined ? { proficiencies, ...(skill ? { skills: [...pc.skills, skill] } : {}) } : {}),
+        };
+    const prior = Object.fromEntries(Object.keys(changes).map((k) => [k, pc[k as keyof PlayerCharacter]])) as Partial<PlayerCharacter>;
+    updateRecord('pcs', pc.id, changes);
     toast(`Level ${level}!`, { description: `${pc.name || 'Your character'} gained ${hpGain} hit points${added.length ? ` and ${added.length} ${added.length === 1 ? 'feature' : 'features'}` : ''}.`, action: { label: 'Undo', onClick: () => updateRecord('pcs', pc.id, prior) } });
     onClose();
   };
 
   const justNumber = () => {
-    updateRecord('pcs', pc.id, { level });
-    toast(`Level ${level}`, { description: 'Only the number changed: update the rest on the sheet.', action: { label: 'Undo', onClick: () => updateRecord('pcs', pc.id, { level: pc.level }) } });
+    const changes = single ? { level } : changeClasses(pc, next);
+    const prior = Object.fromEntries(Object.keys(changes).map((k) => [k, pc[k as keyof PlayerCharacter]])) as Partial<PlayerCharacter>;
+    updateRecord('pcs', pc.id, changes);
+    toast(`Level ${level}`, { description: 'Only the number changed: update the rest on the sheet.', action: { label: 'Undo', onClick: () => updateRecord('pcs', pc.id, prior) } });
     onClose();
   };
 
@@ -92,13 +180,25 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
             <div className="flex flex-col gap-1">
               <DialogTitle className="font-display text-[28px] leading-none font-black uppercase">Level {level}</DialogTitle>
               <DialogDescription>
-                {pc.name || 'Your character'}, {cls?.name ?? pc.className ?? 'adventurer'} {pc.level} → {level}. Proficiency {signed(proficiencyBonus(level))}
+                {single
+                  ? `${pc.name || 'Your character'}, ${cls?.name ?? pc.className ?? 'adventurer'} ${pc.level} → ${level}.`
+                  : joining
+                    ? `${pc.name || 'Your character'} takes up ${entry.className || 'a new class'} (level ${level} in all).`
+                    : `${pc.name || 'Your character'}, ${entry.className} ${entry.level} → ${classLevel} (level ${level} in all).`}{' '}
+                Proficiency {signed(proficiencyBonus(level))}
                 {proficiencyBonus(level) > proficiencyBonus(pc.level) && ' (up one)'}.
               </DialogDescription>
             </div>
-            <Button variant="outline" size="sm" className="shrink-0 rounded-full font-mono text-xs tracking-[0.08em] uppercase" onClick={justNumber}>
-              <SkipForwardIcon /> Just Change The Number
-            </Button>
+            <span className="flex shrink-0 flex-col items-end gap-1.5">
+              <Button variant="outline" size="sm" className="rounded-full font-mono text-xs tracking-[0.08em] uppercase" disabled={!ready} onClick={justNumber}>
+                <SkipForwardIcon /> Just Change The Number
+              </Button>
+              {!choosing && (
+                <Button variant="ghost" size="sm" className="rounded-full font-mono text-xs tracking-[0.08em] uppercase" onClick={addAnother}>
+                  Add Another Class
+                </Button>
+              )}
+            </span>
           </div>
           <nav aria-label="Steps" className="flex flex-wrap gap-1">
             {steps.map((s, i) => (
@@ -111,9 +211,79 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          {step === 'class' && (
+            <div className="flex flex-col gap-4">
+              <p className="text-[14px] text-muted-foreground">Go up a level in a class they have, or take up a new one. A new class needs a 13 in its key abilities, and so does each class they have.</p>
+              <div role="group" aria-label="Classes they have" className="grid grid-cols-2 gap-2">
+                {classes.map((c, i) => (
+                  <Option key={i} on={target.kind === 'advance' && target.index === i} onClick={() => pick({ kind: 'advance', index: i })} title={`${c.className || 'Their Class'} ${c.level} → ${c.level + 1}`}>
+                    {c.subclass || 'Level up in it'}
+                  </Option>
+                ))}
+              </div>
+              <Label>Take Up A New Class</Label>
+              {(() => {
+                const leaving = blockedBy(classes, undefined, pc.abilities);
+                return (
+                  leaving.length > 0 &&
+                  !ignore && (
+                    <p role="note" className="text-[13px] text-destructive">
+                      To take up another class they need {leaving.map((c) => `${prerequisiteText(c)} (for ${c.name})`).join(', ')}.
+                    </p>
+                  )
+                );
+              })()}
+              <div role="group" aria-label="New classes" className="grid grid-cols-3 gap-2">
+                {CLASSES.filter((c) => !classes.some((have) => classOf(have)?.id === c.id)).map((c) => {
+                  const blocked = blockedBy(classes, c, pc.abilities).length > 0 && !ignore;
+                  return (
+                    <Option key={c.id} on={target.kind === 'join' && target.id === c.id} disabled={blocked} onClick={() => pick({ kind: 'join', id: c.id })} title={c.name}>
+                      Needs {prerequisiteText(c)}
+                    </Option>
+                  );
+                })}
+                <Option on={target.kind === 'other'} onClick={() => pick({ kind: 'other' })} title="Something Else">
+                  <input aria-label="Class name" value={otherName} placeholder="Name it" onClick={(e) => e.stopPropagation()} onFocus={() => target.kind !== 'other' && pick({ kind: 'other' })} onChange={(e) => setOtherName(e.target.value)} className="w-full bg-transparent text-[13px] text-foreground outline-none" />
+                </Option>
+              </div>
+              <label className="flex items-center gap-2 text-[13px]">
+                <Checkbox
+                  checked={ignore}
+                  onCheckedChange={(v) => {
+                    setIgnore(v === true);
+                    if (v !== true && target.kind === 'join' && blockedBy(classes, joined, pc.abilities).length) pick({ kind: 'advance', index: 0 });
+                  }}
+                />
+                Ignore the ability score prerequisites (our table doesn’t use them)
+              </label>
+            </div>
+          )}
+
+          {step === 'proficiencies' && joined && (
+            <div className="flex flex-col gap-4">
+              <p className="text-[14px] text-muted-foreground">{joined.name} as another class trains them in less than starting in it: {gives.proficiencies.length ? gives.proficiencies.join(', ') : 'nothing new'}{gives.skills.length ? ', and one skill' : ''}. No new saving throws.</p>
+              {gives.proficiencies.includes('One Musical Instrument') && (
+                <input aria-label="Musical instrument" value={instrument} placeholder="Which instrument? (Lute, flute…)" onChange={(e) => setInstrument(e.target.value)} className="rounded-lg border px-3 py-2 text-[14px] outline-none focus:border-primary" />
+              )}
+              {skillChoices.length > 0 && (
+                <div role="group" aria-label="Pick a skill" className="flex flex-wrap gap-1.5">
+                  {skillChoices.map((k) => (
+                    <Pick key={k} on={skill === k} onClick={() => setSkill(skill === k ? null : k)}>
+                      {k}
+                    </Pick>
+                  ))}
+                </div>
+              )}
+              <p className="font-mono text-[13px]">{addedProficiencies ? `Added: ${addedProficiencies}` : 'They have all of these already.'}</p>
+            </div>
+          )}
+
           {step === 'hp' && (
             <div className="flex flex-col gap-4">
-              <p className="text-[14px] text-muted-foreground">Each level adds one roll of the hit die plus your Constitution modifier ({signed(modifier(pc.abilities.con))}), or the average if you’d rather not risk it.</p>
+              <p className="text-[14px] text-muted-foreground">
+                Each level adds one roll of the hit die plus your Constitution modifier ({signed(modifier(pc.abilities.con))}), or the average if you’d rather not risk it.
+                {joining && ' A new class’s first level is no different: its hit die, rolled or the average.'}
+              </p>
               {!cls && (
                 <div className="flex items-center gap-2">
                   <Label>Hit Die</Label>
@@ -157,7 +327,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
 
           {step === 'subclass' && cls?.subclass && (
             <div className="flex flex-col gap-4">
-              <p className="text-[14px] text-muted-foreground">At level {level} a {cls.name.toLowerCase()} picks their path. The SRD has one; name another if your table uses it, and add its features by hand.</p>
+              <p className="text-[14px] text-muted-foreground">At level {classLevel} a {cls.name.toLowerCase()} picks their path. The SRD has one; name another if your table uses it, and add its features by hand.</p>
               <div className="grid grid-cols-2 gap-2">
                 <Option on={subclass.srd} onClick={() => setSubclass({ srd: true, name: cls.subclass!.name })} title={cls.subclass.name}>
                   From the SRD, with its features
@@ -175,7 +345,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
               {cls ? (
                 gained.length ? (
                   <>
-                    <p className="text-[14px] text-muted-foreground">New at level {level}. Each goes into Features & Traits, with its uses and roll where it has them; untick any you don’t want added.</p>
+                    <p className="text-[14px] text-muted-foreground">New at {single ? `level ${level}` : `${cls.name} level ${classLevel}`}. Each goes into Features & Traits, with its uses and roll where it has them; untick any you don’t want added.</p>
                     {gained.map(({ trait, source }) => {
                       const on = !skip.includes(trait.name);
                       return (
@@ -191,14 +361,24 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
                     })}
                   </>
                 ) : (
-                  <p className="text-[14px] text-muted-foreground">No new features at level {level}{asi ? ', but an ability score improvement is next' : ''}. Counted features (uses, dice) are brought up to the new level for you.</p>
+                  <p className="text-[14px] text-muted-foreground">No new features at {single ? `level ${level}` : `${cls.name} level ${classLevel}`}{asi ? ', but an ability score improvement is next' : ''}. Counted features (uses, dice) are brought up to the new level for you.</p>
                 )
               ) : (
                 <>
-                  <p className="text-[14px] text-muted-foreground">{pc.className || 'This class'} isn’t one of the SRD’s, so add what it gains at level {level} here (or later, on the sheet).</p>
+                  <p className="text-[14px] text-muted-foreground">{entry.className || 'This class'} isn’t one of the SRD’s, so add what it gains at level {classLevel} here (or later, on the sheet).</p>
                   <input aria-label="Feature name" value={custom.name} placeholder="Feature name" onChange={(e) => setCustom({ ...custom, name: e.target.value })} className="rounded-lg border px-3 py-2 text-[14px] outline-none focus:border-primary" />
                   <Textarea aria-label="What it does" rows={4} value={custom.text} placeholder="What it does. “Once you use it, you must finish a long rest…” gives it a use to tick off." onChange={(e) => setCustom({ ...custom, text: e.target.value })} className={cn(AREA, 'text-[13.5px]')} />
                 </>
+              )}
+              {settled.had.map((h) => (
+                <p key={h.trait.name} role="note" className="text-[13px] text-muted-foreground">
+                  {h.trait.name} isn’t added: they have it from {h.from} already, and the two don’t add up.
+                </p>
+              ))}
+              {settled.replaced.length > 0 && (
+                <p role="note" className="text-[13px] text-muted-foreground">
+                  {gained.map((g) => g.trait.name).filter((n) => /^(Extra Attack|Channel Divinity)/.test(n)).join(', ')} takes the place of {(pc.traits ?? []).filter((f) => settled.replaced.includes(f.id)).map((f) => `the ${f.source}’s ${f.name}`).join(', ')}.
+                </p>
               )}
             </div>
           )}
@@ -253,7 +433,12 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
 
           {step === 'spells' && cls && (
             <div className="flex flex-col gap-4">
-              <SlotTable before={slotsAt(cls, pc.level)} after={slotsAt(cls, level)} />
+              <SlotTable before={single ? slotsAt(cls, pc.level) : pc.slots} after={single ? slotsAt(cls, level) : multiSlots!.slots!} />
+              {!single && multiSlots?.pact && (
+                <p className="font-mono text-[13px]">
+                  Pact Magic: {multiSlots.pact.max} level {multiSlots.pact.level} {multiSlots.pact.max === 1 ? 'slot' : 'slots'}, back on a short rest.
+                </p>
+              )}
               <p className="text-[14px] text-muted-foreground">
                 {after.prepared
                   ? `${cls.name}s prepare spells from their list (${after.spells} now${cls.id === 'wizard' ? `; ${newSpells} more for the spellbook` : ''}). Add any you want on the sheet${newCantrips ? `, and ${newCantrips} new cantrip${newCantrips > 1 ? 's' : ''}` : ''}.`
@@ -262,7 +447,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
                     : 'No new spells to learn this level, only the slots above.'}
               </p>
               {(newSpells > 0 || newCantrips > 0 || after.prepared) && (
-                <SpellPicker className={cls.name} maxLevel={after.maxLevel} cantrips={newCantrips} spells={after.prepared && cls.id !== 'wizard' ? Math.max(newSpells, 6) : newSpells} picked={spells} onChange={setSpells} />
+                <SpellPicker className={spellListOf(next.find((c) => c.className === entry.className) ?? entry)} maxLevel={after.maxLevel} cantrips={newCantrips} spells={after.prepared && cls.id !== 'wizard' ? Math.max(newSpells, 6) : newSpells} picked={spells} onChange={setSpells} />
               )}
             </div>
           )}
@@ -275,7 +460,9 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
               <Line label="Hit Points">
                 {pc.hp.max} → {pc.hp.max + hpGain} ({hp.how === 'roll' ? 'rolled' : 'average'})
               </Line>
+              {!single && <Line label="Classes">{classLine({ ...pc, ...changeClasses(pc, next, false) })}</Line>}
               {getsSubclass && subclass.name && <Line label="Subclass">{subclass.name}</Line>}
+              {joined && <Line label="Proficiencies">{[addedProficiencies, skill].filter(Boolean).join(', ') || 'None new'}</Line>}
               {asi && <Line label={asiMode === 'feat' ? 'Feat' : 'Scores'}>{asiMode === 'feat' ? feat.name || 'Not named yet' : ABILITIES.filter((a) => scores[a] !== pc.abilities[a]).map((a) => `${ABILITY_NAME[a]} ${pc.abilities[a]} → ${scores[a]}`).join(', ') || 'None picked yet'}</Line>}
               <Line label="New Features">{[...gained.filter((g) => !skip.includes(g.trait.name)).map((g) => g.trait.name), ...(custom.name ? [custom.name] : [])].join(', ') || 'None'}</Line>
               {casts && <Line label="New Spells">{spells.map((s) => s.name).join(', ') || 'None'}</Line>}
@@ -289,11 +476,11 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
           </Button>
           <span className="flex-1" />
           {step === 'review' ? (
-            <Button onClick={apply}>
+            <Button disabled={!ready} onClick={apply}>
               <CheckIcon /> Level Up
             </Button>
           ) : (
-            <Button onClick={() => setStep(steps[at + 1]!)}>
+            <Button disabled={!ready} onClick={() => setStep(steps[at + 1]!)}>
               Next: {STEP_LABEL[steps[at + 1]!]} <ArrowRightIcon />
             </Button>
           )}
@@ -321,9 +508,22 @@ function SlotTable({ before, after }: { before: [number, number][]; after: [numb
   );
 }
 
-function Option({ on, onClick, title, children }: { on: boolean; onClick: () => void; title: string; children?: ReactNode }) {
+function Option({ on, onClick, title, disabled, children }: { on: boolean; onClick: () => void; title: string; disabled?: boolean; children?: ReactNode }) {
+  const choose = () => !disabled && onClick();
   return (
-    <div role="button" tabIndex={0} aria-pressed={on} onClick={onClick} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onClick())} className={cn('flex cursor-default flex-col items-start gap-1 rounded-xl border px-3.5 py-2.5 text-left outline-none hover:border-foreground/30 focus-visible:border-primary', on && 'border-primary bg-primary/8 ring-1 ring-primary')}>
+    <div
+      role="button"
+      tabIndex={0}
+      aria-pressed={on}
+      aria-disabled={disabled || undefined}
+      onClick={choose}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+        e.preventDefault();
+        choose();
+      }}
+      className={cn('flex cursor-default flex-col items-start gap-1 rounded-xl border px-3.5 py-2.5 text-left outline-none hover:border-foreground/30 focus-visible:border-primary', on && 'border-primary bg-primary/8 ring-1 ring-primary', disabled && 'opacity-45 hover:border-border')}
+    >
       <span className="text-[14px] font-semibold">{title}</span>
       {children && <span className="w-full text-[12.5px] text-muted-foreground">{children}</span>}
     </div>

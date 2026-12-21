@@ -87,6 +87,8 @@ const AREAS = [
   { when: /screens\/(tabletop|library)\/|components\/tabletop\/|tabletop\/|lib\/(tabletop|dice|encounterMath|compendium|library)/, files: ['tabletop'] },
   // Walls, doors and windows: the board, its geometry, and the table's rules for them.
   { when: /src\/shared\/walls|tabletop\/battlemap\/(board|geometry)\/|play\/table\/(apply|rules|describe|history|hooks)/, files: ['doors'] },
+  // A character's classes: leveling up, the sheet, Play's sheet and the rules behind them.
+  { when: /lib\/(multiclass|tabletop|compendium)|screens\/tabletop\/(LevelUp|ClassesDialog|HitDiceRow|Character|PlayerSheet|Sheet)|play\/sheet\//, files: ['multiclass'] },
   // Play runs on Tabletop's shared board, music and players.
   { when: /src\/renderer\/src\/tabletop\/(battlemap|music|members|encounters)\/|src\/main\/(table|media)\.ts/, files: ['play', 'play-board'] },
 ];

@@ -27,6 +27,9 @@ import { usePreferences } from '@/stores/preferences';
 import { useUi } from '@/stores/ui';
 import { FeaturesPanel } from './SheetPanels';
 import { sameName, useItems, useSpells } from '@/lib/compendium';
+import { castersOf, slotChoices, spellClass } from '@/lib/compendium/multiclass';
+import { isMulticlass } from '@/lib/multiclass';
+import { HitDiceRow } from './HitDiceRow';
 import { attackCard, bonusCard, checkCard, damageCard, deathSaveCard, hitCard, initiativeCard, itemCard, pcInitiative, saveCard, skillCard, spellCard, spellInfoCard, textCard, weaponCard, type Sent, type SheetOptions } from '@/play/sheet/cards';
 import { critDice, splitDamage } from '@/play/sheet/rolls';
 import { rollOptions, PlayModeBar, PlayModeButton, PlayModeContext, usePlayMode, usePlayModeFor, type PlayMode } from '@/play/sheet/playMode';
@@ -231,6 +234,7 @@ export function HitPointsCard({ pc }: { pc: PlayerCharacter }) {
         </div>
       </div>
       <HpBar current={pc.hp.current} max={pc.hp.max} />
+      <HitDiceRow pc={pc} />
     </section>
   );
 }
@@ -403,11 +407,39 @@ export function Spells({ pc }: { pc: PlayerCharacter }) {
   const [dialog, setDialog] = useState<{ index?: number } | null>(null);
   const dc = spellSaveDc(pc);
   const attack = spellAttack(pc);
+  const multi = isMulticlass(pc);
+  const casters = multi ? castersOf(pc) : [];
+  const infoOf = (name: string) => compendium.find((s) => !s.hidden && sameName(s.name, name));
   return (
     <Card title="Spell Slots & Spells" action={<AddButton label="Add spell" onClick={() => setDialog({})} />}>
+      {/* A multiclass character casts each class's spells with its own ability. */}
+      {multi && (
+        <ul aria-label="Spellcasting" className="flex flex-col rounded-xl border bg-muted/30 px-3">
+          {casters.map((c) => (
+            <li key={c.name} aria-label={`${c.name} spellcasting`} className="flex items-center gap-5 border-t border-border/60 py-2 first:border-t-0">
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="label text-[9.5px]">{c.name}</span>
+                <span className="text-[13px] font-semibold">{ABILITY_NAME[c.ability]}</span>
+              </span>
+              <span className="flex flex-col items-center gap-1">
+                <span aria-label={`${c.name} spell save DC`} className="font-display text-[22px] leading-none font-black">
+                  {c.dc}
+                </span>
+                <span className="label text-[9px]">Save DC</span>
+              </span>
+              <span className="flex flex-col items-center gap-1">
+                <RollValue bonus={c.attack} label={`${pc.name || 'Character'} · ${c.name} Spell Attack`} big />
+                <span className="label text-[9px]">Spell Attack</span>
+              </span>
+            </li>
+          ))}
+          {!casters.length && <li className="py-2 text-[12.5px] text-muted-foreground">None of their classes casts spells yet.</li>}
+        </ul>
+      )}
+      {(!multi || editable) && (
       <div className="flex items-center gap-5 rounded-xl border bg-muted/30 px-3 py-2">
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="label text-[9.5px]">Casting Ability</span>
+          <span className="label text-[9.5px]">{multi ? 'Casting Ability For Other Spells' : 'Casting Ability'}</span>
           {editable ? (
             <SelectField
               label="Spellcasting ability"
@@ -421,7 +453,7 @@ export function Spells({ pc }: { pc: PlayerCharacter }) {
             <span className="text-[13px] font-semibold">{pc.spellcasting ? ABILITY_NAME[pc.spellcasting] : 'None'}</span>
           )}
         </span>
-        {dc !== null && attack !== null && (
+        {!multi && dc !== null && attack !== null && (
           <>
             <span className="flex flex-col items-center gap-1">
               <span className="font-display text-[26px] leading-none font-black">{dc}</span>
@@ -434,7 +466,27 @@ export function Spells({ pc }: { pc: PlayerCharacter }) {
           </>
         )}
       </div>
+      )}
       <div className="flex flex-col gap-1.5">
+        {pc.pact && (
+          <div role="group" aria-label="Pact Magic" className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 px-2 py-1.5">
+            <span className="font-mono text-[11px] text-muted-foreground">PACT MAGIC · LVL {pc.pact.level}</span>
+            <span className="flex flex-1 gap-1">
+              {Array.from({ length: pc.pact.max }, (_, n) => (
+                <button
+                  key={n}
+                  type="button"
+                  aria-label={`Pact Magic slot ${n + 1}${n < pc.pact!.used ? ', used' : ''}`}
+                  onClick={() => set({ pact: { ...pc.pact!, used: n < pc.pact!.used ? n : n + 1 } })}
+                  className={cn('size-4 rounded-[4px] border-2 border-primary', n < pc.pact!.used ? 'bg-transparent opacity-50' : 'bg-primary')}
+                />
+              ))}
+            </span>
+            <Button variant="ghost" size="xs" className="text-muted-foreground" disabled={!pc.pact.used} onClick={() => set({ pact: { ...pc.pact!, used: 0 } })}>
+              Short Rest: Restore
+            </Button>
+          </div>
+        )}
         {levels.map(({ level, max, used }) => (
           <div key={level} className="flex items-center gap-2">
             <span className="w-10 font-mono text-[11px] text-muted-foreground">LVL {level}</span>
@@ -453,7 +505,7 @@ export function Spells({ pc }: { pc: PlayerCharacter }) {
             {editable && <NumberInput label={`Level ${level} slots`} value={max} min={0} max={9} onChange={(m) => setSlot(level, [m, Math.min(used, m)])} className="w-8 text-center font-mono text-[11px]" />}
           </div>
         ))}
-        <Button variant="ghost" size="xs" className="self-start text-muted-foreground" onClick={() => set({ slots: pc.slots.map(([max]) => [max, 0] as [number, number]) })}>
+        <Button variant="ghost" size="xs" className="self-start text-muted-foreground" onClick={() => set({ slots: pc.slots.map(([max]) => [max, 0] as [number, number]), ...(pc.pact ? { pact: { ...pc.pact, used: 0 } } : {}) })}>
           Long Rest: Restore Slots
         </Button>
       </div>
@@ -487,11 +539,12 @@ export function Spells({ pc }: { pc: PlayerCharacter }) {
                       <RowPicture image={spellPictures.get(spell.name.trim().toLowerCase())} className="ml-0 size-5 rounded" />
                       <span className="truncate text-[13px]">{spell.name || 'Unnamed Spell'}</span>
                     </span>
+                    {multi && spellClass(pc, spell, infoOf(spell.name)) && <span className="font-mono text-[10.5px] text-muted-foreground uppercase">{spellClass(pc, spell, infoOf(spell.name))!.className}</span>}
                     <span className="font-mono text-[11px] text-muted-foreground">{spell.level === 0 ? 'Cantrip' : `Level ${spell.level}`}</span>
                   </>
                 )}
-                {play && <CastButton pc={pc} spell={spell} info={compendium.find((s) => !s.hidden && sameName(s.name, spell.name))} play={play} />}
-                {play && <SendToTableButton label={spell.name || 'the spell'} onClick={() => play.send(spellInfoCard(pc, spell.name, compendium.find((s) => !s.hidden && sameName(s.name, spell.name))))} />}
+                {play && <CastButton pc={pc} spell={spell} info={infoOf(spell.name)} play={play} />}
+                {play && <SendToTableButton label={spell.name || 'the spell'} onClick={() => play.send(spellInfoCard(pc, spell.name, infoOf(spell.name), spell.className))} />}
                 <RowActions name={spell.name || 'spell'} onEdit={() => setDialog({ index: i })} onRemove={() => {
                     const had = pc.spells;
                     confirmDelete({ noun: 'Spell', verb: 'Remove', name: spell.name || 'This Spell', area: 'tabletop:party', extra: `It comes off ${pc.name || 'the character'}’s spells.`, remove: () => (set({ spells: had.filter((_, j) => j !== i) }), () => set({ spells: had })) });
@@ -508,11 +561,12 @@ export function Spells({ pc }: { pc: PlayerCharacter }) {
 /** Play Mode: casts a spell at the table, with the lowest slot it can take that's left (a cantrip, none). */
 function CastButton({ pc, spell, info, play }: { pc: PlayerCharacter; spell: PlayerCharacter['spells'][number]; info: Parameters<typeof spellCard>[2]; play: PlayMode }) {
   const level = info?.level ?? spell.level;
-  const slot = level === 0 ? 0 : (pc.slots.map(([max, used], i) => ({ level: i + 1, left: max - used })).find((s) => s.level >= level && s.left > 0)?.level ?? null);
+  const choice = level === 0 ? undefined : slotChoices(pc, level)[0];
+  const slot = level === 0 ? 0 : (choice?.level ?? null);
   const name = spell.name || 'the spell';
   return (
-    <Hint label={slot === null ? 'No slots left for it' : slot === 0 ? `Cast ${name} at the table` : `Cast ${name} at the table, with a level ${slot} slot`}>
-      <Button variant="outline" size="xs" aria-label={`Cast ${name}`} disabled={slot === null} onClick={(e) => slot !== null && play.send(spellCard(pc, spell.name, info, slot, rollOptions(e)))}>
+    <Hint label={slot === null ? 'No slots left for it' : slot === 0 ? `Cast ${name} at the table` : `Cast ${name} at the table, with a level ${slot} ${choice?.pact ? 'Pact Magic slot' : 'slot'}`}>
+      <Button variant="outline" size="xs" aria-label={`Cast ${name}`} disabled={slot === null} onClick={(e) => slot !== null && play.send(spellCard(pc, spell.name, info, slot, rollOptions(e), undefined, { className: spell.className, pact: choice?.pact }))}>
         {slot === null ? 'No Slots' : slot === 0 ? 'Cast' : `Cast L${slot}`}
       </Button>
     </Hint>
@@ -791,7 +845,7 @@ function WeightInput({ value, onChange }: { value: number; onChange: (value: num
 /** A long rest: HP, slots and death saves back, with Undo. In Play Mode, the table's told too. */
 export function takeLongRest(pc: PlayerCharacter, play?: PlayMode | null) {
   if (play) return play.send({ ...textCard('Long Rest', pc.name, 'Hit points, spell slots and every use are back.'), changes: longRest(pc) });
-  const before = { hp: pc.hp, slots: pc.slots, deathSaves: pc.deathSaves, traits: pc.traits };
+  const before = { hp: pc.hp, slots: pc.slots, deathSaves: pc.deathSaves, traits: pc.traits, ...(pc.pact ? { pact: pc.pact } : {}), ...(pc.hitDiceUsed ? { hitDiceUsed: pc.hitDiceUsed } : {}) };
   updateRecord('pcs', pc.id, longRest(pc));
   toast('Long Rest', { description: 'Hit points, spell slots, death saves and feature uses restored.', action: { label: 'Undo', onClick: () => updateRecord('pcs', pc.id, before) } });
 }

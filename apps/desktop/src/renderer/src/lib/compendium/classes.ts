@@ -9,7 +9,7 @@
  * custom choice everywhere, so nothing is out of reach.
  */
 import { actionKind, armorClass, averageLevelHp, DEFAULT_ABILITIES, firstLevelHp, modifier, proficiencyBonus, SKILLS, usesFromText } from '@/lib/tabletop';
-import { ABILITIES, newId, type Abilities, type Ability, type Feature, type Item, type ItemInfo, type PlayerCharacter } from '@/lib/model';
+import { ABILITIES, newId, type Abilities, type Ability, type ClassEntry, type Feature, type Item, type ItemInfo, type PlayerCharacter } from '@/lib/model';
 import data from './srd-classes.json';
 
 export type Trait = { name: string; text: string };
@@ -131,7 +131,7 @@ export function featuresAt(cls: CharacterClass, level: number, withSubclass: boo
  * Inspiration (d8)", "Extra Attack (2)" → the bare name). Others keep theirs:
  * Mystic Arcanum (6th level) and (7th level) are two features.
  */
-const baseName = (name: string) => name.replace(/ \((d\d+|\d+|\d+ uses?|\d+\/rest|CR [^)]*)\)$/, '');
+export const baseName = (name: string) => name.replace(/ \((d\d+|\d+|\d+ uses?|\d+\/rest|CR [^)]*)\)$/, '');
 
 /**
  * Adds features to a list; one that grows an earlier one ("Bardic Inspiration
@@ -147,9 +147,25 @@ export function mergeFeatures(list: Feature[], added: Feature[]): Feature[] {
   return out;
 }
 
-/** Brings counted features (Rage's uses, Sneak Attack's dice…) up to a new level; other features are left as they are. */
-export function refreshFeatures(traits: Feature[], cls: CharacterClass | undefined, level: number, scores: Abilities): Feature[] {
+/**
+ * The class a feature grows with, and the level that counts for it: with one
+ * class, that one at the character's level. With several, the class (or
+ * subclass) it's from, at the level in that class; else a class that has a
+ * feature of that name; else none, at the total level (a species' Breath Weapon).
+ */
+export function featureOwner(classes: ClassEntry[], f: { name: string; source: string }): { cls: CharacterClass | undefined; level: number } {
+  const total = classes.reduce((sum, c) => sum + c.level, 0);
+  if (classes.length === 1) return { cls: classOf(classes[0]!), level: total };
+  const owner =
+    classes.find((c) => same(c.className, f.source) || (c.subclass && same(c.subclass, f.source)) || same(classOf(c)?.subclass?.name ?? '', f.source)) ??
+    classes.find((c) => classOf(c)?.levels.some((l) => l.features.some((t) => baseName(t.name) === baseName(f.name))));
+  return owner ? { cls: classOf(owner), level: owner.level } : { cls: undefined, level: total };
+}
+
+/** Brings counted features (Rage's uses, Sneak Attack's dice…) up to the character's new levels; other features are left as they are. */
+export function refreshFeatures(traits: Feature[], classes: ClassEntry[], scores: Abilities): Feature[] {
   return traits.map((f) => {
+    const { cls, level } = featureOwner(classes, f);
     const next = mechanics(f.name, f.text, cls, level, scores);
     if (!next.uses && !next.roll) return f;
     return { ...f, roll: next.roll ?? f.roll, uses: next.uses ? { ...next.uses, used: Math.min(f.uses?.used ?? 0, next.uses.max) } : f.uses };
@@ -361,7 +377,7 @@ export function buildCharacter(d: Draft, item: (name: string) => ItemInfo | unde
     speed: species?.speed ?? 30,
     slots: slotsAt(cls, level),
     spellcasting: cls?.spellcasting ?? null,
-    spells: d.spells.map((s) => ({ ...s, prepared: true })),
+    spells: d.spells.map((s) => ({ ...s, prepared: true, ...(cls ? { className: cls.name } : {}) })),
     attacks,
     inventory,
     currency: { cp: 0, sp: 0, ep: 0, gp: background?.gold ?? 0, pp: 0 },

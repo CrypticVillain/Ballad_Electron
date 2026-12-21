@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { createPc } from '@/lib/actions';
 import { useRecord, useRole, useWorld, useWorldRecords } from '@/lib/hooks';
 import type { PlayerCharacter } from '@/lib/model';
+import { classesOf } from '@/lib/multiclass';
 import { cn } from '@/lib/utils';
 import { CharacterSheet } from './CharacterSheet';
 import { Portrait } from '@/components/shared/Portrait';
@@ -81,7 +82,7 @@ function PartySidebar() {
                 <HpBar current={pc.hp.current} max={pc.hp.max} className="h-1 w-full" />
               </span>
             }
-            meta={`${pc.className.slice(0, 3).toUpperCase() || '—'} ${pc.level}`}
+            meta={classesOf(pc).map((c) => `${c.className.slice(0, 3).toUpperCase() || '—'} ${c.level}`).join(' / ')}
           />
         ))}
       </SidebarSection>

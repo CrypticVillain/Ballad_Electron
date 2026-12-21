@@ -10,6 +10,8 @@ import { Hint } from '@/components/shared/Hint';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { updateRecord } from '@/lib/actions';
+import { classOf } from '@/lib/compendium/classes';
+import { classesOf, isMulticlass } from '@/lib/multiclass';
 import { COMBAT_ACTIONS, shortRest } from '@/lib/tabletop';
 import type { Feature, PlayerCharacter } from '@/lib/model';
 import { cn } from '@/lib/utils';
@@ -128,15 +130,21 @@ export function FeaturesPanel({ pc }: { pc: PlayerCharacter }) {
   const [dialog, setDialog] = useState<{ id?: string } | null>(null);
   const editable = useEditable();
   const shown = traits.filter((f) => filter === 'all' || (filter === 'limited' ? Boolean(f.uses) : filter === 'active' ? f.action && f.action !== 'passive' : !f.action || f.action === 'passive'));
-  const sources = [...new Set(shown.map((f) => f.source || 'Other'))];
+  // A multiclass character's class features go class by class, each with its subclass's after it; the rest follow.
+  const byClass = isMulticlass(pc)
+    ? classesOf(pc).flatMap((c) => [{ source: c.className, title: `${c.className} ${c.level}` }, ...[c.subclass, classOf(c)?.subclass?.name].filter((s): s is string => Boolean(s)).map((s) => ({ source: s, title: `${c.className} · ${c.subclass || s}` }))])
+    : [];
+  const has = new Set(shown.map((f) => f.source || 'Other'));
+  const sources = [...new Set([...byClass.map((c) => c.source).filter((s) => has.has(s)), ...has])];
+  const titleOf = (source: string) => byClass.find((c) => c.source === source)?.title ?? source;
   const add = () => {
     setFilter('all');
     setDialog({});
   };
   const rest = () => {
-    const before = pc.traits;
+    const before = { traits: pc.traits, ...(pc.pact ? { pact: pc.pact } : {}) };
     updateRecord('pcs', pc.id, shortRest(pc));
-    toast('Short Rest', { description: 'Uses that come back on a short rest are back.', action: { label: 'Undo', onClick: () => updateRecord('pcs', pc.id, { traits: before }) } });
+    toast('Short Rest', { description: 'Uses that come back on a short rest are back.', action: { label: 'Undo', onClick: () => updateRecord('pcs', pc.id, before) } });
   };
 
   return (
@@ -145,7 +153,7 @@ export function FeaturesPanel({ pc }: { pc: PlayerCharacter }) {
         title="Features & Traits"
         action={
           <span className="flex items-center gap-1">
-            {traits.some((f) => f.uses?.reset === 'short' && f.uses.used > 0) && (
+            {(Boolean(pc.pact?.used) || traits.some((f) => f.uses?.reset === 'short' && f.uses.used > 0)) && (
               <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={rest}>
                 <RefreshCwIcon /> Short Rest
               </Button>
@@ -183,7 +191,7 @@ export function FeaturesPanel({ pc }: { pc: PlayerCharacter }) {
         )}
         {sources.map((source) => (
           <section key={source} className="flex flex-col gap-2">
-            <span className="label pt-1 text-[9.5px]">{source}</span>
+            <span className="label pt-1 text-[9.5px]">{titleOf(source)}</span>
             {shown
               .filter((f) => (f.source || 'Other') === source)
               .map((f) => (

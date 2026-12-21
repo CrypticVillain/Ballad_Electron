@@ -393,6 +393,9 @@ export type Feature = {
 export const COINS = ['cp', 'sp', 'ep', 'gp', 'pp'] as const;
 export type Coin = (typeof COINS)[number];
 
+/** One of a multiclass character's classes: what it is, the levels in it, its hit die (d8: 8). */
+export type ClassEntry = { className: string; subclass: string; level: number; classId?: string; subclassId?: string; hitDie?: number };
+
 /** A player character's sheet. */
 export type PlayerCharacter = BaseRecord & {
   /** The campaign they're in, or null: a character needn't be in one. */
@@ -445,7 +448,8 @@ export type PlayerCharacter = BaseRecord & {
   /** The spell they're concentrating on (Play marks it when they cast one), or none. */
   concentrating?: string | null;
   attacks: { name: string; bonus: number; damage: string }[];
-  spells: { name: string; level: number; prepared: boolean }[];
+  /** className: the class that gave it (whose ability casts it, for a multiclass character); unset on older ones. */
+  spells: { name: string; level: number; prepared: boolean; className?: string }[];
   inventory: Item[];
   /** Coins by kind (unset: none yet). */
   currency?: Record<Coin, number>;
@@ -464,6 +468,16 @@ export type PlayerCharacter = BaseRecord & {
   subclassId?: string;
   /** The class's hit die (d8: 8). */
   hitDie?: number;
+  /**
+   * A multiclass character's classes (two or more), first one first; unset for
+   * one class. The fields above stay the first class's, and `level` the total.
+   * Read them with `classesOf` and write them with `withClasses` (lib/multiclass).
+   */
+  classes?: ClassEntry[];
+  /** A multiclass warlock's Pact Magic slots, apart from `slots` and back on a short rest. (With one class, they're in `slots`.) */
+  pact?: { level: number; max: number; used: number };
+  /** A multiclass character's spent hit dice, by the die's size ({ 10: 1, 6: 2 }). */
+  hitDiceUsed?: Record<string, number>;
 };
 
 /**

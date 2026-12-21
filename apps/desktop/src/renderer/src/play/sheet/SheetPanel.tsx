@@ -6,7 +6,9 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { updateRecord } from '@/lib/actions';
 import { sameName, useItems, useSpells } from '@/lib/compendium';
+import { castersOf, slotChoices, spellClass } from '@/lib/compendium/multiclass';
 import { useLive } from '@/lib/hooks';
+import { classLine, hitDice, isMulticlass } from '@/lib/multiclass';
 import { ABILITY_NAME, COMBAT_ACTIONS, damage, heal, longRest, modifier, saveBonus, shortRest, signed, skillBonus, SKILLS, spellAttack, spellSaveDc } from '@/lib/tabletop';
 import type { Ability, Monster, PlayerCharacter, World } from '@/lib/model';
 import { cn } from '@/lib/utils';
@@ -153,7 +155,7 @@ function PcSheet({ pc, world, options, send, speaker }: { pc: PlayerCharacter; w
         <div className="flex items-baseline gap-2">
           <span className="truncate font-display text-xl font-black uppercase">{pc.name || 'Unnamed'}</span>
           <span className="truncate text-[12px] text-muted-foreground">
-            {[pc.species, pc.className].filter(Boolean).join(' ')} {pc.level}
+            {isMulticlass(pc) ? [pc.species, classLine(pc)].filter(Boolean).join(' ') : `${[pc.species, pc.className].filter(Boolean).join(' ')} ${pc.level}`}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
@@ -280,9 +282,17 @@ function PcSheet({ pc, world, options, send, speaker }: { pc: PlayerCharacter; w
           </Group>
           <Group title="Rest">
             <div className="flex flex-wrap gap-1.5">
-              <Button variant="outline" size="xs" onClick={() => send(hitDieCard(pc))}>
-                <HeartIcon /> Spend A Hit Die (d{pc.hitDie ?? 8})
-              </Button>
+              {isMulticlass(pc) ? (
+                hitDice(pc).map(({ die, max, used }) => (
+                  <Button key={die} variant="outline" size="xs" aria-label={`Spend a d${die} hit die`} disabled={used >= max} onClick={() => send(hitDieCard(pc, undefined, die))}>
+                    <HeartIcon /> Spend A d{die} ({max - used}/{max})
+                  </Button>
+                ))
+              ) : (
+                <Button variant="outline" size="xs" onClick={() => send(hitDieCard(pc))}>
+                  <HeartIcon /> Spend A Hit Die (d{pc.hitDie ?? 8})
+                </Button>
+              )}
               <Button variant="outline" size="xs" onClick={() => send({ ...textCard('Short Rest', pc.name, 'Uses that come back on a short rest are back.'), changes: shortRest(pc) })}>
                 <SunIcon /> Short Rest
               </Button>
@@ -296,12 +306,20 @@ function PcSheet({ pc, world, options, send, speaker }: { pc: PlayerCharacter; w
 
       {tab === 'spells' && (
         <div className="flex flex-col gap-3 p-3">
-          {pc.spellcasting ? (
+          {isMulticlass(pc) ? (
+            <ul aria-label="Spellcasting" className="flex flex-col gap-0.5 text-[12.5px]">
+              {castersOf(pc).map((c) => (
+                <li key={c.name}>
+                  <b>{c.name}</b> · <span className="text-muted-foreground">Save DC</span> <b>{c.dc}</b> · <span className="text-muted-foreground">Spell attack</span> <b>{signed(c.attack)}</b> · <span className="font-mono text-[11px] uppercase">{c.ability}</span>
+                </li>
+              ))}
+            </ul>
+          ) : pc.spellcasting ? (
             <p className="text-[12.5px]">
               <span className="text-muted-foreground">Save DC</span> <b>{dc}</b> · <span className="text-muted-foreground">Spell attack</span> <b>{atk !== null ? signed(atk) : '–'}</b> · <span className="font-mono text-[11px] uppercase">{pc.spellcasting}</span>
             </p>
           ) : null}
-          {pc.slots.some(([max]) => max > 0) && (
+          {(pc.pact || pc.slots.some(([max]) => max > 0)) && (
             <div aria-label="Spell slots" className="flex flex-wrap gap-x-3 gap-y-1">
               {pc.slots.map(([max, used], i) =>
                 max > 0 ? (
@@ -310,13 +328,18 @@ function PcSheet({ pc, world, options, send, speaker }: { pc: PlayerCharacter; w
                   </span>
                 ) : null,
               )}
+              {pc.pact && (
+                <span className="font-mono text-[11px]">
+                  Pact (level {pc.pact.level}): {pc.pact.max - pc.pact.used}/{pc.pact.max}
+                </span>
+              )}
             </div>
           )}
           {byLevel.length ? (
             byLevel.map(([level, list]) => (
               <Group key={level} title={level === 0 ? 'Cantrips' : `Level ${level}`}>
                 {list.map((s) => (
-                  <SpellRow key={s.name} pc={pc} spell={s} info={spellInfo(s.name)} options={options} send={send} />
+                  <SpellRow key={`${s.name}|${s.className ?? ''}`} pc={pc} spell={s} info={spellInfo(s.name)} options={options} send={send} />
                 ))}
               </Group>
             ))
@@ -362,22 +385,25 @@ function PcSheet({ pc, world, options, send, speaker }: { pc: PlayerCharacter; w
 function SpellRow({ pc, spell, info, options, send }: { pc: PlayerCharacter; spell: PlayerCharacter['spells'][number]; info: ReturnType<ReturnType<typeof useSpells>['find']>; options: SheetOptions; send: (s: Sent) => void }) {
   const level = info?.level ?? spell.level;
   // The slots it can be cast with: its own level and up, with one left.
-  const slots = level === 0 ? [] : pc.slots.map(([max, used], i) => ({ level: i + 1, left: max - used })).filter((s) => s.level >= level && s.left > 0);
-  const [slot, setSlot] = useState<number | null>(null);
-  const at = slot ?? slots[0]?.level ?? level;
+  const slots = level === 0 ? [] : slotChoices(pc, level);
+  const [slot, setSlot] = useState<string | null>(null);
+  const picked = slots.find((s) => s.key === slot) ?? slots[0];
+  const at = picked?.level ?? level;
+  const from = isMulticlass(pc) ? spellClass(pc, spell, info)?.className : undefined;
   return (
-    <Row name={spell.name} meta={[info?.castingTime, info?.range, spell.prepared ? 'Prepared' : ''].filter(Boolean).join(' · ')}>
+    <Row name={spell.name} meta={[from, info?.castingTime, info?.range, spell.prepared ? 'Prepared' : ''].filter(Boolean).join(' · ')}>
       {level > 0 && slots.length > 1 && (
-        <select aria-label={`Slot for ${spell.name}`} value={at} onChange={(e) => setSlot(Number(e.target.value))} className="h-6 rounded border bg-background px-1 font-mono text-[11px]">
+        <select aria-label={`Slot for ${spell.name}`} value={picked?.key} onChange={(e) => setSlot(e.target.value)} className="h-6 rounded border bg-background px-1 font-mono text-[11px]">
           {slots.map((s) => (
-            <option key={s.level} value={s.level}>
+            <option key={s.key} value={s.key}>
               L{s.level}
+              {s.pact && ' Pact'}
             </option>
           ))}
         </select>
       )}
-      <RollButton label={`Cast ${spell.name}`} text={level === 0 ? 'Cast' : slots.length ? `Cast L${at}` : 'No Slots'} disabled={level > 0 && !slots.length} onClick={() => send(spellCard(pc, spell.name, info, level === 0 ? 0 : at, options))} />
-      <SendButton label={`Send ${spell.name} to the chat`} onClick={() => send(spellInfoCard(pc, spell.name, info))} />
+      <RollButton label={`Cast ${spell.name}`} text={level === 0 ? 'Cast' : slots.length ? `Cast L${at}` : 'No Slots'} disabled={level > 0 && !slots.length} onClick={() => send(spellCard(pc, spell.name, info, level === 0 ? 0 : at, options, undefined, { className: spell.className, pact: picked?.pact }))} />
+      <SendButton label={`Send ${spell.name} to the chat`} onClick={() => send(spellInfoCard(pc, spell.name, info, spell.className))} />
     </Row>
   );
 }

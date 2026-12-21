@@ -22,6 +22,7 @@ import { openSection, openWorld, pickCharacter, placeWorld } from '@/lib/actions
 import { useDragList } from '@/components/shared/dragList';
 import { useBooks, useCharacter, useLive, useMyCharacters, useSection, useWorld } from '@/lib/hooks';
 import { byOrder, SECTIONS, type TabletopRole, type Section } from '@/lib/model';
+import { classLine, isMulticlass } from '@/lib/multiclass';
 import { SECTION_INFO, worldSection } from '@/lib/sections';
 import { cn } from '@/lib/utils';
 import { accountName, useAccounts, useCurrentAccount } from '@/stores/accounts';
@@ -240,8 +241,8 @@ export function WorldMenu() {
                     <DropdownMenuRadioItem key={pc.id} value={pc.id}>
                       {pc.image ? <Portrait image={pc.image} name={pc.name} className="size-5 rounded-full" /> : <ShieldIcon />}
                       <span className="min-w-0 flex-1 truncate">{pc.name || 'Unnamed Character'}</span>
-                      <span className="max-w-24 truncate font-mono text-[10px] text-muted-foreground">
-                        {pc.className ? `${pc.className} ${pc.level}` : campaignName(allCampaigns, pc.worldId)}
+                      <span className={cn('max-w-24 truncate font-mono text-[10px] text-muted-foreground', isMulticlass(pc) && 'max-w-40')}>
+                        {pc.className ? classLine(pc) : campaignName(allCampaigns, pc.worldId)}
                       </span>
                     </DropdownMenuRadioItem>
                   ))}

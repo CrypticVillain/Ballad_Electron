@@ -10,6 +10,7 @@ import { daysBetween, longDate, today } from '@/lib/dates';
 import { passivePerception } from '@/lib/tabletop';
 import { useBooks, useLive, useWorldRecords } from '@/lib/hooks';
 import type { PlayerCharacter, World } from '@/lib/model';
+import { classNames } from '@/lib/multiclass';
 import { tabletopDefaults } from '@/lib/sections';
 import { Faceplate, PlateInput, WorldsSidebar } from '@/screens/home/HomeScreen';
 import { useUi } from '@/stores/ui';
@@ -149,7 +150,7 @@ function PcCard({ pc }: { pc: PlayerCharacter }) {
         <span className="font-mono text-[11px] text-muted-foreground">Lv {pc.level}</span>
       </span>
       <span className="truncate text-[12.5px] text-muted-foreground">
-        {pc.species} {pc.className}
+        {pc.species} {classNames(pc)}
         {pc.player && ` · ${pc.player}`}
       </span>
       <span className="flex items-baseline justify-between font-mono text-[11px] text-muted-foreground">

@@ -1,3 +1,5 @@
+import { spellAbility } from '@/lib/compendium/multiclass';
+import { hitDice, isMulticlass, setHitDiceUsed } from '@/lib/multiclass';
 import type { Ability, Feature, Item, ItemInfo, Monster, PlayerCharacter, SpellInfo } from '@/lib/model';
 import { ABILITY_NAME, modifier, saveBonus, signed, skillBonus, spellAttack, spellSaveDc, initiative as initiativeBonus } from '@/lib/tabletop';
 import { castDice, cardRoll, d20Expression, damageRolls, itemHealing, parseAction, parseSpell, splitDamage, tidy, type CardRoll, type RollCard, type RollMode } from './rolls';
@@ -55,14 +57,19 @@ export function attackCard(who: string, attack: { name: string; bonus: number; d
 /**
  * A spell cast (at `slot`; a cantrip at 0): its attack roll or save DC, its
  * damage or healing as cast, the slot spent, and its text. A spell the
- * compendium doesn't know is sent by name.
+ * compendium doesn't know is sent by name. `how`: the class it was learned
+ * from (a multiclass character casts it with that class's ability), and
+ * whether the slot is a multiclass warlock's Pact Magic.
  */
-export function spellCard(pc: PlayerCharacter, name: string, info: SpellInfo | undefined, slot: number, o: SheetOptions, rng: Rng = Math.random): Sent {
+export function spellCard(sheet: PlayerCharacter, name: string, info: SpellInfo | undefined, slot: number, o: SheetOptions, rng: Rng = Math.random, how: { className?: string; pact?: boolean } = {}): Sent {
+  const pc = { ...sheet, spellcasting: spellAbility(sheet, how, info) };
   const level = info?.level ?? 0;
   const facts: { label: string; value: string }[] = [];
   const rolls: CardRoll[] = [];
   const changes: Partial<PlayerCharacter> = {};
-  if (slot > 0 && level > 0) {
+  if (how.pact && pc.pact && level > 0) {
+    if (pc.pact.used < pc.pact.max) changes.pact = { ...pc.pact, used: pc.pact.used + 1 };
+  } else if (slot > 0 && level > 0) {
     const [max, used] = pc.slots[slot - 1] ?? [0, 0];
     if (used < max) changes.slots = pc.slots.map((s, i) => (i === slot - 1 ? [s[0], s[1] + 1] : s));
   }
@@ -158,12 +165,14 @@ export function deathSaveCard(pc: PlayerCharacter, rng: Rng = Math.random): Sent
   return { card: { kind: 'death', title: 'Death Save', subtitle: `${pc.name} · ${outcome}`, rolls: [r] }, changes };
 }
 
-/** A hit die spent on a short rest: its roll plus CON, healed. */
-export function hitDieCard(pc: PlayerCharacter, rng: Rng = Math.random): Sent {
+/** A hit die spent on a short rest: its roll plus CON, healed. A multiclass character's comes out of its size's pool (`die`; else the biggest left). */
+export function hitDieCard(pc: PlayerCharacter, rng: Rng = Math.random, die?: number): Sent {
   const con = modifier(pc.abilities.con);
-  const r = cardRoll('Hit Die', `1d${pc.hitDie ?? 8}${con ? signed(con) : ''}`, { heal: true }, rng)!;
+  const pools = isMulticlass(pc) ? hitDice(pc) : [];
+  const pool = pools.find((p) => (die === undefined ? p.used < p.max : p.die === die)) ?? pools[0];
+  const r = cardRoll('Hit Die', `1d${pool?.die ?? pc.hitDie ?? 8}${con ? signed(con) : ''}`, { heal: true }, rng)!;
   const gained = Math.max(0, r.total);
-  return { card: { kind: 'hitdie', title: 'Hit Die', subtitle: `${pc.name} · ${gained} hit points back`, rolls: [r] }, changes: { hp: { ...pc.hp, current: Math.min(pc.hp.max, pc.hp.current + gained) } } };
+  return { card: { kind: 'hitdie', title: 'Hit Die', subtitle: `${pc.name} · ${gained} hit points back`, rolls: [r] }, changes: { hp: { ...pc.hp, current: Math.min(pc.hp.max, pc.hp.current + gained) }, ...(pool ? { hitDiceUsed: setHitDiceUsed(pc, pool.die, pool.used + 1) } : {}) } };
 }
 
 /** Words only (a combat action's rules, a note): sent as a card with no rolls. */
@@ -232,7 +241,7 @@ export function weaponCard(who: string, attack: { name: string; bonus: number; d
 }
 
 /** A spell, linked in the chat: what it is and does, nothing cast (no slot spent). */
-export const spellInfoCard = (pc: PlayerCharacter, name: string, info: SpellInfo | undefined): Sent => (info ? { card: { ...spellCard(pc, name, info, 0, { mode: 'normal', d20Extra: '', damageExtra: '' }).card, rolls: [], concentration: undefined } } : textCard(name, pc.name, ''));
+export const spellInfoCard = (pc: PlayerCharacter, name: string, info: SpellInfo | undefined, className?: string): Sent => (info ? { card: { ...spellCard(pc, name, info, 0, { mode: 'normal', d20Extra: '', damageExtra: '' }, undefined, { className }).card, rolls: [], concentration: undefined } } : textCard(name, pc.name, ''));
 
 // ── The Library, linked in the chat (Play Mode) ──
 

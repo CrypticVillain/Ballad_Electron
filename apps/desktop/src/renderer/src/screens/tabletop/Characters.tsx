@@ -12,6 +12,7 @@ import { now } from '@/lib/model';
 import { pickCharacter, restore, trash, updateRecord } from '@/lib/actions';
 import { useArchivedCharacters, useMyCharacters } from '@/lib/hooks';
 import type { PlayerCharacter } from '@/lib/model';
+import { classNames } from '@/lib/multiclass';
 import { cn } from '@/lib/utils';
 import { usePreferences } from '@/stores/preferences';
 import { Portrait } from '@/components/shared/Portrait';
@@ -72,7 +73,7 @@ export function CharactersDialog({ onClose }: { onClose: () => void }) {
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-[14px] font-semibold">{label(pc)}</span>
         <span className="truncate text-[12px] text-muted-foreground">
-          Level {pc.level} {pc.species} {pc.className}
+          Level {pc.level} {pc.species} {classNames(pc)}
           {inArchive && pc.archivedAt && ` · archived ${new Date(pc.archivedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`}
         </span>
       </span>

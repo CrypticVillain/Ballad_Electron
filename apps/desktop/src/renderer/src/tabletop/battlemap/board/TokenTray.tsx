@@ -6,6 +6,7 @@ import { Portrait } from '@/components/shared/Portrait';
 import { Input } from '@/components/ui/input';
 import { useWorldRecords } from '@/lib/hooks';
 import type { Encounter } from '@/lib/model';
+import { classLine } from '@/lib/multiclass';
 import { cn } from '@/lib/utils';
 import { sizeFromKind } from '../geometry/tokens';
 import { TOKEN_SIZES } from '../model';
@@ -64,7 +65,7 @@ export function TokenTray({
       return [...encounters].sort(byName).map((e) => ({ key: e.id, encounter: e, name: e.name || 'Untitled Encounter', detail: `${e.combatants.length} ${e.combatants.length === 1 ? 'combatant' : 'combatants'}` }));
     }
     if (tab === 'party') {
-      return [...pcs].sort(byName).map((pc) => ({ key: pc.id, drag: { kind: 'pc', id: pc.id }, source: { kind: 'pc', pc }, name: pc.name || 'Unnamed Character', detail: pc.className ? `${pc.className} ${pc.level}` : undefined, image: pc.image, placed: onBoard.has(pc.id) }));
+      return [...pcs].sort(byName).map((pc) => ({ key: pc.id, drag: { kind: 'pc', id: pc.id }, source: { kind: 'pc', pc }, name: pc.name || 'Unnamed Character', detail: pc.className ? classLine(pc) : undefined, image: pc.image, placed: onBoard.has(pc.id) }));
     }
     if (tab === 'bestiary') {
       return monsters
