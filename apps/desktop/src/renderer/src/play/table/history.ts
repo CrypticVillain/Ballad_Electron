@@ -3,7 +3,7 @@ import type { Collection } from '@/lib/model';
 import { observeChanges, useVault, type Observed } from '@/stores/vault';
 import { stamp } from '../common';
 import type { Speaker } from './actions';
-import { describeEvent, type DescribeContext } from './describe';
+import { describeEvent, doorsMoved, type DescribeContext } from './describe';
 import type { EventChange, GameEvent } from './model';
 import { diff, merge, redoable, undoable } from './events';
 import { rulesOf } from './rules';
@@ -72,6 +72,7 @@ function contextFor(worldId: string): DescribeContext {
     tokenNameById: (id) => (v.tokens[id] ? tokenName(v.tokens[id] as unknown as Record<string, unknown>) : 'Someone'),
     sceneName: (id) => v.playScenes[id]?.name || 'Untitled Scene',
     trackName: (id) => v.music[id]?.name || 'a track',
+    byPlayer: Boolean(v.worlds[worldId]?.tabletop?.members?.some((m) => m.accountId === speaker?.accountId)),
   };
 }
 
@@ -93,8 +94,10 @@ function flush() {
   if (!s || !changes.length) return;
   const key = changes.map((c) => `${c.collection}:${c.id}:${diff(c).after ? Object.keys(diff(c).after!).sort().join(',') : '-'}`).join('|');
   const at = Date.now();
+  // A door opened, then closed again (or another opened) is two things done, not one carried on.
+  const again = !changes.some(doorsMoved);
   // The same fields of the same records again, just now (typing a name): the event before, carried on.
-  if (last && last.key === key && at - last.at < SAME_MS && store().vault.gameLog[last.id] && !store().vault.gameLog[last.id]!.undone) {
+  if (again && last && last.key === key && at - last.at < SAME_MS && store().vault.gameLog[last.id] && !store().vault.gameLog[last.id]!.undone) {
     const all = merge([...last.changes, ...changes]);
     last = { ...last, at, changes: all };
     const words = describeEvent(all, contextFor(s.worldId));

@@ -6,6 +6,7 @@ import { useVault } from '@/stores/vault';
 import type { BoardTable } from '@/tabletop/battlemap/board/Board';
 import type { BoardAccess } from '@/tabletop/battlemap/tokens/resolve';
 import type { PlayScene } from '../scenes/model';
+import { tryDoor } from './apply';
 import { addTemplate, ping, removeTemplates, type Speaker } from './actions';
 import { accountColor, activeToken, PING_MS } from './logic';
 import { useTableRules } from './rules';
@@ -62,7 +63,7 @@ export function useBoardTable(scene: PlayScene, speaker: Speaker, access: BoardA
   useTick(recent.length > 0);
   const templates = useMemo(() => Object.values(all).filter((t) => !t.deletedAt && t.sceneId === scene.id), [all, scene.id]);
   // Table Settings → Targets: right-click a token to target it.
-  const targeting = useTableRules(scene.worldId).targeting;
+  const { targeting, playersOpenDoors, wallsStopTokens } = useTableRules(scene.worldId);
   const targets = useTargets((s) => s.ids);
   const toggleTarget = useTargets((s) => s.toggle);
   const clearTargets = useTargets((s) => s.clear);
@@ -80,5 +81,7 @@ export function useBoardTable(scene: PlayScene, speaker: Speaker, access: BoardA
     overlay,
     ...(targeting ? { targets: { ids: targets, onToggle: toggleTarget, onClear: clearTargets } } : {}),
     frozen,
+    ...(playersOpenDoors ? { onDoor: (id: string) => tryDoor(scene.id, id, access) } : {}),
+    wallsStop: wallsStopTokens,
   };
 }

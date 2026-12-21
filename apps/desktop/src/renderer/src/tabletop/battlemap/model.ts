@@ -1,4 +1,5 @@
 import type { BaseRecord, InkStroke } from '@/lib/model';
+import { TOKEN_CELLS } from '../../../../shared/walls';
 import type { TokenLight, VisionSettings, Wall } from './geometry/vision';
 
 /**
@@ -86,7 +87,7 @@ export type BattleMap = {
   fog?: Fog;
   /** Who made the picture, as its license asks ("Cartography by Dyson Logos"). */
   credit?: string;
-  /** Lines that block sight (geometry/vision), drawn by the GM (W). */
+  /** Walls, doors and windows (shared/walls), drawn by the GM (W): what blocks sight, and players' tokens. */
   walls?: Wall[];
   /** Line of sight and the scene's light: on, the players see only what their tokens do. */
   vision?: VisionSettings;
@@ -108,12 +109,12 @@ export const BACKGROUNDS = [
 
 /** A creature's size, and how many squares across its token is. */
 export const TOKEN_SIZES = [
-  { value: 'tiny', label: 'Tiny', cells: 0.5 },
-  { value: 'small', label: 'Small', cells: 1 },
-  { value: 'medium', label: 'Medium', cells: 1 },
-  { value: 'large', label: 'Large', cells: 2 },
-  { value: 'huge', label: 'Huge', cells: 3 },
-  { value: 'gargantuan', label: 'Gargantuan', cells: 4 },
+  { value: 'tiny', label: 'Tiny', cells: TOKEN_CELLS.tiny },
+  { value: 'small', label: 'Small', cells: TOKEN_CELLS.small },
+  { value: 'medium', label: 'Medium', cells: TOKEN_CELLS.medium },
+  { value: 'large', label: 'Large', cells: TOKEN_CELLS.large },
+  { value: 'huge', label: 'Huge', cells: TOKEN_CELLS.huge },
+  { value: 'gargantuan', label: 'Gargantuan', cells: TOKEN_CELLS.gargantuan },
 ] as const;
 export type TokenSize = (typeof TOKEN_SIZES)[number]['value'];
 

@@ -1,3 +1,4 @@
+import { PLAYERS_OPEN_DOORS } from '../../../../shared/walls';
 import { tabletopDefaults } from '@/lib/sections';
 import type { World } from '@/lib/model';
 import { useVault } from '@/stores/vault';
@@ -25,6 +26,10 @@ export type TableRules = {
   secretDeathSaves: boolean;
   /** Players can send each other private messages (off: only to the GM). */
   playerWhispers: boolean;
+  /** Players can open and close doors their tokens can reach (not a locked one). */
+  playersOpenDoors: boolean;
+  /** Players' tokens can't cross walls, closed doors and windows (off, as it was before there were doors: maps drawn for sight alone play the same). */
+  wallsStopTokens: boolean;
 };
 
 export const DEFAULT_TABLE_RULES: TableRules = {
@@ -36,6 +41,8 @@ export const DEFAULT_TABLE_RULES: TableRules = {
   creatureHpBars: true,
   secretDeathSaves: false,
   playerWhispers: true,
+  playersOpenDoors: PLAYERS_OPEN_DOORS,
+  wallsStopTokens: false,
 };
 
 /** A campaign's table settings, each as chosen or its default. */
@@ -73,6 +80,13 @@ export const TABLE_RULE_INFO: { group: string; rules: { key: keyof TableRules; l
   {
     group: 'Conditions',
     rules: [{ key: 'concentration', label: 'Track Concentration', note: 'Casting a concentration spell marks the caster (on their token and sheet), and ends the last one. Damage to them asks for a Constitution save; failing it ends the spell.' }],
+  },
+  {
+    group: 'Walls And Doors',
+    rules: [
+      { key: 'playersOpenDoors', label: 'Players Open And Close Doors', note: 'A door their token can reach (within 5 ft), unless you locked it. Off: only the GM does.' },
+      { key: 'wallsStopTokens', label: 'Walls Stop Players’ Tokens', note: 'A player’s token can’t cross a wall, a closed door or a window. The GM moves anything anywhere.' },
+    ],
   },
   {
     group: 'The Players',

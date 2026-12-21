@@ -5,7 +5,7 @@ import { diff, eventText, merge, redoable, seesEvent, undoable } from './events'
 import type { GameEvent } from './model';
 import type { TableRules } from './rules';
 
-const DEFAULT_TABLE_RULES: TableRules = { applyFromChat: true, playersApply: false, targeting: true, playersSeeHits: true, concentration: true, creatureHpBars: true, secretDeathSaves: false, playerWhispers: true };
+const DEFAULT_TABLE_RULES: TableRules = { applyFromChat: true, playersApply: false, targeting: true, playersSeeHits: true, concentration: true, creatureHpBars: true, secretDeathSaves: false, playerWhispers: true, playersOpenDoors: true, wallsStopTokens: false };
 
 const event = (id: string, extra: Partial<GameEvent> = {}): GameEvent => ({ id, createdAt: id, updatedAt: id, deletedAt: null, worldId: 'w', accountId: 'gm', who: 'GM', text: id, changes: [{ collection: 'tokens', id: 't', before: {}, after: {} }], ...extra });
 
@@ -63,4 +63,19 @@ test('the log’s words: a creature’s damage (its numbers only if the table sh
   assert.equal(describeEvent([{ collection: 'tokens', id: 't', before: sneaky, after: { ...sneaky, hidden: false } }], ctx()).playerText, 'Goblin appears.');
   assert.equal(describeEvent([{ collection: 'tokens', id: 't', before: goblin, after: { ...goblin, fate: 'dead', conditions: ['Prone'] } }], ctx()).text, 'Goblin is Prone, is dead.');
   assert.equal(describeEvent([{ collection: 'tokens', id: 't', before: goblin, after: { ...goblin, x: 70 } }], ctx({ liveSceneId: 'other' })).playerText, null, 'a scene the table can’t see');
+});
+
+test('doors in the log: the GM reads all of it; the players a door one of them opened or closed, and nothing of a secret one', () => {
+  const door = { id: 'd', kind: 'door' as const, points: [{ x: 0, y: 0 }, { x: 0, y: 70 }] };
+  const wall = { id: 'w', points: [{ x: 0, y: 0 }, { x: 0, y: 700 }] };
+  const scene = (walls: unknown[]) => ({ id: 's', worldId: 'w', name: 'Crypt', walls });
+  const change = (before: unknown[], after: unknown[]) => ({ collection: 'playScenes' as const, id: 's', before: scene(before), after: scene(after) });
+  const live = (extra: Partial<DescribeContext> = {}) => ctx({ liveSceneId: 's', ...extra });
+  assert.deepEqual(describeEvent([change([wall, door], [wall, { ...door, open: true }])], live({ byPlayer: true })), { text: 'Opens a door.', playerText: 'Opens a door.' });
+  assert.deepEqual(describeEvent([change([wall, { ...door, open: true }], [wall, door])], live()), { text: 'Closes a door.', playerText: null }, 'the GM’s: the GM’s alone');
+  assert.equal(describeEvent([change([wall, door], [wall, { ...door, secret: true }])], live()).text, 'Makes a door secret.');
+  assert.equal(describeEvent([change([wall, { ...door, secret: true }], [wall, { ...door, open: true }])], live()).text, 'Opens a secret door.');
+  assert.equal(describeEvent([change([wall, door], [wall, { ...door, locked: true }])], live()).text, 'Locks a door.');
+  assert.equal(describeEvent([change([wall, door], [wall, door, { ...door, id: 'e' }])], live()).playerText, null, 'a door drawn: the map changing, the GM’s');
+  assert.equal(describeEvent([change([wall, door], [wall, { ...door, open: true }])], ctx({ liveSceneId: 'other', byPlayer: true })).playerText, null, 'a scene the table can’t see');
 });

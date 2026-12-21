@@ -1,3 +1,4 @@
+import { isDoor, isOpen, type Wall } from '../../../../shared/walls';
 import type { Observed } from '@/stores/vault';
 import type { RollCard } from '../sheet/rolls';
 import { activeToken } from './logic';
@@ -9,7 +10,9 @@ import type { TableRules } from './rules';
  * made at the table says, as the GM reads it (everything) and as the
  * players do: a creature's hit points only when Table Settings shows them,
  * nothing of what's hidden (a hidden token, a scene the table can't see,
- * fog and walls, a roll for the GM only).
+ * fog and walls, a roll for the GM only). A door is the players' to read of
+ * when one of them opened or closed it; what the GM does with doors, a secret
+ * one above all, is the GM's alone.
  */
 
 type Rec = Record<string, unknown> & { id: string; worldId?: string; deletedAt?: string | null };
@@ -27,6 +30,8 @@ export type DescribeContext = {
   tokenNameById: (id: string) => string;
   sceneName: (id: string) => string;
   trackName: (id: string) => string;
+  /** One of the players did it (not the GM). */
+  byPlayer?: boolean;
 };
 
 /** A change's words: for the GM, for the players (none: the GM's alone), and (a whisper) whom it's for. */
@@ -134,6 +139,28 @@ function sheet(b: Rec | null, a: Rec | null): Described {
   return { gm: s ? [s] : [], players: s ? [s] : [] };
 }
 
+/** What was done with doors, from a scene's walls before and after; and whether something else about them changed. */
+function doors(before: unknown, after: unknown): { words: string[]; other: boolean } {
+  const was = new Map(((before as Wall[] | null) ?? []).map((w) => [w.id, w]));
+  const now = (after as Wall[] | null) ?? [];
+  const words: string[] = [];
+  let other = was.size !== now.length;
+  for (const a of now) {
+    const b = was.get(a.id);
+    if (!b || !isDoor(a) || !isDoor(b)) {
+      if (JSON.stringify(a) !== JSON.stringify(b)) other = true;
+      continue;
+    }
+    if (isOpen(a) !== isOpen(b)) words.push(`${isOpen(a) ? 'Opens' : 'Closes'} a ${b.secret || a.secret ? 'secret ' : b.locked ? 'locked ' : ''}door.`);
+    else if (Boolean(a.secret) !== Boolean(b.secret)) words.push(a.secret ? 'Makes a door secret.' : 'Reveals a secret door.');
+    if (Boolean(a.locked) !== Boolean(b.locked) && !isOpen(a)) words.push(a.locked ? 'Locks a door.' : 'Unlocks a door.');
+  }
+  return { words, other };
+}
+
+/** Whether a change is to a scene's doors: opened, closed, locked, made secret or revealed. */
+export const doorsMoved = (c: Observed) => c.collection === 'playScenes' && Boolean(c.before && c.after) && doors((c.before as Rec).walls, (c.after as Rec).walls).words.length > 0;
+
 function scene(b: Rec | null, a: Rec | null, ctx: DescribeContext): Described {
   const s = (a ?? b)!;
   const name = (s.name as string) || 'Untitled Scene';
@@ -161,7 +188,12 @@ function scene(b: Rec | null, a: Rec | null, ctx: DescribeContext): Described {
     } else if (key === 'nowPlaying') {
       const now = a!.nowPlaying as { trackId: string } | null | undefined;
       both(now ? `The music: ${ctx.trackName(now.trackId)}.` : 'The music stops.');
-    } else if (['fog', 'walls', 'grid', 'vision', 'image', 'background', 'width', 'height', 'credit'].includes(key)) map = true;
+    } else if (key === 'walls') {
+      const { words, other } = doors(b.walls, a!.walls);
+      gm.push(...words);
+      if (live && ctx.byPlayer) players.push(...words);
+      if (other) map = true;
+    } else if (['fog', 'grid', 'vision', 'image', 'background', 'width', 'height', 'credit'].includes(key)) map = true;
     else if (key !== 'order') gm.push(`The scene ${name}’s settings change.`);
   }
   if (map) gm.push(`The map of ${name} changes (its fog, walls or grid).`);

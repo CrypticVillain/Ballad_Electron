@@ -6,6 +6,7 @@ import { emptyVault } from '@/lib/model';
 import { useVault } from '@/stores/vault';
 import { defaultGrid } from '@/tabletop/battlemap/model';
 import { addToken, changeHp } from '@/tabletop/battlemap/tokens/actions';
+import { createPlayScene, updateSceneMap } from '../scenes/actions';
 import { ping } from './actions';
 import { eventsOf, redo, saveRewind, startHistory, undo } from './history';
 
@@ -119,4 +120,24 @@ test('not the game’s: pings, and another campaign’s things, aren’t recorde
   settle();
   assert.equal(eventsOf(world.id).length, 0);
   assert.equal(undo(world.id), undefined, 'nothing to undo');
+});
+
+test('a door opened and closed again is two things done, each undone on its own; undoing walls puts them back', () => {
+  const { world } = table();
+  const door = { id: 'd', kind: 'door' as const, points: [{ x: 0, y: 0 }, { x: 0, y: 50 }] };
+  const scene = createPlayScene(world.id, { name: 'Crypt', walls: [door] });
+  settle();
+  const walls = () => vault().playScenes[scene.id]!.walls!;
+  updateSceneMap(scene.id, { walls: [{ ...door, open: true }] });
+  settle();
+  updateSceneMap(scene.id, { walls: [door] });
+  settle();
+  const events = eventsOf(world.id).slice(-2);
+  assert.deepEqual(events.map((e) => e.text), ['Opens a door.', 'Closes a door.']);
+  undo(world.id);
+  assert.equal(walls()[0]!.open, true, 'the closing undone');
+  undo(world.id);
+  assert.equal(walls()[0]!.open ?? false, false, 'then the opening');
+  undo(world.id);
+  assert.equal(vault().playScenes[scene.id], undefined, 'and the scene with its door');
 });

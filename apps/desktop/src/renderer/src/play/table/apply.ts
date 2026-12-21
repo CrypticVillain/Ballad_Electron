@@ -1,4 +1,5 @@
 import { toast } from 'sonner';
+import { isOpen, playerDoor, withOpen, type DoorAnswer } from '../../../../shared/walls';
 import type { Ability } from '@/lib/model';
 import { ABILITY_NAME, modifier, saveBonus } from '@/lib/tabletop';
 import { useVault } from '@/stores/vault';
@@ -6,6 +7,7 @@ import { changeHp } from '@/tabletop/battlemap/tokens/actions';
 import type { TokenFate } from '@/tabletop/battlemap/model';
 import { canMove, type BoardAccess, type TokenView } from '@/tabletop/battlemap/tokens/resolve';
 import { cardRoll, d20Expression, type CardTarget, type RollCard, type SaveResult } from '../sheet/rolls';
+import { updatePlayScene } from '../scenes/actions';
 import { announce, postCard, type Speaker } from './actions';
 import { amountFor, concentrationDc, type ApplyHow } from './combat';
 import type { TableEntry } from './model';
@@ -17,6 +19,7 @@ import { viewOf } from './targets';
  * on): damage and healing applied to tokens, a target's save rolled, and
  * concentration kept: marked when a spell needing it is cast, put to a
  * Constitution save when its caster is hurt, ended when that save fails.
+ * And a player's hand on a door.
  */
 
 const store = () => useVault.getState();
@@ -85,6 +88,25 @@ export function tellFate(view: TokenView, fate: TokenFate | null, speaker: Speak
   const before = view.token.fate ?? null;
   store().patch('tokens', view.token.id, { fate });
   announce(speaker, fate === 'dead' ? `${view.name} is dead.` : fate === 'downed' ? `${view.name} is down.` : before === 'dead' ? `${view.name} isn’t dead after all.` : `${view.name} is up again.`);
+}
+
+/**
+ * A player opens or closes a door, if they may (shared/walls: one they know
+ * of, in a token of theirs' reach, not locked; the table checks it again,
+ * main/table.ts). Says why not, if not.
+ */
+export function tryDoor(sceneId: string, doorId: string, access: BoardAccess): DoorAnswer {
+  const v = store().vault;
+  const scene = v.playScenes[sceneId];
+  const walls = scene?.walls ?? [];
+  if (!scene || v.worlds[scene.worldId]?.tabletop?.frozen) return 'none';
+  const tokens = Object.values(v.tokens).filter((t) => {
+    const view = !t.deletedAt && t.sceneId === sceneId && viewOf(t.id);
+    return view && canMove(access, view);
+  });
+  const answer = playerDoor(walls.find((w) => w.id === doorId), { walls, grid: scene.grid, tokens, allowed: rulesOf(scene.worldId).playersOpenDoors });
+  if (answer === 'ok') updatePlayScene(sceneId, { walls: walls.map((w) => (w.id === doorId ? withOpen(w, !isOpen(w)) : w)) });
+  return answer;
 }
 
 // ── Concentration ──

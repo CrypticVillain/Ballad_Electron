@@ -1,16 +1,17 @@
+import { barriers, type Segment, type Wall } from '../../../../../shared/walls';
 import type { Point } from './grid';
 
 /**
  * Tabletop → Battle maps: walls, line of sight and light (pure, with tests
- * beside it). Walls are lines on the map that block sight. What a token sees
+ * beside it). Walls are lines on the map that block sight, as closed doors do
+ * (an open door and a window don't: shared/walls). What a token sees
  * is its visibility polygon (everything a straight line reaches from it
  * without crossing a wall, out to the map's edge), and of that, in a dark
  * scene, only what's lit (a light's own visibility, out to its reach) or
  * within its darkvision; in bright light, all of it.
  */
 
-export type Wall = { id: string; points: Point[] };
-export type Segment = [Point, Point];
+export type { Segment, Wall };
 
 /** The scene's light: bright or dim (everything in sight is seen; dim, shaded darker), or dark (only what's lit, or in darkvision). */
 export type Lighting = 'bright' | 'dim' | 'dark';
@@ -28,10 +29,9 @@ export const LIGHTS: { label: string; light: TokenLight | null }[] = [
   { label: 'Daylight (60 / 60 ft)', light: { bright: 60, dim: 60 } },
 ];
 
-/** Every wall's segments, and the map's edges. */
+/** Every line that blocks sight (walls, closed doors), and the map's edges. */
 export function segments(walls: Wall[], width: number, height: number): Segment[] {
-  const out: Segment[] = [];
-  for (const w of walls) for (let i = 1; i < w.points.length; i++) out.push([w.points[i - 1]!, w.points[i]!]);
+  const out: Segment[] = barriers(walls, 'sight').map((b) => b.line);
   const c = [
     { x: 0, y: 0 },
     { x: width, y: 0 },
@@ -86,15 +86,14 @@ export function inside(p: Point, poly: Point[]): boolean {
   return yes;
 }
 
-/** Whether a wall stands between two points. */
+/** Whether a wall or a closed door stands between two points. */
 export function blocked(from: Point, to: Point, walls: Wall[]): boolean {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
-  for (const w of walls)
-    for (let i = 1; i < w.points.length; i++) {
-      const t = hit(from, dx, dy, [w.points[i - 1]!, w.points[i]!]);
-      if (t !== null && t > 1e-9 && t < 1 - 1e-9) return true;
-    }
+  for (const { line } of barriers(walls, 'sight')) {
+    const t = hit(from, dx, dy, line);
+    if (t !== null && t > 1e-9 && t < 1 - 1e-9) return true;
+  }
   return false;
 }
 

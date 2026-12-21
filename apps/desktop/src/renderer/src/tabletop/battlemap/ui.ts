@@ -12,7 +12,8 @@ import type { TemplateShape } from '@/play/table/model';
  *   fog      reveal or hide (fogMode) with a box, a shape or a brush (fogShape, brush)
  *   mark     draw on it (Play: marks/), a pen, a highlighter, the eraser, the lasso
  *   template lay a spell's area (Play: play/table): a circle, a cone, a line, a square (templateShape)
- *   walls    draw walls that block sight (the GM's): click their corners, double-click or Enter ends one
+ *   walls    draw walls that block sight (the GM's): click their corners, double-click or Enter ends one;
+ *            or a door or a window (wallKind): click its two ends
  */
 export type BoardTool = 'select' | 'ruler' | 'lineup' | 'fog' | 'mark' | 'template' | 'walls';
 
@@ -28,6 +29,9 @@ type BoardUi = {
   setBrush: (squares: number) => void;
   templateShape: TemplateShape;
   setTemplateShape: (shape: TemplateShape) => void;
+  /** What the walls tool draws. */
+  wallKind: 'wall' | 'door' | 'window';
+  setWallKind: (kind: 'wall' | 'door' | 'window') => void;
   /** The GM sees the board as the players do (sight and light). */
   playersView: boolean;
   setPlayersView: (on: boolean) => void;
@@ -50,6 +54,8 @@ export const useBoardUi = create<BoardUi>((set) => ({
   setBrush: (brush) => set({ brush }),
   templateShape: 'circle',
   setTemplateShape: (templateShape) => set({ templateShape }),
+  wallKind: 'wall',
+  setWallKind: (wallKind) => set({ wallKind }),
   playersView: false,
   setPlayersView: (playersView) => set({ playersView }),
   selected: [],

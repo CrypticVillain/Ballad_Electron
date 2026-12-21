@@ -1,5 +1,6 @@
-import { BrickWallIcon, CrosshairIcon, SnowflakeIcon, XIcon, CircleIcon, CloudFogIcon, ScanEyeIcon, Undo2Icon, ConeIcon, Trash2Icon, MoveRightIcon, ShapesIcon, EyeIcon, EyeOffIcon, HandIcon, PaintbrushIcon, MaximizeIcon, MinusIcon, PenLineIcon, PlusIcon, RotateCcwIcon, RotateCwIcon, RulerIcon, SquareDashedIcon, SquareIcon, SplineIcon, UserRoundPlusIcon, type LucideIcon } from 'lucide-react';
+import { BrickWallIcon, DoorClosedIcon, Grid2x2Icon, CrosshairIcon, SnowflakeIcon, XIcon, CircleIcon, CloudFogIcon, ScanEyeIcon, Undo2Icon, ConeIcon, Trash2Icon, MoveRightIcon, ShapesIcon, EyeIcon, EyeOffIcon, HandIcon, PaintbrushIcon, MaximizeIcon, MinusIcon, PenLineIcon, PlusIcon, RotateCcwIcon, RotateCwIcon, RulerIcon, SquareDashedIcon, SquareIcon, SplineIcon, UserRoundPlusIcon, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { barriers, isOpen, withOpen, type DoorAnswer } from '../../../../../shared/walls';
 import { templateOutline, templateSize } from '@/play/table/logic';
 import type { BoardTemplate, TemplateShape } from '@/play/table/model';
 import { toast } from 'sonner';
@@ -10,6 +11,7 @@ import { mediaSrc } from '@/components/shared/Portrait';
 import type { Encounter } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { usePreferences } from '@/stores/preferences';
+import { lookAt, onWall, stoppedBy } from '../geometry/doors';
 import { addFogOp, fogged, rectPoints } from '../geometry/fog';
 import { formatDistance, gridPath, lineUp, measure, snap, type Point } from '../geometry/grid';
 import { freeSpot, inBox, nudge, sizeFromKind, snapToken } from '../geometry/tokens';
@@ -18,6 +20,7 @@ import { defaultFog, type BattleMap, type Fog, type FogOp } from '../model';
 import { addToken, moveTokens, placeCombatants, removeTokens, sourceOf, TOKEN_MIME, updateToken, type TokenSource } from '../tokens/actions';
 import { canMove, type BoardAccess, type TokenView } from '../tokens/resolve';
 import { useBoardUi, type BoardTool } from '../ui';
+import { DoorLayer } from './DoorLayer';
 import { FogLayer } from './FogLayer';
 import { VisionLayer } from './VisionLayer';
 import { sees, type LightSource, type Viewer, type Wall } from '../geometry/vision';
@@ -38,6 +41,10 @@ import { TokenTray } from './TokenTray';
  * paint with), and the Add Tokens tray (T). Anyone else (online: a player) can pan, zoom, turn and
  * measure, and pick and move only the tokens assigned to them; they don't
  * see hidden tokens or what's under the fog (fog is solid for them).
+ *
+ * Walls (W), with doors and windows in them: the GM draws them, and clicks a
+ * door's icon to open or close it (DoorLayer); a player can, near it, if
+ * Table Settings lets them, and may be stopped by walls (`wallsStop`).
  *
  * Keys with tokens picked: arrows nudge a square, Delete takes them off and
  * H hides or shows them (the GM's). Measuring, moving and the boxes you draw
@@ -72,6 +79,10 @@ export type BoardTable = {
   targets?: { ids: string[]; onToggle: (id: string) => void; onClear: () => void };
   /** The GM undid something (play/table/history): nothing on the board changes till they Save or Redo; panning and the ruler still work. */
   frozen?: boolean;
+  /** A player's try at a door (unset: Table Settings leaves doors to the GM): what came of it. */
+  onDoor?: (id: string) => DoorAnswer;
+  /** Walls, closed doors and windows stop the players' tokens (Play's Table Settings). */
+  wallsStop?: boolean;
 };
 
 type Camera = { x: number; y: number; zoom: number; rotation: number };
@@ -126,6 +137,8 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
   const [draft, setDraft] = useState<{ from: Point; to: Point } | null>(null);
   // A wall being drawn, corner by corner, and where the pointer is.
   const [wallDraft, setWallDraft] = useState<{ points: Point[]; hover: Point | null } | null>(null);
+  const wallKind = useBoardUi((s) => s.wallKind);
+  const setWallKind = useBoardUi((s) => s.setWallKind);
   const playersView = useBoardUi((s) => s.playersView);
   const setPlayersView = useBoardUi((s) => s.setPlayersView);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -180,6 +193,28 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [gm, sight, views, access, fog, viewers, lights, walls],
   );
+  // The doors and windows this viewer sees: the GM all; a player (or the GM looking as they do) none that's secret, under the fog or out of sight.
+  const openings = useMemo(
+    () => walls.filter((w) => w.kind && ((gm && (!sight || activeTool === 'walls')) || (!w.secret && lookAt(w).some((p) => !fogged(fog, p) && (!sight || sees(p, viewers, lights, walls, sight.lighting)))))),
+    [walls, gm, sight, activeTool, fog, viewers, lights],
+  );
+  const changeWall = (next: Wall) => onMapChange({ walls: walls.map((w) => (w.id === next.id ? next : w)) });
+  const pressDoor = (door: Wall) => {
+    if (gm) return changeWall(withOpen(door, !isOpen(door)));
+    const answer = table?.onDoor?.(door.id);
+    if (answer === 'locked') toast('It’s Locked', { id: 'door', description: 'The door doesn’t open.' });
+    else if (answer === 'far') toast('Too Far Away', { id: 'door', description: 'Move your token next to the door first.' });
+  };
+  const deleteWall = (gone: Wall) => {
+    const before = walls;
+    onMapChange({ walls: walls.filter((w) => w.id !== gone.id) });
+    toast(gone.kind === 'window' ? 'Window Deleted' : 'Door Deleted', { action: { label: 'Undo', onClick: () => onMapChange({ walls: before }) } });
+  };
+  /** Moves tokens; a player's, only where walls let them (Table Settings), saying what stopped them. */
+  const move = (moves: { id: string; x: number; y: number }[]) => {
+    const wall = moveTokens(moves, !gm && table?.wallsStop ? walls : []);
+    if (wall) toast(stoppedBy(wall), { id: 'stopped' });
+  };
   const below = gm ? shown : shown.filter((v) => !canMove(access, v));
   const above = gm ? [] : shown.filter((v) => canMove(access, v));
 
@@ -292,6 +327,12 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
   };
   /** A wall's corner: on the grid's corners (squares, snapping on), else where you clicked. */
   const corner = (p: Point): Point => (grid.snap && grid.kind === 'square' ? { x: grid.offsetX + Math.round((p.x - grid.offsetX) / grid.size) * grid.size, y: grid.offsetY + Math.round((p.y - grid.offsetY) / grid.size) * grid.size } : p);
+  /** A door's or a window's end: a wall's corner, on the wall it's by, if it's by one. */
+  const doorEnd = (p: Point): Point => {
+    const c = corner(p);
+    return onWall(c, walls, 1) ? c : (onWall(p, walls, grid.size / 3) ?? c);
+  };
+  const wallEnd = (p: Point) => (wallKind === 'wall' ? corner(p) : doorEnd(p));
   const finishWall = () => {
     // A double-click's two clicks land on one corner: once is enough.
     const points = (wallDraft?.points ?? []).filter((p, i, all) => i === 0 || p.x !== all[i - 1]!.x || p.y !== all[i - 1]!.y);
@@ -351,7 +392,7 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
       } else if (key in ARROWS && picked.length) {
         e.preventDefault();
         const [dx, dy] = ARROWS[key]!;
-        moveTokens(picked.map((t) => ({ id: t.id, ...nudge(grid, t, dx, dy) })));
+        move(picked.map((t) => ({ id: t.id, ...nudge(grid, t, dx, dy) })));
       } else if (gm && (key === 'delete' || key === 'backspace') && picked.length) {
         e.preventDefault();
         const undo = removeTokens(picked.map((t) => t.id));
@@ -435,7 +476,14 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
     if (table && e.button === 0 && e.altKey) return table.onPing(p);
     if (gm && e.button === 0 && activeTool === 'walls' && !spaceHeld) {
       // A wall, corner by corner; a double-click (or Enter) ends it.
-      const c = corner(p);
+      const c = wallEnd(p);
+      if (wallKind !== 'wall' && wallDraft) {
+        // A door or a window: its two ends, and it's there.
+        const from = wallDraft.points[0]!;
+        if (from.x === c.x && from.y === c.y) return;
+        onMapChange({ walls: [...walls, { id: newId(), kind: wallKind, points: [from, c] }] });
+        return setWallDraft(null);
+      }
       setWallDraft((w) => ({ points: [...(w?.points ?? []), c], hover: c }));
       return;
     }
@@ -488,7 +536,7 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
 
   const onPointerMove = (e: ReactPointerEvent) => {
     if (poly) setPoly((s) => (s ? { ...s, hover: toWorld(e.clientX, e.clientY) } : s));
-    if (wallDraft) setWallDraft((w) => (w ? { ...w, hover: corner(toWorld(e.clientX, e.clientY)) } : w));
+    if (wallDraft) setWallDraft((w) => (w ? { ...w, hover: wallEnd(toWorld(e.clientX, e.clientY)) } : w));
     if (activeTool === 'fog' && fogShape === 'brush') setBrushAt(toWorld(e.clientX, e.clientY));
     const d = drag.current;
     if (!d) return;
@@ -536,7 +584,7 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
         const o = d.origins.get(id);
         return o && (o.x !== p.x || o.y !== p.y);
       });
-      if (moved.length) moveTokens(moved.map(([id, p]) => ({ id, ...p })));
+      if (moved.length) move(moved.map(([id, p]) => ({ id, ...p })));
       setMoving(new Map());
     }
     if (d?.kind === 'marquee' && marquee) {
@@ -645,13 +693,29 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
           {sight && <VisionLayer id={board.id} width={board.width} height={board.height} walls={walls} lighting={sight.lighting} viewers={viewers} lights={lights} />}
           {gm && (walls.length > 0 || wallDraft) && (activeTool === 'walls' || !sight) && (
             <svg aria-hidden data-walls className="pointer-events-none absolute inset-0 overflow-visible" width={board.width} height={board.height} viewBox={`0 0 ${board.width} ${board.height}`}>
-              {walls.map((w) => (
-                <polyline key={w.id} points={w.points.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke="#f97316" strokeOpacity={activeTool === 'walls' ? 1 : 0.55} strokeWidth={activeTool === 'walls' ? 4 : 2} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+              {barriers(walls, 'sight').map(({ line: [a, b], wall }, i) => (
+                wall.kind ? null : <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#f97316" strokeOpacity={activeTool === 'walls' ? 1 : 0.55} strokeWidth={activeTool === 'walls' ? 4 : 2} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
               ))}
               {wallDraft && <polyline points={[...wallDraft.points, ...(wallDraft.hover ? [wallDraft.hover] : [])].map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke="#f97316" strokeWidth={4} strokeDasharray="8 6" vectorEffect="non-scaling-stroke" />}
             </svg>
           )}
           {above.length > 0 && tokenLayer(above)}
+          {openings.length > 0 && (
+            <DoorLayer
+              openings={openings}
+              gm={gm}
+              width={board.width}
+              height={board.height}
+              zoom={camera.zoom}
+              rotation={camera.rotation}
+              active={(activeTool === 'select' || activeTool === 'walls') && !spaceHeld}
+              usable={!frozen && (gm || Boolean(table?.onDoor))}
+              windows={activeTool === 'walls'}
+              onToggle={pressDoor}
+              onChange={changeWall}
+              onDelete={deleteWall}
+            />
+          )}
           {marks && <MarkSheet onId={marks.onId} access={access} width={board.width} height={board.height} e={ink} px={unit / zoomNow} />}
         </div>
       )}
@@ -739,6 +803,11 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
         setTemplateShape={setTemplateShape}
         onClearTemplates={table?.onClearTemplates}
         walls={walls.length}
+        wallKind={wallKind}
+        setWallKind={(kind) => {
+          setWallDraft(null);
+          setWallKind(kind);
+        }}
         onUndoWall={() => onMapChange({ walls: walls.slice(0, -1) })}
         onClearWalls={() => {
           const before = walls;
@@ -766,7 +835,7 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
         onFit={() => setCamera(fit(board, size.w, size.h, camera?.rotation ?? 0))}
       />
       {gm && tray && <TokenTray views={views} encounter={encounter} onAdd={(source) => place(source, viewCenter(), true)} onAddEncounter={(e, missing) => placeEncounter(e, missing)} onClose={() => setTray(false)} />}
-      <ToolHint tool={activeTool} measuring={Boolean(ruler && !ruler.done)} cell={unitName} picked={selectedIds.length} gm={gm} fogShape={fogShape} drawing={Boolean(poly)} />
+      <ToolHint tool={activeTool} measuring={Boolean(ruler && !ruler.done)} cell={unitName} picked={selectedIds.length} gm={gm} fogShape={fogShape} drawing={Boolean(poly)} wallKind={wallKind} />
     </div>
   );
 }
@@ -819,6 +888,8 @@ function Toolbar({
   setTemplateShape,
   onClearTemplates,
   walls,
+  wallKind,
+  setWallKind,
   onUndoWall,
   onClearWalls,
   playersView,
@@ -845,6 +916,8 @@ function Toolbar({
   setTemplateShape: (s: TemplateShape) => void;
   onClearTemplates?: () => void;
   walls: number;
+  wallKind: 'wall' | 'door' | 'window';
+  setWallKind: (kind: 'wall' | 'door' | 'window') => void;
   onUndoWall: () => void;
   onClearWalls: () => void;
   playersView: boolean;
@@ -904,6 +977,10 @@ function Toolbar({
       )}
       {gm && tool === 'walls' && (
         <div role="toolbar" aria-label="Walls" className="flex items-center gap-1 rounded-xl border bg-background/95 p-1 shadow-md backdrop-blur">
+          <ToolButton label="Draw Walls" on={wallKind === 'wall'} onClick={() => setWallKind('wall')} icon={BrickWallIcon} />
+          <ToolButton label="Draw Doors (on a wall, or in a gap)" on={wallKind === 'door'} onClick={() => setWallKind('door')} icon={DoorClosedIcon} />
+          <ToolButton label="Draw Windows (on a wall, or in a gap)" on={wallKind === 'window'} onClick={() => setWallKind('window')} icon={Grid2x2Icon} />
+          <span className="mx-1 h-5 w-px bg-border" />
           <span className="px-1.5 font-mono text-[11px] text-muted-foreground">{walls === 1 ? '1 wall' : `${walls} walls`}</span>
           <ToolButton label="Undo The Last Wall" onClick={onUndoWall} icon={Undo2Icon} />
           <ToolButton label="Clear The Walls" onClick={onClearWalls} icon={Trash2Icon} />
@@ -939,9 +1016,11 @@ function Toolbar({
   );
 }
 
-function ToolHint({ tool, measuring, cell, picked, gm, fogShape, drawing }: { tool: BoardTool; measuring: boolean; cell: string; picked: number; gm: boolean; fogShape: 'rect' | 'poly' | 'brush'; drawing: boolean }) {
+function ToolHint({ tool, measuring, cell, picked, gm, fogShape, drawing, wallKind }: { tool: BoardTool; measuring: boolean; cell: string; picked: number; gm: boolean; fogShape: 'rect' | 'poly' | 'brush'; drawing: boolean; wallKind: 'wall' | 'door' | 'window' }) {
   const text =
-    tool === 'walls'
+    tool === 'walls' && wallKind !== 'wall'
+      ? `Click a ${wallKind}’s two ends, on a wall or in a gap · ${wallKind === 'door' ? 'click a door’s icon to open or close it, right-click it for more' : 'sight and light pass, tokens don’t · click its icon for more'}`
+      : tool === 'walls'
       ? 'Click a wall’s corners · double-click or Enter ends it · walls block the players’ sight (Line of sight, in the scene’s settings)'
       : tool === 'template'
       ? 'Drag from where the spell starts · everyone sees it · Alt + click pings'

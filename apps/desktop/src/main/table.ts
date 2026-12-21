@@ -32,7 +32,9 @@
  * campaign, or back into one it left.
  *
  * Who may change what (the GM everything, a player only their tokens) is the
- * Play window's to keep for now; online, it's checked here.
+ * Play window's to keep for now; online, it's checked here. A scene is checked
+ * here already: a player's window changes only the turn order and the doors
+ * they may open or close (shared/walls), and is told what it couldn't.
  */
 import { BrowserWindow, ipcMain, shell } from 'electron';
 import fs from 'node:fs';
@@ -40,6 +42,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { TableAct, TableCampaign, TableChange, TableInvite, TablePlaying } from '../shared/ipc';
 import { IPC } from '../shared/ipc';
+import { playerScene, type TableRecords } from '../shared/walls';
 import { accountDir, activeAccountId, getRegistry } from './accounts';
 import { iconImage } from './appIcon';
 import { replaceFileSync } from './files';
@@ -188,7 +191,29 @@ function deliver(accountId: string, changes: TableChange[], version?: number) {
   else writeChanges(accountId, changes, version);
 }
 
-export function send(ownerId: string, changes: TableChange[]) {
+/**
+ * A player's changes, their scenes' down to what a player may change. What
+ * was refused goes back to their window, so it shows the scene as it is.
+ */
+function allowed(ownerId: string, changes: TableChange[]): TableChange[] {
+  const me = activeAccountId();
+  if (ownerId === me || !changes.some((c) => c.collection === 'playScenes')) return changes;
+  const records = (readVault(ownerId) ?? {}) as Record<string, Record<string, unknown>>;
+  // What the file couldn't take yet counts too.
+  for (const { collection, id, record } of owed.get(ownerId) ?? []) records[collection] = { ...records[collection], [id]: record };
+  const back: TableChange[] = [];
+  const out = changes.flatMap((c) => {
+    if (c.collection !== 'playScenes') return [c];
+    const record = playerScene(records as TableRecords, c.id, c.record as Record<string, unknown> | null, me);
+    if (JSON.stringify(record) !== JSON.stringify(c.record)) back.push({ ...c, record });
+    return record ? [{ ...c, record }] : [];
+  });
+  if (back.length && playWindow && !playWindow.isDestroyed()) playWindow.webContents.send(IPC.tableChanges, back);
+  return out;
+}
+
+export function send(ownerId: string, sent: TableChange[]) {
+  const changes = allowed(ownerId, sent);
   if (!changes.length) return;
   deliver(ownerId, changes);
   mirrorSheets(ownerId, changes);

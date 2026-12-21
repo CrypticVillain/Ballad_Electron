@@ -1,8 +1,10 @@
 import { damage, heal } from '@/lib/tabletop';
 import { live, newId, now, type Encounter, type Entry, type Monster, type PlayerCharacter } from '@/lib/model';
 import { useVault } from '@/stores/vault';
+import { inTheWay } from '../../../../../shared/walls';
 import type { Point } from '../geometry/grid';
 import { freeSpot, nextName, sizeFromKind, snapToken } from '../geometry/tokens';
+import type { Wall } from '../geometry/vision';
 import type { GridSettings, Token } from '../model';
 
 /**
@@ -89,9 +91,21 @@ export function addToken(board: TokenBoard, source: TokenSource, at: Point, inpu
 
 export const updateToken = (id: string, changes: Partial<Token>) => store().patch('tokens', id, changes);
 
-/** Moves tokens to where they were dropped (already snapped). */
-export function moveTokens(moves: { id: string; x: number; y: number }[]) {
-  for (const m of moves) updateToken(m.id, { x: m.x, y: m.y });
+/**
+ * Moves tokens to where they were dropped (already snapped). `walls` (a
+ * player's move, when Table Settings says walls stop them): a token whose
+ * way crosses a wall, a closed door or a window stays where it was. Returns
+ * the first thing in the way, if anything was.
+ */
+export function moveTokens(moves: { id: string; x: number; y: number }[], walls: Wall[] = []): Wall | null {
+  let stopped: Wall | null = null;
+  for (const m of moves) {
+    const token = store().vault.tokens[m.id];
+    const wall = token ? inTheWay(token, m, walls) : null;
+    if (wall) stopped ??= wall;
+    else updateToken(m.id, { x: m.x, y: m.y });
+  }
+  return stopped;
 }
 
 /** Takes tokens off the board (soft); returns their undo. */

@@ -85,6 +85,8 @@ const AREAS = [
   // Play (play/) has its own files; Copy Campaign carries its scenes, so Tabletop's file too.
   { when: /src\/renderer\/src\/play\//, files: ['play', 'play-board', 'tabletop'] },
   { when: /screens\/(tabletop|library)\/|components\/tabletop\/|tabletop\/|lib\/(tabletop|dice|encounterMath|compendium|library)/, files: ['tabletop'] },
+  // Walls, doors and windows: the board, its geometry, and the table's rules for them.
+  { when: /src\/shared\/walls|tabletop\/battlemap\/(board|geometry)\/|play\/table\/(apply|rules|describe|history|hooks)/, files: ['doors'] },
   // Play runs on Tabletop's shared board, music and players.
   { when: /src\/renderer\/src\/tabletop\/(battlemap|music|members|encounters)\/|src\/main\/(table|media)\.ts/, files: ['play', 'play-board'] },
 ];

@@ -212,6 +212,8 @@ test('Play’s scenes come along with their grid, and in their sidebar spaces', 
   const crypt = createPlayScene(c.world.id, { name: 'The Crypt', image: 'crypt.png', width: 1400, height: 1000 });
   createPlayScene(c.world.id, { name: 'Blank Field' });
   updateSceneMap(crypt.id, { grid: { ...crypt.grid, size: 64, offsetX: 12, kind: 'hexRows' } });
+  const doors = [{ id: 'w', points: [{ x: 0, y: 0 }, { x: 0, y: 640 }] }, { id: 'd', kind: 'door' as const, locked: true, secret: true, points: [{ x: 0, y: 64 }, { x: 0, y: 128 }] }];
+  updateSceneMap(crypt.id, { walls: doors });
   updateWorld(c.world.id, { layouts: { play: { spaces: [{ id: 'sp', name: 'Arc I', folders: [], items: [crypt.id] }] } } });
   const contents = campaignContents(vault(), c.world.id);
   assert.deepEqual(contents.play.map((s) => [s.name, s.detail]), [['The Crypt', undefined], ['Blank Field', 'Blank']]);
@@ -224,6 +226,7 @@ test('Play’s scenes come along with their grid, and in their sidebar spaces', 
   assert.equal(scenes[0]!.image, 'crypt.png');
   assert.deepEqual([scenes[0]!.grid.kind, scenes[0]!.grid.size, scenes[0]!.grid.offsetX], ['hexRows', 64, 12]);
   assert.deepEqual(world.layouts?.play?.spaces[0]?.items, [scenes[0]!.id]);
+  assert.deepEqual(scenes[0]!.walls, doors, 'its walls and doors, locked and secret as they were');
 });
 
 test('a scene’s tokens come with it: linked to the copies, unlinked or left off when theirs weren’t copied', () => {
