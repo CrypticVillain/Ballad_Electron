@@ -2,7 +2,7 @@ import '@/lib/test-env';
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { createPc, createWorld } from '@/lib/actions';
-import { CLASSES, featureOwner, refreshFeatures, slotsAt } from '@/lib/compendium/classes';
+import { buildCharacter, CLASSES, emptyDraft, featureOwner, pactAt, refreshFeatures, slotsAt } from '@/lib/compendium/classes';
 import {
   addProficiencies,
   blockedBy,
@@ -123,15 +123,23 @@ test('a warlock’s Pact Magic is a pool of its own beside the shared slots', ()
   assert.deepEqual(multiclassSlots([entry('warlock', 5), entry('fighter', 1)]), { slots: null, pact: { level: 3, max: 2 } });
 });
 
-test('slots when the classes change keep what’s spent; a lone warlock’s move to Pact Magic and back', () => {
-  const warlock = sheet([entry('warlock', 3)], { slots: slotsAt(cls('warlock'), 3, [[0, 0], [2, 1]]) });
-  assert.deepEqual(warlock.slots[1], [2, 1]);
+test('a warlock’s slots are always Pact Magic, one class or several, back on a short rest; slots when the classes change keep what’s spent', () => {
+  // One class: Pact Magic, no spell slots, whatever's passed in as spent.
+  assert.deepEqual(maxes(slotsAt(cls('warlock'), 3, [[0, 0], [2, 1]])), []);
+  assert.deepEqual(pactAt(cls('warlock'), 3, 1), { level: 2, max: 2, used: 1 });
+  assert.deepEqual(pactAt(cls('warlock'), 11), { level: 5, max: 3, used: 0 });
+  assert.equal(pactAt(cls('wizard'), 3), undefined);
+  const warlock = sheet([entry('warlock', 3)], { slots: slotsAt(cls('warlock'), 3), pact: pactAt(cls('warlock'), 3, 1) });
+  assert.deepEqual(shortRest(warlock).pact, { level: 2, max: 2, used: 0 }, 'a short rest gives a lone warlock’s slots back');
   const two = slotsFor(warlock, [entry('warlock', 3), entry('fighter', 1)]);
   assert.deepEqual(two.pact, { level: 2, max: 2, used: 1 });
-  assert.deepEqual(maxes(two.slots), [], 'the warlock’s slots aren’t in the shared ones any more');
-  const back = slotsFor({ ...warlock, ...withClasses([entry('warlock', 3), entry('fighter', 1)]), ...two }, [entry('warlock', 4)]);
-  assert.equal(back.pact, undefined);
-  assert.deepEqual(back.slots[1], [2, 1]);
+  assert.deepEqual(maxes(two.slots), []);
+  const back = slotsFor({ ...warlock, ...withClasses([entry('warlock', 3), entry('fighter', 1)]), ...two }, [entry('warlock', 5)]);
+  assert.deepEqual(back.pact, { level: 3, max: 2, used: 1 }, 'still Pact Magic, at the new level');
+  assert.deepEqual(maxes(back.slots), []);
+  // Made in the character creator: the same.
+  const made = buildCharacter({ ...emptyDraft(null), name: 'Odile', classId: 'warlock', level: 3 }, () => undefined);
+  assert.deepEqual([maxes(made.slots), made.pact], [[], { level: 2, max: 2, used: 0 }]);
 
   const wizard = sheet([entry('wizard', 3)], { slots: slotsAt(cls('wizard'), 3, [[4, 3], [2, 0]]) });
   const cleric = slotsFor(wizard, [entry('wizard', 3), entry('cleric', 1)]);
@@ -202,12 +210,15 @@ test('hit dice pool by size: spent one at a time, half of them back on a long re
   assert.equal(sent.changes?.hp?.current, 16);
 });
 
-test('a character of one class rests and spends hit dice just as before', () => {
-  const pc = sheet([entry('fighter', 5)], { hitDie: 10 });
-  assert.deepEqual(Object.keys(longRest(pc)).sort(), ['deathSaves', 'hp', 'slots', 'traits']);
-  const sent = hitDieCard({ ...pc, hp: { max: 40, current: 10, temp: 0 } }, () => 0.999);
+test('a character of one class has a pool of hit dice too: spent one at a time, none once they’re gone, half back on a long rest', () => {
+  const pc = sheet([entry('fighter', 5)], { hitDie: 10, hp: { max: 40, current: 10, temp: 0 } });
+  assert.deepEqual(hitDice(pc), [{ die: 10, max: 5, used: 0 }]);
+  const sent = hitDieCard(pc, () => 0.999);
   assert.equal(sent.card.rolls[0]!.expression, '1d10');
-  assert.deepEqual(Object.keys(sent.changes!), ['hp']);
+  assert.deepEqual(sent.changes?.hitDiceUsed, { 10: 1 });
+  const out = hitDieCard({ ...pc, hitDiceUsed: { 10: 5 } }, () => 0.999);
+  assert.deepEqual([out.card.rolls.length, out.changes], [0, undefined], 'none left: no roll, no healing');
+  assert.deepEqual(longRest({ ...pc, hitDiceUsed: { 10: 5 } }).hitDiceUsed, { 10: 3 }, 'half of five, rounded down, back');
 });
 
 // ── Features ──

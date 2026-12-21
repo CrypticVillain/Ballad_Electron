@@ -10,7 +10,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { updateRecord } from '@/lib/actions';
-import { CLASSES, classOf, featuresAt, mergeFeatures, refreshFeatures, slotsAt, spellCounts, toFeature, type Trait } from '@/lib/compendium/classes';
+import { CLASSES, classOf, featuresAt, isPactCaster, mergeFeatures, pactAt, refreshFeatures, slotsAt, spellCounts, toFeature, type Trait } from '@/lib/compendium/classes';
 import { addProficiencies, blockedBy, castingAbility, changeClasses, multiclassProficiencies, prerequisiteText, settleFeatures, spellListOf } from '@/lib/compendium/multiclass';
 import { classesOf, classLine, isMulticlass } from '@/lib/multiclass';
 import { ABILITY_NAME, actionKind, averageLevelHp, improve, modifier, proficiencyBonus, signed, usesFromText } from '@/lib/tabletop';
@@ -91,6 +91,8 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
   // One class before and after: the sheet changes just as it always has.
   const single = !multi && !joining;
   const multiSlots = single ? null : changeClasses(pc, next);
+  /** A warlock's Pact Magic after this level, one class or several. */
+  const pactAfter = single ? pactAt(cls, level) : multiSlots?.pact;
   const steps: Step[] = [
     ...(choosing ? (['class'] as Step[]) : []),
     'hp',
@@ -146,6 +148,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
           abilities: scores,
           traits: mergeFeatures(refreshFeatures(traits, next, scores), added),
           slots: cls ? slotsAt(cls, level, pc.slots) : pc.slots,
+          ...(isPactCaster(cls) ? { pact: pactAt(cls, level, pc.pact?.used) } : {}),
           spells: [...pc.spells, ...learned.filter((s) => !known(s))],
           hitDie,
           ...(getsSubclass ? { subclass: subclass.name.trim(), subclassId: subclass.srd ? cls!.subclass!.id : undefined } : {}),
@@ -434,9 +437,9 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
           {step === 'spells' && cls && (
             <div className="flex flex-col gap-4">
               <SlotTable before={single ? slotsAt(cls, pc.level) : pc.slots} after={single ? slotsAt(cls, level) : multiSlots!.slots!} />
-              {!single && multiSlots?.pact && (
+              {pactAfter && (
                 <p className="font-mono text-[13px]">
-                  Pact Magic: {multiSlots.pact.max} level {multiSlots.pact.level} {multiSlots.pact.max === 1 ? 'slot' : 'slots'}, back on a short rest.
+                  Pact Magic: {pactAfter.max} level {pactAfter.level} {pactAfter.max === 1 ? 'slot' : 'slots'}, back on a short rest.
                 </p>
               )}
               <p className="text-[14px] text-muted-foreground">

@@ -205,7 +205,7 @@ export function seedCampaign(): World {
   const odile = createPc(w, {
     name: 'Odile Vance', player: 'Jordan', species: 'Tiefling', className: 'Warlock', subclass: 'The Fathomless', background: 'Haunted One', level: 3,
     abilities: abilities(8, 14, 13, 12, 10, 16), saves: ['wis', 'cha'], skills: ['Arcana', 'Deception', 'Investigation', 'Religion'], expertise: [],
-    hp: { max: 24, current: 24, temp: 0 }, ac: 12, speed: 30, slots: slots(0, 2),
+    hp: { max: 24, current: 24, temp: 0 }, ac: 12, speed: 30, slots: noSlots(), pact: { level: 2, max: 2, used: 0 },
     attacks: [{ name: 'Eldritch Blast', bonus: 5, damage: '1d10+3' }],
     spellcasting: 'cha',
     currency: { cp: 0, sp: 6, ep: 0, gp: 21, pp: 0 },

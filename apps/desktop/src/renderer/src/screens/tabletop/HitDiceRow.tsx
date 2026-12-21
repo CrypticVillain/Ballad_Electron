@@ -3,20 +3,19 @@ import { rollAndShow } from '@/components/tabletop/rolling';
 import { Hint } from '@/components/shared/Hint';
 import { Button } from '@/components/ui/button';
 import { updateRecord } from '@/lib/actions';
-import { hitDice, isMulticlass, setHitDiceUsed } from '@/lib/multiclass';
+import { hitDice, setHitDiceUsed } from '@/lib/multiclass';
 import { heal, modifier, signed } from '@/lib/tabletop';
 import type { PlayerCharacter } from '@/lib/model';
 import { hitDieCard } from '@/play/sheet/cards';
 import { usePlayMode } from '@/play/sheet/playMode';
 
 /**
- * A multiclass character's hit dice, a pool for each size: how many are
+ * A character's hit dice, a pool for each size (one, for one class): how many are
  * left, a button to spend one (rolled, plus CON, and healed; at the table in
- * Play Mode), and one to take a die back. Nothing for a character of one class.
+ * Play Mode), and one to take a die back.
  */
 export function HitDiceRow({ pc }: { pc: PlayerCharacter }) {
   const play = usePlayMode();
-  if (!isMulticlass(pc)) return null;
   const spend = (die: number, used: number) => {
     if (play) return play.send(hitDieCard(pc, undefined, die));
     const con = modifier(pc.abilities.con);

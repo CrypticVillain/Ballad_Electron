@@ -174,13 +174,27 @@ export function refreshFeatures(traits: Feature[], classes: ClassEntry[], scores
 
 // ── Spells ──────────────────────────────────────────────────────────────
 
-/** A class's spell slots at a level, as the sheet keeps them ([max, used] for levels 1-9). */
+/** Whether a class casts with Pact Magic (the warlock): its slots are a pool of their own, back on a short rest, not spell slots. */
+export const isPactCaster = (cls: Pick<CharacterClass, 'id'> | undefined) => cls?.id === 'warlock';
+
+/**
+ * A class's spell slots at a level, as the sheet keeps them ([max, used] for
+ * levels 1-9). A warlock has none: its table is Pact Magic (`pactAt`).
+ */
 export function slotsAt(cls: CharacterClass | undefined, level: number, used: [number, number][] = []): [number, number][] {
-  const slots = cls?.levels[level - 1]?.slots;
+  const slots = isPactCaster(cls) ? Array<number>(9).fill(0) : cls?.levels[level - 1]?.slots;
   return Array.from({ length: 9 }, (_, i) => {
     const max = slots?.[i] ?? used[i]?.[0] ?? 0;
     return [max, Math.min(used[i]?.[1] ?? 0, max)] as [number, number];
   });
+}
+
+/** A warlock's Pact Magic at a class level: how many slots, all of one level (keeping what's spent); undefined for any other class. */
+export function pactAt(cls: CharacterClass | undefined, level: number, used = 0): PlayerCharacter['pact'] {
+  if (!isPactCaster(cls)) return undefined;
+  const row = cls!.levels[Math.min(20, level) - 1]?.slots ?? [];
+  const at = row.findIndex((n) => n > 0);
+  return at < 0 ? undefined : { level: at + 1, max: row[at]!, used: Math.min(used, row[at]!) };
 }
 
 /**
@@ -376,6 +390,7 @@ export function buildCharacter(d: Draft, item: (name: string) => ItemInfo | unde
     ac: armorClass(scores.dex, armor),
     speed: species?.speed ?? 30,
     slots: slotsAt(cls, level),
+    ...(isPactCaster(cls) ? { pact: pactAt(cls, level) } : {}),
     spellcasting: cls?.spellcasting ?? null,
     spells: d.spells.map((s) => ({ ...s, prepared: true, ...(cls ? { className: cls.name } : {}) })),
     attacks,

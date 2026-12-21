@@ -283,17 +283,11 @@ function PcSheet({ pc, world, options, send, speaker }: { pc: PlayerCharacter; w
           </Group>
           <Group title="Rest">
             <div className="flex flex-wrap gap-1.5">
-              {isMulticlass(pc) ? (
-                hitDice(pc).map(({ die, max, used }) => (
-                  <Button key={die} variant="outline" size="xs" aria-label={`Spend a d${die} hit die`} disabled={used >= max} onClick={() => send(hitDieCard(pc, undefined, die))}>
-                    <HeartIcon /> Spend A d{die} ({max - used}/{max})
-                  </Button>
-                ))
-              ) : (
-                <Button variant="outline" size="xs" onClick={() => send(hitDieCard(pc))}>
-                  <HeartIcon /> Spend A Hit Die (d{pc.hitDie ?? 8})
+              {hitDice(pc).map(({ die, max, used }) => (
+                <Button key={die} variant="outline" size="xs" aria-label={`Spend a d${die} hit die`} disabled={used >= max} onClick={() => send(hitDieCard(pc, undefined, die))}>
+                  <HeartIcon /> Spend A d{die} ({max - used}/{max})
                 </Button>
-              )}
+              ))}
               <Button variant="outline" size="xs" onClick={() => send({ ...textCard('Short Rest', pc.name, 'Uses that come back on a short rest are back.'), changes: shortRest(pc) })}>
                 <SunIcon /> Short Rest
               </Button>

@@ -24,7 +24,7 @@ describe('Multiclass', () => {
   const steps = async () => (await dialog().getByRole('navigation', { name: 'Steps' }).getByRole('button').allTextContents()).map((s) => s.replace(/^\d+/, '').trim());
   const next = () => dialog().getByRole('button', { name: /^Next:/ }).click();
 
-  test('a character of one class levels up as before', async () => {
+  test('a character of one class levels up as before, and has hit dice to spend', async () => {
     await go(t.win, '/');
     await choose(t.win, 'The character you play', 'Kael Thorn');
     const before = pc('Kael Thorn');
@@ -47,7 +47,13 @@ describe('Multiclass', () => {
     assert.equal(after.hp.max, before.hp.max + 8, 'the d10’s average plus Constitution');
     assert.deepEqual([after.abilities.str, after.abilities.dex], [17, 14]);
     assert.equal(await main().getByRole('textbox', { name: 'Class', exact: true }).inputValue(), 'Fighter');
-    assert.equal(await main().getByRole('group', { name: 'Hit dice' }).count(), 0);
+    // One pool of hit dice, as many as their level: one spent, then a long rest gives half back.
+    const dice = main().getByRole('group', { name: 'Hit dice' });
+    assert.equal(await dice.getByLabel('d10 hit dice left').innerText(), '4/4');
+    await dice.getByRole('button', { name: 'Spend a d10 hit die' }).click();
+    await dice.getByLabel('d10 hit dice left').filter({ hasText: '3/4' }).waitFor();
+    await t.saved();
+    assert.deepEqual(pc('Kael Thorn').hitDiceUsed, { 10: 1 });
   });
 
   test('Wren takes up the rogue by leveling up; the monk needs what they haven’t got', async () => {

@@ -1,5 +1,5 @@
 import { spellAbility } from '@/lib/compendium/multiclass';
-import { hitDice, isMulticlass, setHitDiceUsed } from '@/lib/multiclass';
+import { hitDice, setHitDiceUsed } from '@/lib/multiclass';
 import type { Ability, Feature, Item, ItemInfo, Monster, PlayerCharacter, SpellInfo } from '@/lib/model';
 import { ABILITY_NAME, modifier, saveBonus, signed, skillBonus, spellAttack, spellSaveDc, initiative as initiativeBonus } from '@/lib/tabletop';
 import { castDice, cardRoll, d20Expression, damageRolls, itemHealing, parseAction, parseSpell, splitDamage, tidy, type CardRoll, type RollCard, type RollMode } from './rolls';
@@ -165,14 +165,15 @@ export function deathSaveCard(pc: PlayerCharacter, rng: Rng = Math.random): Sent
   return { card: { kind: 'death', title: 'Death Save', subtitle: `${pc.name} · ${outcome}`, rolls: [r] }, changes };
 }
 
-/** A hit die spent on a short rest: its roll plus CON, healed. A multiclass character's comes out of its size's pool (`die`; else the biggest left). */
+/** A hit die spent on a short rest: its roll plus CON, healed. It comes out of its size's pool (`die`; else the biggest left), and only while one is left. */
 export function hitDieCard(pc: PlayerCharacter, rng: Rng = Math.random, die?: number): Sent {
   const con = modifier(pc.abilities.con);
-  const pools = isMulticlass(pc) ? hitDice(pc) : [];
-  const pool = pools.find((p) => (die === undefined ? p.used < p.max : p.die === die)) ?? pools[0];
-  const r = cardRoll('Hit Die', `1d${pool?.die ?? pc.hitDie ?? 8}${con ? signed(con) : ''}`, { heal: true }, rng)!;
+  const pools = hitDice(pc);
+  const pool = pools.find((p) => (die === undefined ? p.used < p.max : p.die === die));
+  if (!pool || pool.used >= pool.max) return textCard('Hit Die', pc.name, `No ${die ? `d${die} ` : ''}hit dice left. A long rest gives back half of them.`);
+  const r = cardRoll('Hit Die', `1d${pool.die}${con ? signed(con) : ''}`, { heal: true }, rng)!;
   const gained = Math.max(0, r.total);
-  return { card: { kind: 'hitdie', title: 'Hit Die', subtitle: `${pc.name} · ${gained} hit points back`, rolls: [r] }, changes: { hp: { ...pc.hp, current: Math.min(pc.hp.max, pc.hp.current + gained) }, ...(pool ? { hitDiceUsed: setHitDiceUsed(pc, pool.die, pool.used + 1) } : {}) } };
+  return { card: { kind: 'hitdie', title: 'Hit Die', subtitle: `${pc.name} · ${gained} hit points back`, rolls: [r] }, changes: { hp: { ...pc.hp, current: Math.min(pc.hp.max, pc.hp.current + gained) }, hitDiceUsed: setHitDiceUsed(pc, pool.die, pool.used + 1) } };
 }
 
 /** Words only (a combat action's rules, a note): sent as a card with no rolls. */

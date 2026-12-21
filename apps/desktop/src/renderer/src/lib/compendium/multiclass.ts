@@ -1,7 +1,7 @@
 import { classesOf, isMulticlass, withClasses, type ClassFields } from '@/lib/multiclass';
 import { ABILITY_NAME, modifier, proficiencyBonus, SKILLS } from '@/lib/tabletop';
 import type { Abilities, Ability, ClassEntry, Feature, PlayerCharacter, SpellInfo } from '@/lib/model';
-import { baseName, CLASSES, classOf, slotsAt, type CharacterClass, type Trait } from './classes';
+import { baseName, CLASSES, classOf, type CharacterClass, type Trait } from './classes';
 
 /**
  * multiclass.ts — the SRD 5.1's multiclassing rules, in our own words. Pure;
@@ -166,30 +166,23 @@ export function multiclassSlots(classes: ClassEntry[]): { slots: number[] | null
 type SlotFields = Pick<PlayerCharacter, 'slots' | 'pact'>;
 
 /**
- * A sheet's slots once their classes are `next`, keeping what's spent. Slots
- * set by hand stay where the SRD has nothing to say (no casting class) and
- * are never lowered beside a class that isn't the SRD's. A lone warlock's
- * slots are in `slots`: they move to `pact` with a second class, and back.
+ * A sheet's slots once their classes are `next`, keeping what's spent: one
+ * class or several, the same rules (a warlock's are always Pact Magic, never
+ * spell slots). Slots set by hand stay where the SRD has nothing to say (no
+ * casting class) and are never lowered beside a class that isn't the SRD's.
  */
 export function slotsFor(pc: ClassFields & SlotFields, next: ClassEntry[]): SlotFields {
-  const spentAt = (i: number) => pc.slots[i]?.[1] ?? 0;
-  const was = classesOf(pc);
-  const loneWarlock = !pc.pact && was.length === 1 && casterKind(was[0]!) === 'pact';
   const byHand = next.some((c) => !classOf(c));
-  // What a class no longer there gave goes with it.
-  const kept = byHand || !(loneWarlock || multiclassSlots(was).slots);
-  if (next.length === 1) {
-    const used = pc.slots.map(([max, n], i) => [kept ? max : 0, n + (i + 1 === pc.pact?.level ? pc.pact.used : 0)] as [number, number]);
-    return { slots: slotsAt(classOf(next[0]!), next[0]!.level, used), pact: undefined };
-  }
+  // What a class no longer there gave goes with it; slots no SRD class gave stay.
+  const kept = byHand || !multiclassSlots(classesOf(pc)).slots;
   const { slots, pact } = multiclassSlots(next);
   return {
     slots: Array.from({ length: 9 }, (_, i) => {
-      const had = kept && !loneWarlock ? (pc.slots[i]?.[0] ?? 0) : 0;
+      const had = kept ? (pc.slots[i]?.[0] ?? 0) : 0;
       const max = slots ? (byHand ? Math.max(slots[i]!, had) : slots[i]!) : had;
-      return [max, loneWarlock ? 0 : Math.min(spentAt(i), max)] as [number, number];
+      return [max, Math.min(pc.slots[i]?.[1] ?? 0, max)] as [number, number];
     }),
-    pact: pact ? { ...pact, used: Math.min(pact.max, pc.pact?.used ?? (loneWarlock ? pc.slots.reduce((n, [, used]) => n + used, 0) : 0)) } : undefined,
+    pact: pact ? { ...pact, used: Math.min(pact.max, pc.pact?.used ?? 0) } : undefined,
   };
 }
 
