@@ -3,12 +3,14 @@
  *
  * Security defaults (keep them): the renderer is sandboxed, isolated from the
  * preload, and has no Node. Links that leave the app open in the browser, and
- * the window can't be navigated away from the app.
+ * the window can't be navigated away from the app. Right-clicking text has
+ * its menu: spelling suggestions, Cut, Copy, Paste (contextMenu.ts).
  */
 import { BrowserWindow, screen, shell } from 'electron';
 import { join } from 'node:path';
 import { iconImage } from './appIcon';
 import { startBehind, toBottom } from './behind';
+import { attachTextMenu } from './contextMenu';
 import { noFocus } from './focus';
 import { windowBackground } from './look';
 
@@ -94,6 +96,7 @@ export function createMainWindow(): BrowserWindow {
   });
 
   window.once('ready-to-show', () => (NO_FOCUS ? reveal(window) : window.show()));
+  attachTextMenu(window, NO_FOCUS);
 
   // target="_blank" / window.open → the user's browser, never a new Electron window.
   window.webContents.setWindowOpenHandler(({ url }) => {

@@ -264,14 +264,14 @@ function readContent(content: unknown[]) {
   return { text, words: wordCount(text), links: blocksLinks(content) };
 }
 
-/** Saves what the editor holds, and adds the words gained to today's count. */
-export function updateSceneContent(id: string, content: unknown[]) {
+/** Saves what the editor holds, and adds the words gained to today's count (unless they weren't `typed`: Find and Replace's). */
+export function updateSceneContent(id: string, content: unknown[], typed = true) {
   const scene = vault().scenes[id];
   if (!scene) return;
   const read = readContent(content);
   const gained = read.words - scene.words;
   updateScene(id, { content, ...read });
-  if (gained > 0) logWords(gained);
+  if (typed && gained > 0) logWords(gained);
 }
 
 /** Moves a scene (or part) one place up or down among its siblings. */

@@ -37,17 +37,18 @@ export function autoRevision(scene: Scene) {
 
 /** Bumped when a revision is restored: the editor reloads the scene's text (its key changes). */
 export const useEditorReload = create<{ keys: Record<string, number> }>(() => ({ keys: {} }));
-const reload = (sceneId: string) => useEditorReload.setState((s) => ({ keys: { ...s.keys, [sceneId]: (s.keys[sceneId] ?? 0) + 1 } }));
+/** An open editor of this scene reads its text again (it was changed from outside). */
+export const reloadEditor = (sceneId: string) => useEditorReload.setState((s) => ({ keys: { ...s.keys, [sceneId]: (s.keys[sceneId] ?? 0) + 1 } }));
 
 /** Puts an old revision back (saving the scene as it is first, so nothing is lost). Gives back how to undo it. */
 export function restoreRevision(scene: Scene, revision: Revision): () => void {
   const before = saveRevision(scene, 'Before restoring', true);
   // Not as typing: restoring words isn't writing them today.
   updateScene(scene.id, { content: revision.content, text: revision.text, words: revision.words });
-  reload(scene.id);
+  reloadEditor(scene.id);
   return () => {
     updateScene(scene.id, { content: before.content, text: before.text, words: before.words });
-    reload(scene.id);
+    reloadEditor(scene.id);
   };
 }
 
