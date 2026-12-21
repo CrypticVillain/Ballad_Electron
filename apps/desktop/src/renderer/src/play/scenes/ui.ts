@@ -27,6 +27,9 @@ type PlayUi = {
   /** The table's log beside the board (Play's window). */
   log: boolean;
   setLog: (open: boolean) => void;
+  /** Whose sheet the Sheet shows (a party member's id, or `m:` and a creature's); null: the first. Macros' @{…} read it too. */
+  sheetWho: string | null;
+  setSheetWho: (who: string | null) => void;
   /** The sheet beside the board (Play's window): rolls into the chat. */
   sheet: boolean;
   setSheet: (open: boolean) => void;
@@ -50,6 +53,8 @@ export const usePlayUi = create<PlayUi>((set) => ({
   setCreating: (creating) => set({ creating }),
   log: false,
   setLog: (log) => set({ log }),
+  sheetWho: null,
+  setSheetWho: (sheetWho) => set({ sheetWho }),
   sheet: false,
   setSheet: (sheet) => set({ sheet }),
   events: false,

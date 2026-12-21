@@ -5,7 +5,7 @@ import { stamp } from '../common';
 import type { Speaker } from './actions';
 import { describeEvent, doorsMoved, type DescribeContext } from './describe';
 import type { EventChange, GameEvent } from './model';
-import { diff, merge, redoable, undoable } from './events';
+import { diff, merge, redoable, undoable, withoutSound } from './events';
 import { rulesOf } from './rules';
 
 /**
@@ -27,7 +27,7 @@ import { rulesOf } from './rules';
 
 const store = () => useVault.getState();
 
-/** What the game log records: the table's own things (not the Library, the Scratchpad, music tracks). */
+/** What the game log records: the table's own things (not the Library, the Scratchpad, music tracks, random tables, macros; a scene's sound: events.withoutSound). */
 const GAME: Collection[] = ['tokens', 'pcs', 'playScenes', 'worlds', 'templates', 'marks', 'handouts', 'tableLog'];
 
 /** How long a burst of changes counts as one thing done (a click's changes land within a few milliseconds). */
@@ -89,7 +89,7 @@ function quietly(fn: () => void) {
 function flush() {
   timer = null;
   const s = speaker;
-  const changes = merge(pending);
+  const changes = withoutSound(merge(pending));
   pending = [];
   if (!s || !changes.length) return;
   const key = changes.map((c) => `${c.collection}:${c.id}:${diff(c).after ? Object.keys(diff(c).after!).sort().join(',') : '-'}`).join('|');

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { describeEvent, type DescribeContext } from './describe';
-import { diff, eventText, merge, redoable, seesEvent, undoable } from './events';
+import { diff, eventText, merge, redoable, seesEvent, undoable, withoutSound } from './events';
 import type { GameEvent } from './model';
 import type { TableRules } from './rules';
 
@@ -78,4 +78,18 @@ test('doors in the log: the GM reads all of it; the players a door one of them o
   assert.equal(describeEvent([change([wall, door], [wall, { ...door, locked: true }])], live()).text, 'Locks a door.');
   assert.equal(describeEvent([change([wall, door], [wall, door, { ...door, id: 'e' }])], live()).playerText, null, 'a door drawn: the map changing, the GM’s');
   assert.equal(describeEvent([change([wall, door], [wall, { ...door, open: true }])], ctx({ liveSceneId: 'other', byPlayer: true })).playerText, null, 'a scene the table can’t see');
+});
+
+test('the game log leaves out how the table sounds: a layer or a sound alone isn’t recorded; with a scene starting, the layers go with it', () => {
+  const scene = { id: 's', worldId: 'w', name: 'Road', fog: 1, ambience: [{ trackId: 'rain', volume: 0.5, start: 'auto' }], ambiencePlaying: {} as Record<string, string>, sounds: [] as unknown[] };
+  const layer = { collection: 'playScenes' as const, id: 's', before: scene, after: { ...scene, ambiencePlaying: { rain: 't' }, ambience: [{ trackId: 'rain', volume: 0.9, start: 'auto' }] } };
+  assert.deepEqual(withoutSound([layer]), [], 'a layer started, its volume: nothing done in the game');
+  const fogAndSound = { ...layer, after: { ...layer.after, fog: 2, sounds: [{ id: 'x' }] } };
+  assert.deepEqual(diff(withoutSound([fogAndSound])[0]!), { collection: 'playScenes', id: 's', before: { fog: 1 }, after: { fog: 2 } }, 'only the fog');
+  const world = { collection: 'worlds' as const, id: 'w', before: { id: 'w', tabletop: {} }, after: { id: 'w', tabletop: { live: { sceneId: 's' } } } };
+  const started = withoutSound([world, { ...layer, after: { ...layer.after, sounds: [{ id: 'x' }] } }]);
+  assert.equal(started.length, 2);
+  assert.deepEqual(diff(started[1]!).after, { ambiencePlaying: { rain: 't' } }, 'the layers that started with the scene, not its sounds or volumes');
+  const created = { collection: 'playScenes' as const, id: 'n', before: null, after: scene };
+  assert.deepEqual(withoutSound([created]), [created], 'a new scene is recorded whole');
 });

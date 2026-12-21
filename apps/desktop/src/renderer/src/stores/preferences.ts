@@ -52,6 +52,7 @@ export const DELETE_AREAS = [
   'tabletop:party',
   'tabletop:homebrew',
   'tabletop:music',
+  'tabletop:tables',
   'play:scenes',
   'all:organizing',
 ] as const;
@@ -82,6 +83,7 @@ export const DELETE_AREA_INFO: Record<DeleteArea, { group: string; label: string
   'tabletop:timeline': { group: 'Tabletop', label: 'Timeline', note: 'Events, and storylines with their events' },
   'tabletop:party': { group: 'Tabletop', label: 'Characters & Sheets', note: 'Characters, and the attacks, spells, items and features on their sheets' },
   'tabletop:music': { group: 'Tabletop', label: 'Music', note: 'Tracks in the Library (encounters and scenes skip them; their files stay beside the vault)' },
+  'tabletop:tables': { group: 'Tabletop', label: 'Random Tables', note: 'Tables in the Library (a table that rolls on one says it’s missing)' },
   'play:scenes': { group: 'Play', label: 'Scenes', note: 'Scenes and their tokens (their pictures stay beside the vault)' },
   'tabletop:homebrew': { group: 'Tabletop', label: 'Homebrew Spells & Items', note: 'Your own spells and items (the Library’s are only hidden)' },
   'all:organizing': { group: 'Everywhere', label: 'Spaces & Folders', note: 'Only when they hold something; what’s inside is never deleted' },

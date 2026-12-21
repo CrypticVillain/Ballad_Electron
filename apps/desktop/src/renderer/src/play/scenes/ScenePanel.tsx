@@ -6,15 +6,19 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { World } from '@/lib/model';
 import { MapPanel, PanelSection } from '@/tabletop/battlemap/MapPanel';
+import { AmbiencePicker, Soundboard } from '@/tabletop/music/LayersPicker';
 import { MusicPicker } from '@/tabletop/music/MusicPicker';
 import { deletePlayScene, playTrack, updatePlayScene, updateSceneMap } from './actions';
 import type { PlayScene } from './model';
+import { playSound, setAmbience, setLayerPlaying, setSoundboard, stopSounds } from './sound';
 
 /**
  * Play → Scenes: a scene's settings, beside the board (the GM's). Its name;
  * its music (from the Library: each track plays when the scene starts or by
  * hand; in a session, once it's started, ▶ plays one for the table, else it
- * lets you listen); the map's settings (tabletop/battlemap: grid, measuring,
+ * lets you listen); its ambience (layers looping under the music, each at
+ * its volume) and soundboard (sound effects, once each), played for the
+ * table the same way; the map's settings (tabletop/battlemap: grid, measuring,
  * fog, picture); and Delete.
  */
 export function ScenePanel({ world, scene, session, onDeleted, header }: { world: World; scene: PlayScene; session: boolean; onDeleted: () => void; header?: ReactNode }) {
@@ -49,6 +53,13 @@ export function ScenePanel({ world, scene, session, onDeleted, header }: { world
       <PanelSection title="Music">
         <MusicPicker music={scene.music} onChange={(music) => updatePlayScene(scene.id, { music })} onPlay={live ? (trackId) => playTrack(scene.id, trackId) : undefined} playing={live ? (scene.nowPlaying?.trackId ?? null) : undefined} />
         {!live && <p className="text-[12px] text-muted-foreground">{session ? 'Start the scene to play music for the table; until then ▶ lets you listen.' : 'In a session (Open Play), the scene’s music plays for the table; here ▶ lets you listen.'}</p>}
+      </PanelSection>
+      <PanelSection title="Ambience">
+        <AmbiencePicker layers={scene.ambience} onChange={(ambience) => setAmbience(scene.id, ambience)} playing={scene.ambiencePlaying} onToggle={live ? (trackId, on) => setLayerPlaying(scene.id, trackId, on) : undefined} />
+        <p className="text-[12px] text-muted-foreground">Layers loop under the music, all at once, each as loud as you set it for everyone.</p>
+      </PanelSection>
+      <PanelSection title="Soundboard">
+        <Soundboard sounds={scene.soundboard} onChange={(soundboard) => setSoundboard(scene.id, soundboard)} onPlay={live ? (effect) => playSound(scene.id, effect) : undefined} onStop={live ? () => stopSounds(scene.id) : undefined} />
       </PanelSection>
     </MapPanel>
   );

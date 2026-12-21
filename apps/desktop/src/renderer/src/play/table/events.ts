@@ -17,6 +17,34 @@ export function diff(c: Observed): EventChange {
   return { collection: c.collection, id: c.id, before: pick(b), after: pick(a) };
 }
 
+/** A scene's sound: its ambience and soundboard (how it's set up), which layers play, and the sounds just played. */
+export const SOUND_FIELDS = ['ambience', 'soundboard', 'ambiencePlaying', 'sounds'] as const;
+
+/**
+ * What the game log keeps of a burst of changes: not how the table sounds.
+ * A scene's sound changed on its own (a layer started, its volume, a sound
+ * effect) isn't something done in the game, so Undo never takes it back. Only
+ * when the scene the table sees changes with it (Start, Stop, Show) do the
+ * layers that played go with that, to come back with an Undo; sound effects
+ * never do (they were played once).
+ */
+export function withoutSound(changes: Observed[]): Observed[] {
+  const staged = changes.some((c) => c.collection === 'worlds');
+  const kept: readonly string[] = staged ? ['ambiencePlaying'] : [];
+  return changes.flatMap((c) => {
+    if (c.collection !== 'playScenes' || !c.before || !c.after) return [c];
+    const b = c.before as Record<string, unknown>;
+    const a = { ...(c.after as Record<string, unknown>) };
+    for (const k of SOUND_FIELDS) {
+      if (kept.includes(k)) continue;
+      if (k in b) a[k] = b[k];
+      else delete a[k];
+    }
+    const differs = Object.keys({ ...a, ...b }).some((k) => k !== 'updatedAt' && JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null));
+    return differs ? [{ ...c, after: a }] : [];
+  });
+}
+
 /** Changes to the same record folded together: its first before, its last after. */
 export function merge(changes: Observed[]): Observed[] {
   const out = new Map<string, Observed>();

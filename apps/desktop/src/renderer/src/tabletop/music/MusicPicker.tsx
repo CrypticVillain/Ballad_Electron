@@ -1,16 +1,13 @@
-import { MusicIcon, PauseIcon, PlayIcon, PlusIcon, XIcon } from 'lucide-react';
-import { useState } from 'react';
-import { FIELD } from '@/components/shared/Field';
+import { PauseIcon, PlayIcon, XIcon } from 'lucide-react';
 import { SelectField } from '@/components/shared/SelectField';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
 import { useLive } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 import { attachTrack, detachTrack, formatDuration, setTrackStart } from './actions';
 import { noMusic, type AttachedMusic, type TrackStart } from './model';
 import { previewTrack, usePreviewing } from './preview';
+import { TrackChooser } from './TrackChooser';
 
 /**
  * Tabletop → Music: the tracks attached to an encounter or a scene, from the
@@ -22,12 +19,7 @@ export function MusicPicker({ music, onChange, onPlay, playing }: { music: Attac
   const current = music ?? noMusic();
   const library = useLive('music');
   const previewing = usePreviewing();
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
   const byId = new Map(library.map((t) => [t.id, t]));
-  const attached = new Set(current.tracks.map((t) => t.trackId));
-  const q = query.trim().toLowerCase();
-  const choices = library.filter((t) => !attached.has(t.id) && (!q || t.name.toLowerCase().includes(q))).sort((a, b) => a.name.localeCompare(b.name));
 
   return (
     <div className="flex flex-col gap-2">
@@ -71,35 +63,7 @@ export function MusicPicker({ music, onChange, onPlay, playing }: { music: Attac
         </ul>
       )}
       <div className="flex items-center gap-2">
-        <Popover open={open} onOpenChange={setOpen}>
-          <PopoverTrigger asChild>
-            <Button variant="outline" size="sm">
-              <PlusIcon /> Add Music
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="start" className="flex w-72 flex-col gap-2 p-2">
-            <Input aria-label="Search the Library’s music" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search the Library’s music" className={cn(FIELD, 'h-8')} />
-            <ul className="flex max-h-64 flex-col overflow-y-auto">
-              {choices.map((t) => (
-                <li key={t.id}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onChange(attachTrack(current, t.id, current.tracks.some((x) => x.start === 'auto') ? 'manual' : 'auto'));
-                      setOpen(false);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-muted"
-                  >
-                    <MusicIcon className="size-3.5 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate">{t.name || 'Untitled Track'}</span>
-                    <span className="font-mono text-[10.5px] text-muted-foreground">{formatDuration(t.duration)}</span>
-                  </button>
-                </li>
-              ))}
-              {!choices.length && <li className="px-2 py-4 text-center text-[12px] text-muted-foreground">{library.length ? 'Nothing else matches.' : 'The Library has no music yet: Library → Music → Add Music.'}</li>}
-            </ul>
-          </PopoverContent>
-        </Popover>
+        <TrackChooser label="Add Music" taken={current.tracks.map((t) => t.trackId)} onPick={(id) => onChange(attachTrack(current, id, current.tracks.some((x) => x.start === 'auto') ? 'manual' : 'auto'))} />
         <label className="ml-auto flex cursor-pointer items-center gap-2 text-[12.5px]">
           Loop
           <Switch checked={current.loop} onCheckedChange={(loop) => onChange({ ...current, loop })} />

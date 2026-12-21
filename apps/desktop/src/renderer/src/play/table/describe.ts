@@ -195,7 +195,8 @@ function scene(b: Rec | null, a: Rec | null, ctx: DescribeContext): Described {
     } else if (key === 'nowPlaying') {
       const now = a!.nowPlaying as { trackId: string } | null | undefined;
       both(now ? `The music: ${ctx.trackName(now.trackId)}.` : 'The music stops.');
-    } else if (key === 'walls') {
+    } else if (['ambience', 'soundboard', 'ambiencePlaying', 'sounds'].includes(key)) continue;
+    else if (key === 'walls') {
       const { words, other } = doors(b.walls, a!.walls);
       gm.push(...words);
       if (live && ctx.byPlayer) players.push(...words);

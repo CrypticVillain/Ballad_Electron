@@ -53,6 +53,7 @@ const SHOWN: { collection: Collection; noun: (r: AnyRecord, vault: Vault) => str
   { collection: 'vfx', noun: () => 'VFX Shot', name: (r) => str(r.code) || str(r.description) },
   { collection: 'cues', noun: () => 'Music Cue', name: (r) => str(r.title) },
   { collection: 'music', noun: () => 'Track', name: (r) => str(r.name) },
+  { collection: 'randomTables', noun: () => 'Random Table', name: (r) => str(r.name) },
   { collection: 'handouts', noun: () => 'Handout', name: (r) => str(r.name) },
   { collection: 'spells', noun: () => 'Spell', name: (r) => str(r.name) },
   { collection: 'items', noun: () => 'Item', name: (r) => str(r.name) },

@@ -19,3 +19,11 @@ test('the chat’s commands: rolls, the GM’s rolls, whispers, emotes', () => {
   assert.deepEqual(whisperTarget('gm a secret', people), { accountId: 'gm', text: 'a secret' });
   assert.equal(whisperTarget('Nobody hi', people), null);
 });
+
+test('a roll with spaces in its dice; a random table’s roll, for everyone or the GM', () => {
+  assert.deepEqual(parseCommand('/r 1d20 + 5 - 1 Sneaky'), { kind: 'roll', expression: '1d20+5-1', label: 'Sneaky', hidden: false });
+  assert.deepEqual(parseCommand('/r 1d20 +2nd attack'), { kind: 'roll', expression: '1d20', label: '+2nd attack', hidden: false });
+  assert.deepEqual(parseCommand('/table  Tavern Rumors '), { kind: 'table', name: 'Tavern Rumors', hidden: false });
+  assert.deepEqual(parseCommand('/gtable Road Encounters'), { kind: 'table', name: 'Road Encounters', hidden: true });
+  assert.equal(parseCommand('/table').kind, 'error');
+});

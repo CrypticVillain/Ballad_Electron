@@ -1,15 +1,22 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useRouter } from '@tanstack/react-router';
-import { useEffect } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { toast } from 'sonner';
 import { NoSidebarSearch } from '@/components/shell/Sidebar';
+import type { World } from '@/lib/model';
 import { LibraryIndex, LibraryScreen } from '@/screens/library/LibraryScreen';
+import type { BoardAccess } from '@/tabletop/battlemap/tokens/resolve';
+import { TableChat } from '@/tabletop/tables/chat';
+import type { TableResult } from '@/tabletop/tables/roll';
+import { useSpeaker } from '../table/hooks';
+import { postTableRoll } from '../table/run';
 
 /**
  * The Library in Play's window (the GM's: Library at the foot of the Scenes
  * sidebar). The window has no router of its own, and the Library's pages
  * are routes (/library/$kind?id=…), so it gets one in memory with just
  * those. It's kept while the window is open: back from a scene, the Library
- * is where it was left. A link out of the Library (a creature copied to the
+ * is where it was left. Its random tables roll into the table's chat
+ * (TableChat), to everyone or the GM alone. A link out of the Library (a creature copied to the
  * Bestiary, then Open) is for the main window: it stays here and says so.
  */
 
@@ -38,13 +45,18 @@ function makeRouter() {
   });
 }
 
-export function PlayLibrary() {
+export function PlayLibrary({ world, access }: { world: World; access: BoardAccess }) {
   router ??= makeRouter();
+  const speaker = useSpeaker(world, access);
+  const post = useCallback((result: TableResult, hidden: boolean) => postTableRoll(speaker, result, hidden), [speaker]);
+  const chat = useMemo(() => ({ post }), [post]);
   return (
     <div className="flex min-w-0 flex-1">
       <NoSidebarSearch>
-        {/* The Library's routes are the main router's too (the same ids): its hooks are typed against that one. */}
-        <RouterProvider router={router as never} />
+        <TableChat.Provider value={chat}>
+          {/* The Library's routes are the main router's too (the same ids): its hooks are typed against that one. */}
+          <RouterProvider router={router as never} />
+        </TableChat.Provider>
       </NoSidebarSearch>
     </div>
   );

@@ -9,12 +9,12 @@ import type { DieGroup } from '@/lib/tabletop';
 import { cn } from '@/lib/utils';
 import { useUi } from '@/stores/ui';
 import { useVault } from '@/stores/vault';
-import { cardRoll, type RollCard } from '../sheet/rolls';
-import { emote, logRoll, postCard, say, type Speaker } from './actions';
+import type { RollCard } from '../sheet/rolls';
+import { logRoll, type Speaker } from './actions';
 import { AppliedLine, ApplyMenu, CardTargets, ConcentrationCheck, type CardContext } from './CardActions';
 import { CardDice } from './CardDice';
 import { appliable } from './combat';
-import { parseCommand, whisperTarget } from './commands';
+import { prepareCommand } from './run';
 import { accountColor, seesEntry } from './logic';
 import { useTableRules } from './rules';
 import type { TableEntry } from './model';
@@ -25,7 +25,8 @@ import type { TableEntry } from './model';
  * you see them); every roll lands here as it's made (the dice tray's, and
  * the sheet's as cards: an attack with its damage, a spell, a feature's or
  * an item's text); and what the table is told (combat starts). Roll20's
- * commands work: /r, /gr, /w, /em. The GM can roll hidden.
+ * commands work: /r, /gr, /w, /em (and the GM's /table, a random
+ * table's roll: play/table/run). The GM can roll hidden.
  */
 export function TableLog({ speaker, gm, people, onClose }: { speaker: Speaker; gm: boolean; people: { accountId: string; name: string }[]; onClose: () => void }) {
   const log = useVault((s) => s.vault.tableLog);
@@ -51,23 +52,12 @@ export function TableLog({ speaker, gm, people, onClose }: { speaker: Speaker; g
   const access = useMemo(() => ({ gm, accountId: speaker.accountId }), [gm, speaker.accountId]);
   const whispers = rules.playerWhispers || gm;
   const others = people.filter((p) => p.accountId !== speaker.accountId && (whispers || p.name.endsWith('(GM)')));
-  const whom = (id: string | null) => (id === null ? undefined : [id]);
   const send = () => {
     const words = text.trim();
     if (!words) return;
-    const c = parseCommand(words);
-    if (c.kind === 'error') return void toast.error(c.message);
-    if (c.kind === 'say') say(speaker, c.text, whom(to));
-    else if (c.kind === 'emote') emote(speaker, c.text);
-    else if (c.kind === 'roll') {
-      const r = cardRoll(c.label || 'Roll', c.expression);
-      if (!r) return void toast.error('That isn’t a roll', { description: 'Try /r 1d20+5, /r 2d6+3 or /r 4d6kh3.' });
-      postCard(speaker, { kind: 'roll', title: c.label || c.expression, rolls: [r] }, c.hidden || (gm && hidden) ? [] : whom(to));
-    } else {
-      const target = whisperTarget(c.to, [...others, ...people.filter((p) => p.accountId === speaker.accountId)].map((p) => ({ ...p, gm: p.name.endsWith('(GM)') })));
-      if (!target || !target.text) return void toast.error('Whisper to whom?', { description: `Start with their name: /w ${others[0]?.name.split(' ')[0] ?? 'Name'} meet me outside` });
-      say(speaker, target.text, [target.accountId]);
-    }
+    const prepared = prepareCommand(words, { speaker, gm, people, to, hidden: gm && hidden });
+    if ('error' in prepared) return void toast.error(prepared.error, prepared.hint ? { description: prepared.hint } : undefined);
+    prepared.run();
     setText('');
   };
   // The GM's hidden rolls: a roll from now on goes to the chat for the GM only.
@@ -111,7 +101,7 @@ export function TableLog({ speaker, gm, people, onClose }: { speaker: Speaker; g
             <SendIcon />
           </Button>
         </div>
-        <span className="px-0.5 font-mono text-[10px] text-muted-foreground">/r 1d20+5 · /gr 2d6 (the GM only) · /w Name … · /em …</span>
+        <span className="px-0.5 font-mono text-[10px] text-muted-foreground">/r 1d20+5 · /gr 2d6 (the GM only) · /w Name … · /em …{gm ? ' · /table Name' : ''}</span>
       </form>
     </aside>
   );

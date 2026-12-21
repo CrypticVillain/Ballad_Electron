@@ -265,3 +265,26 @@ test('a scene’s tokens come with it: linked to the copies, unlinked or left of
   assert.deepEqual([plainGhoul.kind, plainGhoul.refId, plainGhoul.ac, plainGhoul.hp!.current, plainGhoul.conditions], ['other', null, ac, maxHp, []]);
   assert.equal(left.find((t) => t.name === 'Quill')!.image, 'quill.png');
 });
+
+test('random tables come along (rolling on each other by name), and a scene’s ambience is set up but not playing', async () => {
+  const { createTable } = await import('@/tabletop/tables/actions');
+  const { deletions } = await import('@/lib/trash');
+  const c = campaign();
+  const weather = createTable(c.world.id, { name: 'Weather', mode: 'weight', rows: [{ id: 'r', text: 'fog', weight: 1 }] });
+  createTable(c.world.id, { name: 'Road', mode: 'weight', rows: [{ id: 'r', text: 'A day of [[Weather]]', weight: 1 }] });
+  const scene = createPlayScene(c.world.id, { name: 'Road', ambience: [{ trackId: 'rain', volume: 0.4, start: 'auto' }], ambiencePlaying: { rain: '2026-12-21T20:00:00Z' }, sounds: [{ id: 'x', trackId: 'thunder', volume: 1, at: '2026-12-21T20:00:00Z' }] });
+  const contents = campaignContents(vault(), c.world.id);
+  assert.deepEqual(contents.tables.map((t) => t.name), ['Road', 'Weather']);
+  const { vault: next, world } = copyCampaign(vault(), c.world.id, everything(contents, 'Copy'));
+  const tables = ofWorld(next.randomTables, world.id);
+  assert.deepEqual(tables.map((t) => t.name).sort(), ['Road', 'Weather']);
+  assert.ok(!tables.some((t) => t.id === weather.id), 'new records');
+  const copied = ofWorld(next.playScenes, world.id).find((s) => s.name === 'Road')!;
+  assert.equal(copied.ambience?.length, 1);
+  assert.equal(copied.ambiencePlaying, undefined);
+  assert.equal(copied.sounds, undefined);
+  assert.ok(scene.ambiencePlaying?.rain, 'the original as it was');
+  // Deleted, a table is in the Trash by name.
+  useVault.getState().remove('randomTables', weather.id);
+  assert.equal(deletions(vault())[0]!.lead.noun, 'Random Table');
+});

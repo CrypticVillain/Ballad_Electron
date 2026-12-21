@@ -28,6 +28,18 @@ export type AttachedMusic = {
   loop: boolean;
 };
 
+/**
+ * An ambience layer on a scene (rain, a crowd, a fire): it loops under the
+ * music, with the others, as loud as the GM sets it (0 to 1) for everyone.
+ */
+export type AmbienceLayer = { trackId: string; volume: number; start: TrackStart };
+
+/** A sound effect ready on a scene's soundboard, as loud as the GM sets it (0 to 1). */
+export type SoundEffect = { trackId: string; volume: number };
+
+/** A sound effect played for the table: once, from `at`. */
+export type PlayedSound = SoundEffect & { id: string; at: string };
+
 export const noMusic = (): AttachedMusic => ({ tracks: [], loop: true });
 
 /**

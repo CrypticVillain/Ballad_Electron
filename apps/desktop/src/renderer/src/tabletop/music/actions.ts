@@ -95,7 +95,7 @@ export function usesOf(trackId: string): { encounters: string[]; scenes: string[
   const has = (m?: AttachedMusic) => Boolean(m?.tracks.some((t) => t.trackId === trackId));
   return {
     encounters: live(v.encounters).filter((e) => has(e.music)).map((e) => e.name || 'Untitled Encounter'),
-    scenes: live(v.playScenes).filter((s) => has(s.music)).map((s) => s.name || 'Untitled Scene'),
+    scenes: live(v.playScenes).filter((s) => has(s.music) || [...(s.ambience ?? []), ...(s.soundboard ?? [])].some((t) => t.trackId === trackId)).map((s) => s.name || 'Untitled Scene'),
   };
 }
 

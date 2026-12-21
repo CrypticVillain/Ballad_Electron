@@ -25,6 +25,8 @@ export const VAULT_VERSION = 5;
 
 // The Writing modules' own records (each in its folder under writing/).
 import type { TableRules } from '@/play/table/rules';
+import type { Macro } from '@/play/macros/model';
+import type { RandomTable } from '@/tabletop/tables/model';
 import type { Loot } from '@/tabletop/encounters/rewards';
 import type { Arc } from '@/writing/arcs/model';
 import type { WorldCalendar } from '@/writing/calendar/model';
@@ -728,6 +730,10 @@ export type Vault = {
   inks: Record<string, Ink>;
   marks: Record<string, BoardMark>;
   handouts: Record<string, Handout>;
+  /** Tabletop: a campaign's rollable random tables, the GM's (tabletop/tables). */
+  randomTables: Record<string, RandomTable>;
+  /** Play: everyone's saved chat commands, each one's own (play/macros). */
+  macros: Record<string, Macro>;
   /** Play: the table's log (rolls, chat, whispers, pings) and the areas laid on its scenes (play/table). */
   tableLog: Record<string, TableEntry>;
   templates: Record<string, BoardTemplate>;
@@ -738,10 +744,10 @@ export type Vault = {
 export type Collection = Exclude<keyof Vault, 'version'>;
 export type RecordOf<C extends Collection> = Vault[C][string];
 
-export const COLLECTIONS: Collection[] = ['worlds', 'books', 'parts', 'scenes', 'entries', 'relationships', 'storylines', 'events', 'days', 'shots', 'shootDays', 'budget', 'pcs', 'monsters', 'encounters', 'maps', 'spells', 'items', 'pictures', 'shares', 'copies', 'writingMaps', 'arcs', 'research', 'revisions', 'comments', 'scriptSnapshots', 'breakdown', 'gear', 'releases', 'vfx', 'cues', 'cuts', 'playScenes', 'tokens', 'music', 'libraryLayouts', 'inks', 'marks', 'handouts', 'tableLog', 'templates', 'gameLog'];
+export const COLLECTIONS: Collection[] = ['worlds', 'books', 'parts', 'scenes', 'entries', 'relationships', 'storylines', 'events', 'days', 'shots', 'shootDays', 'budget', 'pcs', 'monsters', 'encounters', 'maps', 'spells', 'items', 'pictures', 'shares', 'copies', 'writingMaps', 'arcs', 'research', 'revisions', 'comments', 'scriptSnapshots', 'breakdown', 'gear', 'releases', 'vfx', 'cues', 'cuts', 'playScenes', 'tokens', 'music', 'libraryLayouts', 'inks', 'marks', 'handouts', 'tableLog', 'templates', 'gameLog', 'randomTables', 'macros'];
 
 /** The collections whose records belong to a world (worldId). */
-export type WorldCollection = 'books' | 'entries' | 'relationships' | 'storylines' | 'events' | 'shots' | 'shootDays' | 'budget' | 'pcs' | 'monsters' | 'encounters' | 'maps' | 'shares' | 'writingMaps' | 'arcs' | 'research' | 'revisions' | 'comments' | 'scriptSnapshots' | 'breakdown' | 'gear' | 'releases' | 'vfx' | 'cues' | 'cuts' | 'playScenes' | 'tokens' | 'marks' | 'handouts' | 'tableLog' | 'templates' | 'gameLog';
+export type WorldCollection = 'books' | 'entries' | 'relationships' | 'storylines' | 'events' | 'shots' | 'shootDays' | 'budget' | 'pcs' | 'monsters' | 'encounters' | 'maps' | 'shares' | 'writingMaps' | 'arcs' | 'research' | 'revisions' | 'comments' | 'scriptSnapshots' | 'breakdown' | 'gear' | 'releases' | 'vfx' | 'cues' | 'cuts' | 'playScenes' | 'tokens' | 'marks' | 'handouts' | 'tableLog' | 'templates' | 'gameLog' | 'randomTables' | 'macros';
 
 export function emptyVault(): Vault {
   return {
@@ -789,6 +795,8 @@ export function emptyVault(): Vault {
     tableLog: {},
     templates: {},
     gameLog: {},
+    randomTables: {},
+    macros: {},
   };
 }
 

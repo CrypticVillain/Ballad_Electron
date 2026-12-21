@@ -32,9 +32,11 @@
  * campaign, or back into one it left.
  *
  * Who may change what (the GM everything, a player only their tokens) is the
- * Play window's to keep for now; online, it's checked here. A scene is checked
- * here already: a player's window changes only the turn order and the doors
- * they may open or close (shared/walls), and is told what it couldn't.
+ * Play window's to keep for now; online, it's checked here. Some of it is
+ * already: a player's window gets none of the GM's random tables, others'
+ * macros or hidden rolls, and can't change them, or a scene's music and sound
+ * (tableAccess.ts); and on a scene it changes only the turn order and the
+ * doors they may open or close (shared/walls), and is told what it couldn't.
  */
 import { BrowserWindow, ipcMain, shell } from 'electron';
 import fs from 'node:fs';
@@ -47,6 +49,7 @@ import { accountDir, activeAccountId, getRegistry } from './accounts';
 import { iconImage } from './appIcon';
 import { attachTextMenu } from './contextMenu';
 import { replaceFileSync } from './files';
+import { forPlayer, fromPlayer } from './tableAccess';
 import { NO_FOCUS, onDisplay, reveal } from './window';
 
 import { windowBackground } from './look';
@@ -140,7 +143,8 @@ export async function load(ownerId: string, worldId: string): Promise<string | n
   }
   const vault = readVault(ownerId);
   if (!vault?.worlds?.[worldId]) return null;
-  return JSON.stringify(campaignRecords(vault, worldId));
+  const records = campaignRecords(vault, worldId);
+  return JSON.stringify(ownerId === activeAccountId() ? records : forPlayer(records, activeAccountId()));
 }
 
 /** Changes a vault file couldn't take just then (it was held open by something else for too long): written with the next ones, or a moment later. */
@@ -214,7 +218,10 @@ function allowed(ownerId: string, changes: TableChange[]): TableChange[] {
 }
 
 export function send(ownerId: string, sent: TableChange[]) {
-  const changes = allowed(ownerId, sent);
+  const me = activeAccountId();
+  // A player's changes: only what a player may change (tableAccess.ts), and on a scene only the turn order and doors (allowed).
+  const stored = ownerId === me ? null : readVault(ownerId);
+  const changes = allowed(ownerId, stored ? fromPlayer(sent, me, (collection, id) => ((stored[collection] as Record<string, Record<string, unknown>> | undefined)?.[id] ?? null) as never) : sent);
   if (!changes.length) return;
   deliver(ownerId, changes);
   mirrorSheets(ownerId, changes);
