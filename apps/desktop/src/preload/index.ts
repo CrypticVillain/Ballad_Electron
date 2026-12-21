@@ -19,6 +19,16 @@ const api: BalladBridge = {
       return () => ipcRenderer.removeListener(IPC.suiteLook, handler);
     },
     setAppIcon: (choice) => ipcRenderer.send(IPC.setAppIcon, choice),
+    update: () => ipcRenderer.invoke(IPC.appUpdate),
+    onUpdate: (listener) => {
+      const handler = (_event: unknown, update: Parameters<typeof listener>[0]) => listener(update);
+      ipcRenderer.on(IPC.appUpdateChanged, handler);
+      return () => ipcRenderer.removeListener(IPC.appUpdateChanged, handler);
+    },
+    checkForUpdate: () => ipcRenderer.invoke(IPC.appUpdateCheck),
+    downloadUpdate: () => ipcRenderer.invoke(IPC.appUpdateDownload),
+    restartToUpdate: () => ipcRenderer.send(IPC.appUpdateRestart),
+    setAutoUpdate: (on) => ipcRenderer.invoke(IPC.appUpdateAuto, on),
   },
   vault: {
     load: () => ipcRenderer.invoke(IPC.vaultLoad),

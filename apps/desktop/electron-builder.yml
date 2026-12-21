@@ -1,5 +1,5 @@
 # Installers: `npm run dist` (from the repo root). Output goes to apps/desktop/release/<version>/.
-# Windows code signing: win below. macOS signing / notarization and auto-update publishing aren't set up yet.
+# Windows code signing: win below. macOS signing / notarization isn't set up yet.
 appId: com.ballad.desktop
 productName: Ballad
 # Package the Electron that's already installed (at the workspace root) instead of downloading
@@ -19,6 +19,12 @@ directories:
 files:
   - out/**
   - package.json
+# Updates (src/main/appUpdates.ts): the installed app asks monospacelabs.dev for latest.yml, which the website serves
+# from its file storage. This only writes that address into the app (app-update.yml) and latest.yml beside the
+# installer; npm run release (scripts/release.ts) signs latest.yml with the update key and uploads them.
+publish:
+  provider: generic
+  url: https://monospacelabs.dev/updates/ballad
 # The dark and light app icons, for Windows shortcuts (src/main/appIcon.ts, build/installer.nsh).
 extraResources:
   - from: build/icons
@@ -38,6 +44,10 @@ win:
   # Where it isn't set up, the build is unsigned, as before.
   signExts: ['.dll']
   signtoolOptions:
+    # Who signs it, as its certificate names them (not `author`, the publisher shown in Settings > Apps): an update
+    # is installed only if its installer is signed by them too (and with the update key: src/main/updateSignature.ts).
+    publisherName:
+      - Marcos Pou
     sign: ../../scripts/sign-windows.mjs
     signingHashAlgorithms: [sha256]
 nsis:

@@ -10,6 +10,7 @@ import path from 'node:path';
 import { IPC, type AppConfig, type SaveBinaryInput, type SavePdfInput, type SaveTextInput, type TableAct, type ThemeSource } from '../shared/ipc';
 import { activeStarter, addAccount, getRegistry, listWorlds, openAccount, reorderAccounts, signInAccount, signOutAccount, updateAccount } from './accounts';
 import { appIconChoice, setAppIconChoice } from './appIcon';
+import { appUpdateNow, checkForAppUpdate, downloadAppUpdate, restartToUpdate, setAutoUpdate } from './appUpdates';
 import { installerChoice, installerStyle } from './installChoices';
 import { applyLook, applyToAll, suiteLook, watchSuiteLook } from './look';
 import { openManuscript } from './manuscript';
@@ -56,6 +57,13 @@ export function registerIpcHandlers() {
   watchSuiteLook();
 
   on(IPC.setAppIcon, (_event, value) => setAppIconChoice(value as AppConfig['appIcon']));
+
+  // Updating Ballad (appUpdates.ts).
+  handle(IPC.appUpdate, () => appUpdateNow());
+  handle(IPC.appUpdateCheck, () => checkForAppUpdate());
+  handle(IPC.appUpdateDownload, () => downloadAppUpdate());
+  on(IPC.appUpdateRestart, () => restartToUpdate());
+  handle(IPC.appUpdateAuto, (_event, on) => setAutoUpdate(on));
 
   handle(IPC.vaultLoad, () => loadVault());
   handle(IPC.vaultSave, (_event, json) => {

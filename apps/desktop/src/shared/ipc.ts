@@ -13,6 +13,12 @@ export const IPC = {
   applyToAll: 'app:apply-to-all',
   suiteLook: 'app:suite-look',
   setAppIcon: 'app:set-app-icon',
+  appUpdate: 'app:update',
+  appUpdateChanged: 'app:update-changed',
+  appUpdateCheck: 'app:update-check',
+  appUpdateDownload: 'app:update-download',
+  appUpdateRestart: 'app:update-restart',
+  appUpdateAuto: 'app:update-auto',
   vaultLoad: 'vault:load',
   vaultSave: 'vault:save',
   vaultSaveSync: 'vault:save-sync',
@@ -56,6 +62,7 @@ export const IPC = {
 
 import type { Appearance, SuiteAppearance } from './themes/appearance';
 import type { StyleId } from './themes/styles';
+import type { AppUpdateStatus } from './updates';
 
 export type ThemeSource = 'system' | 'light' | 'dark';
 
@@ -106,6 +113,15 @@ export type BalladApi = {
     onSuiteLook(listener: (look: SuiteAppearance) => void): () => void;
     /** Switches the window, taskbar and shortcut icons, and remembers the choice. */
     setAppIcon(choice: AppIconChoice): void;
+    /** How updating Ballad stands (shared/updates.ts), now and whenever it changes. Returns how to stop listening. */
+    update(): Promise<AppUpdateStatus>;
+    onUpdate(listener: (update: AppUpdateStatus) => void): () => void;
+    checkForUpdate(): Promise<void>;
+    /** Fetches the newer version that's out (Download Updates Automatically is off). */
+    downloadUpdate(): Promise<void>;
+    /** Puts in the update that's fetched and checked, and starts Ballad again. */
+    restartToUpdate(): void;
+    setAutoUpdate(on: boolean): Promise<void>;
   };
   vault: {
     /** The saved vault as JSON text, or null on first run. */

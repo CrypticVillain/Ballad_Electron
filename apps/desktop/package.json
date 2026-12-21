@@ -3,7 +3,7 @@
   "productName": "Ballad",
   "version": "0.1.0",
   "description": "Ballad desktop app: write stories and build the worlds behind them",
-  "author": "Ballad Labs",
+  "author": "Monospace Labs",
   "private": true,
   "main": "./out/main/index.js",
   "scripts": {
@@ -73,6 +73,7 @@
     "docx": "^9.15.0",
     "electron": "^45.1.0",
     "electron-builder": "^26.18.0",
+    "electron-updater": "6.8.11",
     "electron-vite": "^6.0.0",
     "jszip": "^3.10.2",
     "lucide-react": "^1.61.0",

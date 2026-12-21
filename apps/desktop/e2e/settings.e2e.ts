@@ -1,7 +1,8 @@
 /**
  * Settings and Help: the 12/24-hour clock, the status bar's shortcuts, the
  * Help sheet (its footer button, Shift+/, the account menu, the filter) and
- * the Manage Spaces / Manage Folders dialogs.
+ * the Manage Spaces / Manage Folders dialogs; Updates, and the status bar's
+ * Restart To Update.
  */
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
@@ -39,6 +40,30 @@ describe('settings and help', () => {
     assert.equal((await prefs()).statusShortcuts, true);
     assert.match(await footer().innerText(), /Search/);
     await t.win.keyboard.press('Escape');
+  });
+
+  test('Updates: a copy run from source says it isn’t updated; one that’s ready can be put in from the status bar', async () => {
+    await t.win.keyboard.press('Control+,');
+    await settings().getByRole('tab', { name: 'Updates' }).click();
+    await settings().getByText('This copy isn’t updated by itself', { exact: false }).waitFor();
+    assert.equal(await settings().getByRole('button', { name: 'Check For Updates' }).count(), 0);
+    const restart = footer().getByRole('button', { name: 'Restart To Update' });
+    assert.equal(await restart.count(), 0);
+    // As the main process says it (main/appUpdates.ts), which only an installed copy does by itself.
+    const say = (update: object) =>
+      t.app.evaluate(({ BrowserWindow }, u) => BrowserWindow.getAllWindows()[0]!.webContents.send('app:update-changed', u), { version: '0.1.0', newVersion: '9.9.9', percent: 0, checkedAt: 0, message: '', auto: true, ...update });
+    await say({ state: 'downloading', percent: 42 });
+    await settings().getByText('Fetching Ballad 9.9.9… 42%').waitFor();
+    assert.equal(await settings().getByRole('button', { name: 'Check For Updates' }).isDisabled(), true);
+    await say({ state: 'failed', message: 'Nothing was installed.' });
+    await settings().getByText('Nothing was installed.').waitFor();
+    assert.equal(await restart.count(), 0, 'never offered for one that didn’t hold up');
+    await say({ state: 'ready', percent: 100 });
+    await settings().getByRole('button', { name: 'Restart To Update' }).waitFor();
+    await t.win.keyboard.press('Escape');
+    await restart.waitFor();
+    await say({ state: 'off', newVersion: '' });
+    await restart.waitFor({ state: 'detached' });
   });
 
   test('Help opens from the status bar, and its filter narrows it', async () => {

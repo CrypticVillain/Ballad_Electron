@@ -21,6 +21,9 @@
 ; Monospace Setup also passes /STYLE=<style id> (its Appearance step), written
 ; to \resources\style for the app to take with the theme; without it there's none.
 ; A reinstall starts from the last install's choices.
+; An update (src/main/appUpdates.ts: silent, --updated) isn't a choice: the last
+; install's files are carried over with their dates, so what you've changed in
+; Settings since stays newer than them, and wins.
 
 !ifndef BUILD_UNINSTALLER
   !include nsDialogs.nsh
@@ -46,7 +49,26 @@
     !define MUI_FINISHPAGE_TEXT "Find Ballad in the Start menu or on your desktop.$\r$\n$\r$\nEverything you make is saved on this computer, in a local vault. No account needed."
   !macroend
 
+  ; An update: the last install's hand-off files, set aside before it's uninstalled,
+  ; then put back. CopyFiles keeps their dates, which the app goes by.
+  !macro balladKeepChoice file
+    ${If} ${FileExists} "$INSTDIR\resources\${file}"
+      CopyFiles /SILENT "$INSTDIR\resources\${file}" "$PLUGINSDIR\kept-${file}"
+    ${EndIf}
+  !macroend
+  !macro balladPutBackChoice file
+    ${If} ${FileExists} "$PLUGINSDIR\kept-${file}"
+      CopyFiles /SILENT "$PLUGINSDIR\kept-${file}" "$INSTDIR\resources\${file}"
+    ${EndIf}
+  !macroend
+
   !macro customInit
+    ${If} ${isUpdated}
+      InitPluginsDir
+      !insertmacro balladKeepChoice "theme"
+      !insertmacro balladKeepChoice "style"
+      !insertmacro balladKeepChoice "app-icon"
+    ${EndIf}
     StrCpy $theme "system"
     StrCpy $style ""
     StrCpy $appIcon "dark"
@@ -213,6 +235,17 @@
   !macroend
 
   !macro customInstall
+    ${If} ${isUpdated}
+      ; The shortcuts' icon is the app's to set as it starts (src/main/appIcon.ts).
+      !insertmacro balladPutBackChoice "theme"
+      !insertmacro balladPutBackChoice "style"
+      !insertmacro balladPutBackChoice "app-icon"
+    ${Else}
+      !insertmacro balladInstallChoices
+    ${EndIf}
+  !macroend
+
+  !macro balladInstallChoices
     ; Tell the app.
     !insertmacro balladWriteChoice "theme" $theme
     ; The suite's style, only when the setup gave one (the app checks it's a real style).

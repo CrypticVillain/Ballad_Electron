@@ -25,12 +25,13 @@ import { DICE_LOOK_INFO } from '@/lib/diceLooks';
 import { DELETE_AREA_INFO, DELETE_AREAS, lookOf, usePreferences, type DeleteArea } from '@/stores/preferences';
 import { useUi } from '@/stores/ui';
 import { useVault } from '@/stores/vault';
+import { UpdatesSetting } from './UpdatesSetting';
 import type { AppIconChoice } from '../../../../shared/ipc';
 import type { SurfaceKind } from '../../../../shared/themes/appearance';
 
-type Tab = 'appearance' | 'writing' | 'dice' | 'deleting' | 'data';
+type Tab = 'appearance' | 'writing' | 'dice' | 'deleting' | 'data' | 'updates';
 
-/** Settings (Ctrl+,): Appearance (the suite's, as in Harmony and Overture), Writing, Dice (Tabletop), Deleting (where it asks first), Data (the local vault). */
+/** Settings (Ctrl+,): Appearance (the suite's, as in Harmony and Overture), Writing, Dice (Tabletop), Deleting (where it asks first), Data (the local vault), Updates (newer versions of Ballad). */
 export function SettingsDialog() {
   const open = useUi((s) => s.settings);
   const [tab, setTab] = useState<Tab>('appearance');
@@ -51,6 +52,7 @@ export function SettingsDialog() {
                   ['dice', 'Dice'],
                   ['deleting', 'Deleting'],
                   ['data', 'Data'],
+                  ['updates', 'Updates'],
                 ] as [Tab, string][]
               ).map(([id, label]) => (
                 <TabsTrigger
@@ -82,6 +84,9 @@ export function SettingsDialog() {
             </TabsContent>
             <TabsContent value="data">
               <Data />
+            </TabsContent>
+            <TabsContent value="updates">
+              <UpdatesSetting />
             </TabsContent>
           </div>
         </Tabs>

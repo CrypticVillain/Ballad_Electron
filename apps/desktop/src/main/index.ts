@@ -9,11 +9,13 @@
  *   accounts.ts    the signed-in accounts (each its own vault folder) and which one is open
  *   vault.ts       reads and writes the open account's vault file
  *   media.ts       images beside the vault (maps), served as ballad-media://
+ *   appUpdates.ts  newer versions of Ballad: found, checked, put in
  *
  * One app instance per profile: opening it again brings the existing window back.
  */
 import { app, BrowserWindow } from 'electron';
 import { initAppIcon } from './appIcon';
+import { startAppUpdates } from './appUpdates';
 import { applyAppIdentity } from './identity';
 import { registerIpcHandlers } from './ipc';
 import { handleMedia, registerMediaScheme } from './media';
@@ -44,6 +46,8 @@ if (!app.requestSingleInstanceLock()) {
     registerIpcHandlers();
     handleMedia();
     openWindow();
+    // Only an installed copy on Windows looks for them.
+    startAppUpdates(() => mainWindow);
 
     // macOS: clicking the dock icon makes a new window when there's none.
     app.on('activate', () => {

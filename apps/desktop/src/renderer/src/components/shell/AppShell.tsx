@@ -13,6 +13,7 @@ import { useSection, useWorld } from '@/lib/hooks';
 import { byOrder, live } from '@/lib/model';
 import { currentRole, currentSection, usePreferences } from '@/stores/preferences';
 import { usePlayUi } from '@/play/scenes/ui';
+import { followAppUpdate } from '@/stores/appUpdate';
 import { useUi } from '@/stores/ui';
 import { useVault } from '@/stores/vault';
 import { modulesFor } from './modules';
@@ -37,6 +38,8 @@ export function AppShell() {
   const docked = dice && pinned && !focus && (section === 'tabletop' || section === 'play');
   // Back and forward (the top bars' arrows, Alt+← / Alt+→).
   useHistoryTracking();
+  // How updating Ballad stands (Settings → Updates, the status bar).
+  useEffect(() => followAppUpdate(), []);
   // "The Glass Archipelago · Ballad" in the title bar and taskbar.
   useEffect(() => {
     document.title = world?.name ? `${world.name} · Ballad` : 'Ballad';

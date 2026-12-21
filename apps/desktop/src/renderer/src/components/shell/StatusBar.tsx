@@ -7,6 +7,7 @@ import { today } from '@/lib/dates';
 import { scriptLength } from '@/lib/film';
 import { useBooks, useCharacter, useLive, useRecord, useRole, useSection, useSectionInfo, useWorld, useWorldRecords } from '@/lib/hooks';
 import { formatWords } from '@/lib/text';
+import { useAppUpdate } from '@/stores/appUpdate';
 import { usePreferences } from '@/stores/preferences';
 import { useUi } from '@/stores/ui';
 import { useVault } from '@/stores/vault';
@@ -19,6 +20,7 @@ import { switchRole } from './RoleToggle';
  *   41,208 Words ────────────────── its books, all together (a script: pages and runtime)
  *   Today +1,146 / 1,000 ────────── words written today, against the daily goal (lit once it's met)
  *   ● Saved · Local Vault ───────── the vault file's save state
+ *   ● Restart To Update ─────────── once a newer Ballad is fetched and checked
  *   keyboard hints
  *
  * Tabletop leads with the view and keeps the rest in its order:
@@ -41,6 +43,7 @@ export function StatusBar() {
   const showEntries = usePreferences((s) => s.statusEntries);
   const showShortcuts = usePreferences((s) => s.statusShortcuts);
   const saveState = useVault((s) => s.saveState);
+  const update = useAppUpdate((s) => s.state);
   const navigate = useNavigate();
   const player = useRole() === 'player';
   const character = useCharacter();
@@ -114,6 +117,17 @@ export function StatusBar() {
           {todayWords}
           {vault}
         </>
+      )}
+      {/* A newer Ballad, fetched and checked: restart to put it in (else it's put in when Ballad closes). */}
+      {update === 'ready' && (
+        <button
+          type="button"
+          onClick={() => window.api.app.restartToUpdate()}
+          className="flex shrink-0 items-center gap-1.5 rounded px-1 text-foreground transition-colors hover:bg-rail-item focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          <Led tone="accent" />
+          Restart To Update
+        </button>
       )}
       <span className="ml-auto" />
       {showShortcuts && (
