@@ -32,7 +32,10 @@
  * campaign, or back into one it left.
  *
  * Who may change what (the GM everything, a player only their tokens) is the
- * Play window's to keep for now; online, it's checked here.
+ * Play window's to keep for now; online, it's checked here. Some of it is
+ * already (tableAccess.ts): a player's window gets none of the GM's random
+ * tables, others' macros or hidden rolls, and can't change them, or a
+ * scene's music and sound.
  */
 import { BrowserWindow, ipcMain, shell } from 'electron';
 import fs from 'node:fs';
@@ -43,6 +46,7 @@ import { IPC } from '../shared/ipc';
 import { accountDir, activeAccountId, getRegistry } from './accounts';
 import { iconImage } from './appIcon';
 import { replaceFileSync } from './files';
+import { forPlayer, fromPlayer } from './tableAccess';
 import { NO_FOCUS, onDisplay, reveal } from './window';
 
 import { windowBackground } from './look';
@@ -136,7 +140,8 @@ export async function load(ownerId: string, worldId: string): Promise<string | n
   }
   const vault = readVault(ownerId);
   if (!vault?.worlds?.[worldId]) return null;
-  return JSON.stringify(campaignRecords(vault, worldId));
+  const records = campaignRecords(vault, worldId);
+  return JSON.stringify(ownerId === activeAccountId() ? records : forPlayer(records, activeAccountId()));
 }
 
 /** Changes a vault file couldn't take just then (it was held open by something else for too long): written with the next ones, or a moment later. */
@@ -188,7 +193,11 @@ function deliver(accountId: string, changes: TableChange[], version?: number) {
   else writeChanges(accountId, changes, version);
 }
 
-export function send(ownerId: string, changes: TableChange[]) {
+export function send(ownerId: string, sent: TableChange[]) {
+  const me = activeAccountId();
+  // A player's changes: only what a player may change (tableAccess.ts).
+  const stored = ownerId === me ? null : readVault(ownerId);
+  const changes = stored ? fromPlayer(sent, me, (collection, id) => ((stored[collection] as Record<string, Record<string, unknown>> | undefined)?.[id] ?? null) as never) : sent;
   if (!changes.length) return;
   deliver(ownerId, changes);
   mirrorSheets(ownerId, changes);

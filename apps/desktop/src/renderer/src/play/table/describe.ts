@@ -161,7 +161,8 @@ function scene(b: Rec | null, a: Rec | null, ctx: DescribeContext): Described {
     } else if (key === 'nowPlaying') {
       const now = a!.nowPlaying as { trackId: string } | null | undefined;
       both(now ? `The music: ${ctx.trackName(now.trackId)}.` : 'The music stops.');
-    } else if (['fog', 'walls', 'grid', 'vision', 'image', 'background', 'width', 'height', 'credit'].includes(key)) map = true;
+    } else if (['ambience', 'soundboard', 'ambiencePlaying', 'sounds'].includes(key)) continue;
+    else if (['fog', 'walls', 'grid', 'vision', 'image', 'background', 'width', 'height', 'credit'].includes(key)) map = true;
     else if (key !== 'order') gm.push(`The scene ${name}’s settings change.`);
   }
   if (map) gm.push(`The map of ${name} changes (its fog, walls or grid).`);

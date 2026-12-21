@@ -3,8 +3,8 @@ import { byOrder, live, newId, now, type BaseRecord, type Book, type Collection,
 
 /**
  * Tabletop → Copy Campaign (pure): a new campaign made from one you have, with only
- * what you pick. Each section (sessions, notes, Play's scenes, encounters, the
- * bestiary, the party, NPCs, places, lore, maps, the timeline) is copied thing by thing, so
+ * what you pick. Each section (sessions, notes, Play's scenes, encounters, random
+ * tables, the bestiary, the party, NPCs, places, lore, maps, the timeline) is copied thing by thing, so
  * you can take every NPC but one, or the maps and nothing else.
  *
  * Copies are new records with new ids. Links between things are kept when
@@ -15,11 +15,11 @@ import { byOrder, live, newId, now, type BaseRecord, type Book, type Collection,
  * duplicated (they're files beside the vault).
  *
  * Play's scenes bring their handouts. Not copied: the players' own things
- * (their journals, maps and creatures), what the GM has shared with them
+ * (their journals, maps and creatures), everyone's macros, what the GM has shared with them
  * (the copy starts unshared), and the marks drawn on scenes in a session.
  */
 
-export const COPY_SECTIONS = ['sessions', 'notes', 'play', 'encounters', 'bestiary', 'party', 'npcs', 'places', 'lore', 'maps', 'timeline'] as const;
+export const COPY_SECTIONS = ['sessions', 'notes', 'play', 'encounters', 'tables', 'bestiary', 'party', 'npcs', 'places', 'lore', 'maps', 'timeline'] as const;
 export type CopySection = (typeof COPY_SECTIONS)[number];
 
 export type { CopyItem } from '@/components/shared/CopyPicker';
@@ -93,6 +93,9 @@ export function campaignContents(vault: Vault, worldId: string): CampaignContent
     encounters: mine('encounters')
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((e) => ({ id: e.id, name: named(e.name, 'Encounter'), detail: e.combatants.length ? `${e.combatants.length} in it` : undefined })),
+    tables: mine('randomTables')
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((x) => ({ id: x.id, name: named(x.name, 'Untitled Table'), detail: `${x.rows.length} ${x.rows.length === 1 ? 'row' : 'rows'}` })),
     bestiary: mine('monsters')
       .filter((m) => !m.characterId)
       .sort((a, b) => a.name.localeCompare(b.name))
@@ -262,7 +265,13 @@ export function copyCampaign(vault: Vault, sourceId: string, plan: CopyPlan): Co
   // Play's scenes: the picture (shared, not duplicated), its grid and settings, and its tokens. A token for a party
   // member who wasn't copied leaves the board; one for a creature or NPC that wasn't keeps its picture and numbers.
   for (const s of playScenes) {
-    add('playScenes', { ...record(s, ids.get(s.id)!), worldId });
+    // Its ambience and sounds come along, not playing.
+    add('playScenes', { ...record(s, ids.get(s.id)!), worldId, ambiencePlaying: undefined, sounds: undefined });
+    count();
+  }
+  // Random tables roll on each other by name, so the copies roll on the copies.
+  for (const x of inWorld('randomTables').filter((r) => picked.tables.has(r.id))) {
+    add('randomTables', { ...record(x, newId()), worldId });
     count();
   }
   // A scene's handouts come with it (shown or hidden as they are); the marks drawn in a session don't.

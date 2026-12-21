@@ -23,6 +23,7 @@ import { showScene, startScene, stopScene } from '../scenes/actions';
 import type { PlayScene } from '../scenes/model';
 import { NoScenes, SceneStage, ScenesSidebar, useOpenScene } from '../scenes/Workspace';
 import { usePlayUi } from '../scenes/ui';
+import { Hotbar } from '../macros/Hotbar';
 import { PlayLibrary } from './PlayLibrary';
 import { PlayMusic } from './PlayMusic';
 import { PlayScratchpad } from './PlayScratchpad';
@@ -36,7 +37,7 @@ import { PING_MS } from '../table/logic';
 import { TableSettingsRow } from '../table/TableSettings';
 import { GameLog, UndoRedo } from '../table/GameLog';
 import { setHistorySpeaker, startHistory } from '../table/history';
-import { setMuted, setVolume, useMuted, useTableMusic, useVolume } from './music';
+import { setMuted, setVolume, useMuted, useTableMusic, useTableSounds, useVolume, type TableSound } from './music';
 
 /**
  * Play's window (#/play-window?owner=…&world=…): one campaign at the table, a
@@ -55,6 +56,7 @@ import { setMuted, setVolume, useMuted, useTableMusic, useVolume } from './music
  * zoom, turn and measure, move the tokens assigned to them, open its shown
  * handouts, mark up the scene and its handouts (clearing their own marks,
  * no one else's), and mute or turn down the music for themselves.
+ * Under it all, everyone's hotbar: their own macros (play/macros).
  */
 export function PlayWindow() {
   const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
@@ -171,7 +173,10 @@ function Seated({ world, access, owner }: { world: World; access: BoardAccess; o
     for (const e of Object.values(v.tableLog)) if (e.kind === 'ping' && Date.now() - Date.parse(e.createdAt) > PING_MS * 2) useVault.getState().purge('tableLog', e.id);
   }, [access.gm]);
   return (
-    <div className="flex min-h-0 flex-1 flex-col">{access.gm ? <GmTable world={world} access={access} panels={panels} /> : <PlayerTable world={world} access={access} panels={panels} />}</div>
+    <div className="flex min-h-0 flex-1 flex-col">
+      {access.gm ? <GmTable world={world} access={access} panels={panels} /> : <PlayerTable world={world} access={access} panels={panels} />}
+      <Hotbar speaker={speaker} gm={access.gm} people={people} />
+    </div>
   );
 }
 
@@ -250,12 +255,26 @@ function EventsButton() {
   );
 }
 
-/** The started scene's music, for this window: what the GM plays, joined where it is. */
+/** The started scene's music, ambience and sound effects, for this window: what the GM plays, joined where it is. */
 function TableMusic({ scene }: { scene: PlayScene | undefined }) {
   const tracks = useVault((s) => s.vault.music);
   const now = scene?.nowPlaying ?? null;
   const track = now ? tracks[now.trackId] : undefined;
   useTableMusic(track && !track.deletedAt ? track : null, now?.startedAt ?? null, scene?.music?.loop ?? true);
+  const sounds = useMemo<TableSound[]>(() => {
+    const usable = (id: string) => (tracks[id] && !tracks[id]!.deletedAt ? tracks[id]! : null);
+    const layers = (scene?.ambience ?? []).flatMap((l) => {
+      const t = usable(l.trackId);
+      const at = scene?.ambiencePlaying?.[l.trackId];
+      return t && at ? [{ key: `layer:${l.trackId}`, track: t, startedAt: at, volume: l.volume, loop: true }] : [];
+    });
+    const effects = (scene?.sounds ?? []).flatMap((s) => {
+      const t = usable(s.trackId);
+      return t ? [{ key: `sound:${s.id}`, track: t, startedAt: s.at, volume: s.volume, loop: false }] : [];
+    });
+    return [...layers, ...effects];
+  }, [scene?.ambience, scene?.ambiencePlaying, scene?.sounds, tracks]);
+  useTableSounds(sounds);
   return null;
 }
 
@@ -265,12 +284,18 @@ function MusicControls({ scene }: { scene: PlayScene | undefined }) {
   const muted = useMuted();
   const volume = useVolume();
   const playing = scene?.nowPlaying ? tracks[scene.nowPlaying.trackId] : undefined;
+  const layers = (scene?.ambience ?? []).filter((l) => scene?.ambiencePlaying?.[l.trackId] && tracks[l.trackId] && !tracks[l.trackId]!.deletedAt).map((l) => tracks[l.trackId]!.name || 'Untitled Track');
   return (
     <div className="flex items-center gap-2">
-      <MusicIcon className={cn('size-4', playing && !muted ? 'text-primary' : 'text-muted-foreground')} />
+      <MusicIcon className={cn('size-4', (playing || layers.length) && !muted ? 'text-primary' : 'text-muted-foreground')} />
       <span aria-label="Now playing" className="max-w-48 truncate text-[12.5px] text-muted-foreground">
         {playing ? playing.name || 'Untitled Track' : 'No music'}
       </span>
+      {layers.length > 0 && (
+        <span aria-label="Ambience playing" title={layers.join(', ')} className="max-w-36 truncate text-[12px] text-muted-foreground">
+          + {layers.length === 1 ? layers[0] : `${layers.length} layers`}
+        </span>
+      )}
       <Hint label={muted ? 'Unmute (just for you)' : 'Mute (just for you)'}>
         <Button variant="ghost" size="icon" aria-label={muted ? 'Unmute' : 'Mute'} aria-pressed={muted} onClick={() => setMuted(!muted)}>
           {muted ? <VolumeXIcon /> : <Volume2Icon />}
@@ -372,7 +397,7 @@ function GmTable({ world, access, panels }: { world: World; access: BoardAccess;
           }
         />
         {page === 'library' ? (
-          <PlayLibrary />
+          <PlayLibrary world={world} access={access} />
         ) : page === 'music' ? (
           <PlayMusic world={world} />
         ) : page === 'scratchpad' ? (

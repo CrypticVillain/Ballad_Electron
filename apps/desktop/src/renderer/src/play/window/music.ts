@@ -1,12 +1,15 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { musicSrc } from '@/components/shared/Portrait';
+import { placeIn } from '@/tabletop/music/layers';
 import type { MusicTrack } from '@/tabletop/music/model';
 
 /**
  * Play → the table's music: what the started scene plays, for everyone at the
- * table (the GM starts a track; each window plays it). Someone joining late
- * comes in where it is now, as online. Muting and the volume are each
- * person's own (this window's), never the table's.
+ * table (the GM starts a track; each window plays it), its ambience layers
+ * looping under it, each as loud as the GM sets it, and the sound effects the
+ * GM plays, once each. Someone joining late comes in where it is now, as
+ * online. Muting and the volume are each person's own (this window's), over
+ * all of it, never the table's.
  */
 
 let muted = false;
@@ -29,6 +32,45 @@ export const setVolume = (v: number) => {
 export const useMuted = () => useSyncExternalStore(subscribe, () => muted);
 export const useVolume = () => useSyncExternalStore(subscribe, () => volume);
 
+/** What this window is playing for the table now (the end-to-end tests read it: window.__balladSounds). */
+const sounding = new Set<HTMLAudioElement>();
+(window as unknown as { __balladSounds: () => { src: string; at: number; volume: number; loop: boolean; muted: boolean; paused: boolean; error: number | null }[] }).__balladSounds = () =>
+  [...sounding].map((a) => ({ src: decodeURIComponent(a.src), at: a.currentTime, volume: a.volume, loop: a.loop, muted: a.muted, paused: a.paused, error: a.error?.code ?? null }));
+
+/**
+ * Starts a track from where it is now (since `startedAt`), at `level` of this
+ * window's volume. Returns its stop, which also keeps one whose length is
+ * still loading from starting after all.
+ */
+function playFrom(track: MusicTrack, startedAt: string, loop: boolean, level: number): { el: HTMLAudioElement; stop: () => void } {
+  const el = new Audio(musicSrc(track.file));
+  el.loop = loop;
+  el.muted = muted;
+  el.volume = volume * level;
+  let stopped = false;
+  sounding.add(el);
+  el.addEventListener('ended', () => sounding.delete(el), { once: true });
+  const begin = () => {
+    if (stopped) return;
+    const length = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : track.duration;
+    const at = placeIn(startedAt, length, loop, Date.now());
+    if (at === null) return; // it's over already
+    el.currentTime = at;
+    void el.play().catch(() => {});
+  };
+  if (el.readyState >= 1) begin();
+  else el.addEventListener('loadedmetadata', begin, { once: true });
+  return {
+    el,
+    stop: () => {
+      stopped = true;
+      sounding.delete(el);
+      el.removeEventListener('loadedmetadata', begin);
+      el.pause();
+    },
+  };
+}
+
 /** Plays the table's track (null: silence): from where it is now since `startedAt`, over and over if `loop`. */
 export function useTableMusic(track: MusicTrack | null, startedAt: string | null, loop: boolean) {
   const audio = useRef<HTMLAudioElement | null>(null);
@@ -37,30 +79,14 @@ export function useTableMusic(track: MusicTrack | null, startedAt: string | null
 
   useEffect(() => {
     if (!track || !startedAt) {
-      audio.current?.pause();
       audio.current = null;
       return;
     }
-    const el = new Audio(musicSrc(track.file));
-    el.loop = loop;
-    el.muted = muted;
-    el.volume = volume;
-    audio.current = el;
-    const begin = () => {
-      const elapsed = Math.max(0, (Date.now() - Date.parse(startedAt)) / 1000);
-      const length = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : track.duration;
-      if (length > 0) {
-        if (elapsed < length) el.currentTime = elapsed;
-        else if (loop) el.currentTime = elapsed % length;
-        else return; // it's over already
-      }
-      void el.play().catch(() => {});
-    };
-    if (el.readyState >= 1) begin();
-    else el.addEventListener('loadedmetadata', begin, { once: true });
+    const playing = playFrom(track, startedAt, loop, 1);
+    audio.current = playing.el;
     return () => {
-      el.pause();
-      if (audio.current === el) audio.current = null;
+      playing.stop();
+      if (audio.current === playing.el) audio.current = null;
     };
   }, [track, startedAt, loop]);
 
@@ -70,4 +96,55 @@ export function useTableMusic(track: MusicTrack | null, startedAt: string | null
       audio.current.volume = level;
     }
   }, [isMuted, level]);
+}
+
+/** A sound for the table at once: a layer (looping) or a sound effect (once), each with its own key and volume. */
+export type TableSound = { key: string; track: MusicTrack; startedAt: string; volume: number; loop: boolean };
+
+/**
+ * Plays the table's ambience layers and sound effects, all at once: each
+ * started where it is now, kept going while it's listed (its volume
+ * following the GM's), stopped when it isn't.
+ */
+export function useTableSounds(sounds: TableSound[]) {
+  const playing = useRef(new Map<string, { startedAt: string; trackId: string; level: number; el: HTMLAudioElement; stop: () => void }>());
+  const isMuted = useMuted();
+  const level = useVolume();
+
+  useEffect(() => {
+    const now = playing.current;
+    for (const [key, p] of now) {
+      const still = sounds.find((s) => s.key === key);
+      if (!still || still.startedAt !== p.startedAt || still.track.id !== p.trackId) {
+        p.stop();
+        now.delete(key);
+      }
+    }
+    for (const s of sounds) {
+      const p = now.get(s.key);
+      if (p) {
+        p.level = s.volume;
+        p.el.volume = volume * s.volume;
+        continue;
+      }
+      const started = playFrom(s.track, s.startedAt, s.loop, s.volume);
+      now.set(s.key, { startedAt: s.startedAt, trackId: s.track.id, level: s.volume, ...started });
+    }
+  }, [sounds]);
+
+  useEffect(() => {
+    for (const p of playing.current.values()) {
+      p.el.muted = isMuted;
+      p.el.volume = level * p.level;
+    }
+  }, [isMuted, level]);
+
+  // Leaving the table: all of it stops.
+  useEffect(() => {
+    const now = playing.current;
+    return () => {
+      for (const p of now.values()) p.stop();
+      now.clear();
+    };
+  }, []);
 }

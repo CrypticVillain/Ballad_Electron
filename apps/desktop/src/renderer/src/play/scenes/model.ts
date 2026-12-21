@@ -1,7 +1,7 @@
 import type { BaseRecord, InkStroke } from '@/lib/model';
 import type { TurnOrder } from '@/play/table/model';
 import type { BattleMap } from '@/tabletop/battlemap/model';
-import type { AttachedMusic } from '@/tabletop/music/model';
+import type { AmbienceLayer, AttachedMusic, PlayedSound, SoundEffect } from '@/tabletop/music/model';
 
 /**
  * Play → Scenes: where the table plays. A campaign's scenes (the tavern,
@@ -20,6 +20,14 @@ export type PlayScene = BaseRecord &
     music?: AttachedMusic;
     /** The track playing now (the GM started it), for everyone at the table. */
     nowPlaying?: { trackId: string; startedAt: string } | null;
+    /** Its ambience: tracks that loop under the music, each at its own volume. */
+    ambience?: AmbienceLayer[];
+    /** The layers playing now, for everyone: when each one started, by its track. */
+    ambiencePlaying?: Record<string, string>;
+    /** Its sound effects, ready to play. */
+    soundboard?: SoundEffect[];
+    /** The sound effects played lately (each window plays each one once). */
+    sounds?: PlayedSound[];
     /** The fight on it (play/table): who's in it, in what order, whose turn; null or unset: no fight. */
     combat?: TurnOrder | null;
   };

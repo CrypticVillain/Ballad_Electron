@@ -46,8 +46,9 @@ export function SheetPanel({ world, access, speaker, onClose }: { world: World; 
   const creatures = access.gm
     ? [...new Set(tokens.filter((t) => t.sceneId === liveId && t.kind === 'monster' && t.refId).map((t) => t.refId!))].map((id) => monsters.find((m) => m.id === id)).filter((m): m is Monster => Boolean(m))
     : [];
-  const [pick, setPick] = useState<string | null>(null);
-  const who = pick ?? party[0]?.id ?? (creatures[0] ? `m:${creatures[0].id}` : null);
+  const pick = usePlayUi((s) => s.sheetWho);
+  const setPick = usePlayUi((s) => s.setSheetWho);
+  const who = (pick && (party.some((p) => p.id === pick) || creatures.some((m) => `m:${m.id}` === pick)) ? pick : null) ?? party[0]?.id ?? (creatures[0] ? `m:${creatures[0].id}` : null);
   const pc = party.find((p) => p.id === who);
   const monster = who?.startsWith('m:') ? creatures.find((m) => `m:${m.id}` === who) : undefined;
   const [options, setOptions] = useState<SheetOptions>({ mode: 'normal', d20Extra: '', damageExtra: '' });

@@ -84,6 +84,8 @@ const AREAS = [
   { when: /film\/|lib\/film/, files: ['film'] },
   // Play (play/) has its own files; Copy Campaign carries its scenes, so Tabletop's file too.
   { when: /src\/renderer\/src\/play\//, files: ['play', 'play-board', 'tabletop'] },
+  // Play's extras: random tables, macros, a scene's ambience and sound effects; the server's part of who sees what.
+  { when: /play\/(macros|table\/(run|commands)|scenes\/sound|window\/music)|tabletop\/(tables|music\/(layers|LayersPicker|TrackChooser))\/?|src\/main\/tableAccess|e2e\/demo-game\.ts$/, files: ['play-extras'] },
   { when: /screens\/(tabletop|library)\/|components\/tabletop\/|tabletop\/|lib\/(tabletop|dice|encounterMath|compendium|library)/, files: ['tabletop'] },
   // Play runs on Tabletop's shared board, music and players.
   { when: /src\/renderer\/src\/tabletop\/(battlemap|music|members|encounters)\/|src\/main\/(table|media)\.ts/, files: ['play', 'play-board'] },

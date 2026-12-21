@@ -18,6 +18,7 @@ import {
   SwordsIcon,
   UserRoundIcon,
   UsersIcon,
+  TablePropertiesIcon,
   type LucideIcon, MusicIcon } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
@@ -30,13 +31,14 @@ import { createMonster, updateRecord } from '@/lib/actions';
 import { matches, nameRank, SRD_CREDIT, useItems, useSpells } from '@/lib/compendium';
 import { CLASSES as SRD_CLASSES, SPECIES as SRD_SPECIES } from '@/lib/compendium/classes';
 import { ABILITY_NAME, actionKind, modifier, signed, usesFromText } from '@/lib/tabletop';
-import { useCharacter, useRole, useWorld, useLive } from '@/lib/hooks';
+import { useCharacter, useRole, useWorld, useWorldRecords, useLive } from '@/lib/hooks';
 import { bestiaryInput, DYSON_MAPS, LICENSE_NOTE, LICENSES, sourceName, SOURCES, useLibrary, type Block, type DysonMap, type Library, type LibraryMonster } from '@/lib/library';
 import { addLibraryMap } from '@/lib/library/add';
 import { BALLAD_ENCOUNTERS } from '@/lib/library/ballad-encounters';
 import { ABILITIES, newId, type Feature } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { MusicLibrary } from '@/tabletop/music/MusicLibrary';
+import { TablesLibrary } from '@/tabletop/tables/TablesLibrary';
 import { Chip, DetailColumn, ItemDetail, ListColumn, Row, SpellDetail } from '@/screens/tabletop/CompendiumScreen';
 import { HeaderPicture, pictureKey, RowPicture, usePictures } from '@/components/shared/Portrait';
 import { libraryItemCard, libraryMonsterCard, librarySpellCard, textCard, type Sent } from '@/play/sheet/cards';
@@ -49,7 +51,8 @@ import { EncountersPage } from './EncountersPage';
  * species, classes and subclasses, rules and conditions (the SRD 5.1 and 5.2,
  * Kobold Press, EN Publishing's Level Up, Green Ronin's Tal'Dorei open
  * content and more, from Open5e), Ballad's own ready-made encounters and an
- * encounter builder (EncountersPage), Dyson Logos's free commercial maps, a page
+ * encounter builder (EncountersPage), the campaign's random tables (the
+ * GM's: tabletop/tables), Dyson Logos's free commercial maps, a page
  * on adventures and settings, and Sources: who made each, its license, what
  * a seller must do, and how much it overlaps the rest.
  *
@@ -57,12 +60,13 @@ import { EncountersPage } from './EncountersPage';
  * character (Player), or add a map to your Maps. Spells and items here are the
  * same ones the Spells and Inventory pages list.
  */
-const KINDS = ['monsters', 'npcs', 'encounters', 'spells', 'items', 'feats', 'backgrounds', 'species', 'classes', 'rules', 'maps', 'music', 'adventures', 'sources'] as const;
+const KINDS = ['monsters', 'npcs', 'encounters', 'tables', 'spells', 'items', 'feats', 'backgrounds', 'species', 'classes', 'rules', 'maps', 'music', 'adventures', 'sources'] as const;
 type Kind = (typeof KINDS)[number];
 const KIND: Record<Kind, { label: string; icon: LucideIcon }> = {
   monsters: { label: 'Monsters', icon: SkullIcon },
   npcs: { label: 'NPCs', icon: UsersIcon },
   encounters: { label: 'Encounters', icon: SwordsIcon },
+  tables: { label: 'Tables', icon: TablePropertiesIcon },
   spells: { label: 'Spells', icon: SparklesIcon },
   items: { label: 'Items', icon: GemIcon },
   feats: { label: 'Feats', icon: FeatherIcon },
@@ -93,12 +97,15 @@ export function LibraryScreen() {
       <LibrarySidebar kind={kind} library={library} />
       <main data-surface="page" className="flex min-w-0 flex-1 flex-col bg-background">
         <TopBar crumbs={['Library', KIND[kind].label]} />
-        {!library && !['maps', 'music', 'adventures', 'sources'].includes(kind) ? (
+        {!library && !['maps', 'music', 'tables', 'adventures', 'sources'].includes(kind) ? (
           <div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">Opening the Library…</div>
         ) : kind === 'encounters' ? (
           <EncountersPage library={library!} />
         ) : kind === 'maps' ? (
           <MapsPage />
+        ) : kind === 'tables' ? (
+          // The campaign's random tables (tabletop/tables), the GM's.
+          <TablesLibrary id={id} />
         ) : kind === 'music' ? (
           // Your own tracks (tabletop/music), not open-licensed material.
           <MusicLibrary id={id} />
@@ -119,6 +126,8 @@ function LibrarySidebar({ kind, library }: { kind: Kind; library: Library | null
   const spells = useSpells();
   const items = useItems();
   const music = useLive('music');
+  const tables = useWorldRecords('randomTables');
+  const player = useRole() === 'player';
   const counts: Partial<Record<Kind, number>> = library
     ? {
         monsters: library.monsters.length,
@@ -136,10 +145,11 @@ function LibrarySidebar({ kind, library }: { kind: Kind; library: Library | null
       }
     : { maps: DYSON_MAPS.length };
   counts.music = music.length;
+  counts.tables = tables.length;
   return (
     <Sidebar title="Library">
       <SidebarSection title="Browse">
-        {KINDS.map((k) => {
+        {KINDS.filter((k) => k !== 'tables' || !player).map((k) => {
           const { label, icon: Icon } = KIND[k];
           return (
             <button key={k} type="button" aria-current={k === kind ? 'page' : undefined} onClick={() => void navigate({ to: '/library/$kind', params: { kind: k }, search: {} })} className={cn(SIDEBAR_ROW, k === kind && SIDEBAR_ROW_ON)}>
@@ -170,7 +180,7 @@ const CR_BANDS: { label: string; test: (cr: number) => boolean }[] = [
 ];
 const crNumber = (cr: string) => (cr.includes('/') ? Number(cr.split('/')[0]) / Number(cr.split('/')[1]) : Number(cr));
 
-function Browser({ kind, library, id }: { kind: Exclude<Kind, 'encounters' | 'maps' | 'music' | 'adventures' | 'sources'>; library: Library; id?: string }) {
+function Browser({ kind, library, id }: { kind: Exclude<Kind, 'encounters' | 'tables' | 'maps' | 'music' | 'adventures' | 'sources'>; library: Library; id?: string }) {
   const navigate = useNavigate();
   const spells = useSpells();
   const items = useItems();
@@ -280,7 +290,7 @@ function Browser({ kind, library, id }: { kind: Exclude<Kind, 'encounters' | 'ma
 }
 
 /** An entry, and (in Play Mode, with Play open) a way to send it to the table's chat. */
-function Detail({ kind, id, library }: { kind: Exclude<Kind, 'encounters' | 'maps' | 'music' | 'adventures' | 'sources'>; id: string; library: Library }) {
+function Detail({ kind, id, library }: { kind: Exclude<Kind, 'encounters' | 'tables' | 'maps' | 'music' | 'adventures' | 'sources'>; id: string; library: Library }) {
   const spells = useSpells();
   const items = useItems();
   const make = (): Sent | null => {
@@ -315,7 +325,7 @@ function Detail({ kind, id, library }: { kind: Exclude<Kind, 'encounters' | 'map
   );
 }
 
-function DetailBody({ kind, id, library }: { kind: Exclude<Kind, 'encounters' | 'maps' | 'music' | 'adventures' | 'sources'>; id: string; library: Library }) {
+function DetailBody({ kind, id, library }: { kind: Exclude<Kind, 'encounters' | 'tables' | 'maps' | 'music' | 'adventures' | 'sources'>; id: string; library: Library }) {
   const navigate = useNavigate();
   const role = useRole();
   const pc = useCharacter();

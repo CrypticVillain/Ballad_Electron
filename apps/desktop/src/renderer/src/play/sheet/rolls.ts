@@ -29,7 +29,7 @@ export type CardRoll = {
   dice?: { groups: DieGroup[]; constant: number };
 };
 
-export type CardKind = 'check' | 'save' | 'skill' | 'initiative' | 'attack' | 'spell' | 'feature' | 'item' | 'action' | 'death' | 'hitdie' | 'roll' | 'trait' | 'concentration';
+export type CardKind = 'check' | 'save' | 'skill' | 'initiative' | 'attack' | 'spell' | 'feature' | 'item' | 'action' | 'death' | 'hitdie' | 'roll' | 'trait' | 'concentration' | 'table';
 
 /** A save rolled for a target (or for concentration): its total, and whether it beat the DC. */
 export type SaveResult = { total: number; detail: string; natural: 20 | 1 | null; success: boolean };

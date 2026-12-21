@@ -6,16 +6,18 @@ import { useLive } from '@/lib/hooks';
 import type { World } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { addMusic, formatDuration } from '@/tabletop/music/actions';
+import { AmbiencePicker, Soundboard } from '@/tabletop/music/LayersPicker';
 import { MusicPicker } from '@/tabletop/music/MusicPicker';
 import { previewTrack, usePreviewing } from '@/tabletop/music/preview';
 import { updatePlayScene } from '../scenes/actions';
+import { setAmbience, setSoundboard } from '../scenes/sound';
 import { usePlayLayout } from '../scenes/layout';
 import { usePlayUi } from '../scenes/ui';
 
 /**
  * Music in Play's window (the GM's: Music at the foot of the Scenes sidebar,
  * in the board's place until a scene is picked): the campaign's scenes and
- * their music. Tracks come from the Library (Add Music brings files into
+ * their music, ambience and sound effects. Tracks come from the Library (Add Music brings files into
  * it); each scene's are set to start with the scene or to be played by hand
  * (the scene's settings, ▶ for the table). ▶ here is only for you, to listen.
  */
@@ -58,7 +60,7 @@ export function PlayMusic({ world }: { world: World }) {
         <div className="mx-auto flex w-full max-w-[860px] flex-col gap-4 px-8 py-7">
           <header className="flex flex-col gap-1">
             <h1 className="font-display text-3xl leading-tight font-black uppercase">Music For The Scenes</h1>
-            <p className="text-[13px] text-muted-foreground">Each scene’s tracks: one can start when the scene starts; the rest wait for you to play them.</p>
+            <p className="text-[13px] text-muted-foreground">Each scene’s tracks: one can start when the scene starts; the rest wait for you to play them. Ambience loops under the music; the soundboard’s sounds play once, from the scene’s settings.</p>
           </header>
           {scenes.length ? (
             <ul className="flex flex-col gap-3">
@@ -72,6 +74,10 @@ export function PlayMusic({ world }: { world: World }) {
                     </button>
                   </div>
                   <MusicPicker music={s.music} onChange={(music) => updatePlayScene(s.id, { music })} />
+                  <span className="label mt-1">Ambience</span>
+                  <AmbiencePicker layers={s.ambience} onChange={(ambience) => setAmbience(s.id, ambience)} />
+                  <span className="label mt-1">Soundboard</span>
+                  <Soundboard sounds={s.soundboard} onChange={(soundboard) => setSoundboard(s.id, soundboard)} />
                 </li>
               ))}
             </ul>
