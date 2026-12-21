@@ -24,6 +24,7 @@ import {
   ShieldIcon,
   SkullIcon,
   SplineIcon,
+  StickyNoteIcon,
   SwordsIcon,
   UserRoundIcon,
   UsersIcon,
@@ -41,6 +42,8 @@ const starts = (prefix: string) => (path: string) => path === prefix || path.sta
 const maps: Module = { to: '/maps', label: 'Maps', icon: MapIcon, match: starts('/maps') };
 /** The name generator (names/), in Writing and Tabletop, last on the rail. */
 const names: Module = { to: '/names', label: 'Names', icon: WandSparklesIcon, match: starts('/names') };
+/** Plotting boards (writing/boards), in Writing, Filmmaking and the GM's Tabletop: never a player's. */
+const boards: Module = { to: '/boards', label: 'Boards', icon: StickyNoteIcon, match: starts('/boards') };
 /** The Library, and the full Spells and Inventory pages it opens (they're part of it now). */
 const compendium = (path: string) => ['/library', '/spells', '/items'].some((p) => starts(p)(path));
 
@@ -73,6 +76,7 @@ export function modulesFor(section: Section, role: TabletopRole = 'gm', inCampai
       { to: '/film/gear', label: 'Gear', icon: PackageIcon, match: starts('/film/gear') },
       { to: '/film/releases', label: 'Releases', icon: FileSignatureIcon, match: starts('/film/releases') },
       { to: '/film/post', label: 'Post', icon: FilmIcon, match: starts('/film/post') },
+      boards,
     ];
   }
   if (section === 'play') {
@@ -114,6 +118,7 @@ export function modulesFor(section: Section, role: TabletopRole = 'gm', inCampai
       maps,
       { to: '/bible/lore', label: 'Lore', icon: BookOpenIcon, match: starts('/bible/lore') },
       { to: '/timeline', label: 'Timeline', icon: WaypointsIcon, match: starts('/timeline') },
+      boards,
       names,
     ];
   }
@@ -130,6 +135,7 @@ export function modulesFor(section: Section, role: TabletopRole = 'gm', inCampai
     { to: '/timeline', label: 'Timeline', icon: WaypointsIcon, match: starts('/timeline') },
     { to: '/writing/calendar', label: 'Calendar', icon: CalendarDaysIcon, match: starts('/writing/calendar') },
     { to: '/writing/research', label: 'Research', icon: NotebookTextIcon, match: starts('/writing/research') },
+    boards,
     names,
   ];
 }

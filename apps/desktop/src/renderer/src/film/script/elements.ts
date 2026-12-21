@@ -14,14 +14,20 @@ const inlineText = (content: unknown) => (Array.isArray(content) ? (content as I
 
 /** A scene's blocks as elements: prose blocks (paragraphs, headings, lists) read as Action; empty ones are dropped. */
 export function blocksToElements(blocks: unknown[]): ScriptElement[] {
-  const out: ScriptElement[] = [];
+  return elementBlocks(blocks).map(({ id: _id, ...element }) => element);
+}
+
+/** The same, each with the id of the editor block it's from (Read Aloud lights the one it's reading). */
+export function elementBlocks(blocks: unknown[]): (ScriptElement & { id: string })[] {
+  const out: (ScriptElement & { id: string })[] = [];
   const walk = (list: unknown[]) => {
     for (const raw of list) {
-      const block = raw as Block;
+      const block = raw as Block & { id?: unknown };
       const text = inlineText(block.content).replace(/\s+$/g, '');
       if (text.trim()) {
         const type: ElementType = isElement(block.type) ? block.type : 'action';
-        out.push(type === 'character' && block.props?.dual ? { type, text, dual: true } : { type, text });
+        const id = typeof block.id === 'string' ? block.id : '';
+        out.push(type === 'character' && block.props?.dual ? { id, type, text, dual: true } : { id, type, text });
       }
       if (Array.isArray(block.children)) walk(block.children);
     }

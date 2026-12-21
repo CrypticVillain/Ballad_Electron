@@ -14,6 +14,7 @@ import {
   PackageIcon,
   PenLineIcon,
   SparklesIcon,
+  StickyNoteIcon,
   TrendingUpIcon,
   UsersIcon,
   WalletIcon,
@@ -75,6 +76,7 @@ const SECTIONS: Record<SequelSection, Info> = {
   breakdown: { label: 'Breakdown', noun: 'breakdown items', icon: ListChecksIcon, note: 'An item keeps the scenes you copy.' },
   vfx: { label: 'VFX Shots', noun: 'VFX shots', icon: SparklesIcon },
   cues: { label: 'Music Cues', noun: 'music cues', icon: MusicIcon },
+  boards: { label: 'Boards', noun: 'boards', icon: StickyNoteIcon, note: 'A card for something you leave behind keeps its name, as plain words.' },
 };
 
 type Preset = 'sequel' | 'everything' | 'nothing';

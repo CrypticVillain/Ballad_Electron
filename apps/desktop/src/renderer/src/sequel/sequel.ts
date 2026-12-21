@@ -1,4 +1,6 @@
 import { byOrder, live, newId, now, type BaseRecord, type Book, type Collection, type RecordOf, type Scene, type Vault, type World } from '@/lib/model';
+import { refName, remapCards } from '@/writing/boards/edit';
+import { contentOf } from '@/writing/boards/model';
 import { remapContent, remapLayout, type CopyItem } from '@/tabletop/copy/copy';
 
 /**
@@ -9,10 +11,10 @@ import { remapContent, remapLayout, type CopyItem } from '@/tabletop/copy/copy';
  * production's people and kit) but not the story, which starts over.
  *
  *   Writing      the manuscript (scene by scene, its books and acts with them), characters,
- *                places, lore, the timeline, arcs, research, maps; the world's calendar
+ *                places, lore, the timeline, arcs, research, maps, boards; the world's calendar
  *   Filmmaking   the script (scene by scene, with its shots), cast, crew, locations, gear,
  *                the budget, releases, the shooting schedule, the breakdown, VFX shots,
- *                music cues; the production's details, started over or as they are
+ *                music cues, boards; the production's details, started over or as they are
  *
  * Copies are new records with new ids. Links are kept when both ends were
  * copied (a scene's point of view and mentions, relationships, a map's pins,
@@ -27,8 +29,8 @@ import { remapContent, remapLayout, type CopyItem } from '@/tabletop/copy/copy';
 export type SequelKind = 'writing' | 'film';
 
 export const SEQUEL_SECTIONS = {
-  writing: ['manuscript', 'characters', 'places', 'lore', 'timeline', 'arcs', 'research', 'maps'],
-  film: ['script', 'cast', 'crew', 'locations', 'gear', 'budget', 'releases', 'schedule', 'breakdown', 'vfx', 'cues'],
+  writing: ['manuscript', 'characters', 'places', 'lore', 'timeline', 'arcs', 'research', 'maps', 'boards'],
+  film: ['script', 'cast', 'crew', 'locations', 'gear', 'budget', 'releases', 'schedule', 'breakdown', 'vfx', 'cues', 'boards'],
 } as const;
 export type WritingSection = (typeof SEQUEL_SECTIONS.writing)[number];
 export type FilmSection = (typeof SEQUEL_SECTIONS.film)[number];
@@ -107,6 +109,9 @@ export function sequelContents(vault: Vault, worldId: string): SequelContents {
       .filter((e) => e.kind === k)
       .sort(byName)
       .map((e) => ({ id: e.id, name: named(e.name, 'Untitled'), detail: e.group || e.tagline || undefined }));
+  const boards = mine('boards')
+    .sort(byOrder)
+    .map((b) => ({ id: b.id, name: named(b.name, 'Untitled Board'), detail: b.cards.length ? plural(b.cards.length, 'card') : undefined }));
   const several = booksOf(vault, worldId).length > 1;
   const scenes = scenesInOrder(vault, worldId).map(({ scene, book }, i) => ({
     id: scene.id,
@@ -135,6 +140,7 @@ export function sequelContents(vault: Vault, worldId: string): SequelContents {
         maps: mine('writingMaps')
           .sort(byOrder)
           .map((m) => ({ id: m.id, name: named(m.name, 'Map'), detail: m.pins.length ? plural(m.pins.length, 'pin') : undefined })),
+        boards,
       },
     };
   }
@@ -171,6 +177,7 @@ export function sequelContents(vault: Vault, worldId: string): SequelContents {
       cues: mine('cues')
         .sort(byOrder)
         .map((c) => ({ id: c.id, name: [c.code, c.title].filter(Boolean).join(' · ') || 'Cue', detail: c.by || undefined })),
+      boards,
     },
   };
 }
@@ -190,7 +197,7 @@ export function everything(contents: SequelContents, name: string): SequelPlan {
  */
 export function sequel(contents: SequelContents, name: string): SequelPlan {
   const all = everything(contents, name);
-  const leave: SequelSection[] = contents.kind === 'writing' ? ['manuscript', 'arcs'] : ['script', 'releases', 'schedule', 'breakdown', 'vfx', 'cues'];
+  const leave: SequelSection[] = contents.kind === 'writing' ? ['manuscript', 'arcs', 'boards'] : ['script', 'releases', 'schedule', 'breakdown', 'vfx', 'cues', 'boards'];
   return {
     ...all,
     pick: { ...all.pick, ...Object.fromEntries(leave.map((s) => [s, []])) },
@@ -368,6 +375,11 @@ export function createSequel(vault: Vault, sourceId: string, plan: SequelPlan): 
   }
   for (const c of cues) {
     add('cues', { ...record(c, ids.get(c.id)!), worldId, sceneId: to(c.sceneId) });
+    copied++;
+  }
+  // Boards, in either: their cards pointed at the copied scenes and entries.
+  for (const b of inWorld('boards').filter((x) => picked('boards').has(x.id))) {
+    add('boards', { ...record(b, newId()), worldId, ...remapCards(contentOf(b), ids, (ref) => refName(vault, ref)) });
     copied++;
   }
   return { vault: out, world, copied };

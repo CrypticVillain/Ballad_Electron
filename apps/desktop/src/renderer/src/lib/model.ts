@@ -29,6 +29,7 @@ import type { Macro } from '@/play/macros/model';
 import type { RandomTable } from '@/tabletop/tables/model';
 import type { Loot } from '@/tabletop/encounters/rewards';
 import type { Arc } from '@/writing/arcs/model';
+import type { Board } from '@/writing/boards/model';
 import type { WorldCalendar } from '@/writing/calendar/model';
 import type { LexiconWord, LoreType } from '@/writing/lore/model';
 import type { Revision, SceneComment } from '@/writing/manuscript/model';
@@ -37,6 +38,7 @@ import type { ResearchNote } from '@/writing/research/model';
 import type { Handout } from '@/play/scenes/model';
 import type { BoardTemplate, GameEvent, TableEntry } from '@/play/table/model';
 import type { BoardMark } from '@/tabletop/battlemap/model';
+import type { ReadAloudSettings } from '@/film/readaloud/model';
 import type { BreakdownItem } from '@/film/breakdown/model';
 import type { CallSheet } from '@/film/callsheets/model';
 import type { GearItem } from '@/film/gear/model';
@@ -81,6 +83,8 @@ export type FilmDetails = {
   tags: string;
   /** Deliverables to tick off on the way to release. */
   checklist: { label: string; done: boolean }[];
+  /** How the script is read aloud (film/readaloud): the voices, the speed, what's skipped. */
+  readAloud?: ReadAloudSettings;
 };
 
 /** A session on the calendar: its day, start ("19:00", or the table's usual) and a title. */
@@ -739,15 +743,17 @@ export type Vault = {
   templates: Record<string, BoardTemplate>;
   /** Play: the game's log, everything that happened at the table, to undo and redo (play/table/history). */
   gameLog: Record<string, GameEvent>;
+  /** Plotting boards: cards, frames and lines (writing/boards). The GM's own in Tabletop: never sent to Play's table. */
+  boards: Record<string, Board>;
 };
 
 export type Collection = Exclude<keyof Vault, 'version'>;
 export type RecordOf<C extends Collection> = Vault[C][string];
 
-export const COLLECTIONS: Collection[] = ['worlds', 'books', 'parts', 'scenes', 'entries', 'relationships', 'storylines', 'events', 'days', 'shots', 'shootDays', 'budget', 'pcs', 'monsters', 'encounters', 'maps', 'spells', 'items', 'pictures', 'shares', 'copies', 'writingMaps', 'arcs', 'research', 'revisions', 'comments', 'scriptSnapshots', 'breakdown', 'gear', 'releases', 'vfx', 'cues', 'cuts', 'playScenes', 'tokens', 'music', 'libraryLayouts', 'inks', 'marks', 'handouts', 'tableLog', 'templates', 'gameLog', 'randomTables', 'macros'];
+export const COLLECTIONS: Collection[] = ['worlds', 'books', 'parts', 'scenes', 'entries', 'relationships', 'storylines', 'events', 'days', 'shots', 'shootDays', 'budget', 'pcs', 'monsters', 'encounters', 'maps', 'spells', 'items', 'pictures', 'shares', 'copies', 'writingMaps', 'arcs', 'research', 'revisions', 'comments', 'scriptSnapshots', 'breakdown', 'gear', 'releases', 'vfx', 'cues', 'cuts', 'playScenes', 'tokens', 'music', 'libraryLayouts', 'inks', 'marks', 'handouts', 'tableLog', 'templates', 'gameLog', 'randomTables', 'macros', 'boards'];
 
 /** The collections whose records belong to a world (worldId). */
-export type WorldCollection = 'books' | 'entries' | 'relationships' | 'storylines' | 'events' | 'shots' | 'shootDays' | 'budget' | 'pcs' | 'monsters' | 'encounters' | 'maps' | 'shares' | 'writingMaps' | 'arcs' | 'research' | 'revisions' | 'comments' | 'scriptSnapshots' | 'breakdown' | 'gear' | 'releases' | 'vfx' | 'cues' | 'cuts' | 'playScenes' | 'tokens' | 'marks' | 'handouts' | 'tableLog' | 'templates' | 'gameLog' | 'randomTables' | 'macros';
+export type WorldCollection = 'books' | 'entries' | 'relationships' | 'storylines' | 'events' | 'shots' | 'shootDays' | 'budget' | 'pcs' | 'monsters' | 'encounters' | 'maps' | 'shares' | 'writingMaps' | 'arcs' | 'research' | 'revisions' | 'comments' | 'scriptSnapshots' | 'breakdown' | 'gear' | 'releases' | 'vfx' | 'cues' | 'cuts' | 'playScenes' | 'tokens' | 'marks' | 'handouts' | 'tableLog' | 'templates' | 'gameLog' | 'randomTables' | 'macros' | 'boards';
 
 export function emptyVault(): Vault {
   return {
@@ -797,6 +803,7 @@ export function emptyVault(): Vault {
     gameLog: {},
     randomTables: {},
     macros: {},
+    boards: {},
   };
 }
 

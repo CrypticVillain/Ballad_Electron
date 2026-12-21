@@ -13,10 +13,11 @@ import { appIconChoice, setAppIconChoice } from './appIcon';
 import { appUpdateNow, checkForAppUpdate, downloadAppUpdate, restartToUpdate, setAutoUpdate } from './appUpdates';
 import { installerChoice, installerStyle } from './installChoices';
 import { applyLook, applyToAll, suiteLook, watchSuiteLook } from './look';
+import { openBackup } from './backup';
 import { openManuscript } from './manuscript';
 import { importLibraryMap, importLibraryMusic, importMapImage, importMusic, savePicture } from './media';
 import { act, answer, campaigns, closePlayWindow, inviteCounts, invites, leave, leaveCampaign, load, openPlayWindow, playing, relay, seed, send, syncSheets } from './table';
-import { loadVault, saveVault, saveVaultSync, vaultDir } from './vault';
+import { loadVault, saveSafetyCopy, saveVault, saveVaultSync, vaultDir } from './vault';
 
 function isTrustedSender(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
   const url = event.senderFrame?.url ?? '';
@@ -73,6 +74,10 @@ export function registerIpcHandlers() {
     if (typeof json === 'string') saveVaultSync(json);
     event.returnValue = true;
   });
+  handle(IPC.vaultSafetyCopy, (_event, json) => {
+    if (typeof json !== 'string') throw new Error('Nothing to keep');
+    return saveSafetyCopy(json);
+  });
   on(IPC.vaultReveal, () => {
     void shell.openPath(vaultDir());
   });
@@ -119,6 +124,7 @@ export function registerIpcHandlers() {
   handle(IPC.tableInviteCounts, () => inviteCounts());
   handle(IPC.tableLeave, (_event, pcId, worldId) => (typeof pcId === 'string' && typeof worldId === 'string' ? leave(pcId, worldId) : undefined));
   handle(IPC.openManuscript, (event) => openManuscript(event));
+  handle(IPC.openBackup, (event) => openBackup(event));
   handle(IPC.savePicture, (_event, data, ext) => (data instanceof Uint8Array && typeof ext === 'string' ? savePicture(data, ext) : null));
   handle(IPC.importLibraryMap, (_event, raw) => {
     const input = raw as { bundled?: unknown; url?: unknown };

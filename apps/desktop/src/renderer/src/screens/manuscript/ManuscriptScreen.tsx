@@ -23,6 +23,7 @@ import { SidePane } from './SidePane';
 import { showBeside, toggleSidePane } from './beside';
 import { ManuscriptTools } from '@/writing/manuscript/ManuscriptTools';
 import { ScriptTools } from '@/film/script/ScriptTools';
+import { ReadAloudBar } from '@/film/readaloud/ReadAloud';
 
 /** /manuscript: opens the scene (script scene, session, journal entry) you last worked on in the open world. */
 export function ManuscriptIndex() {
@@ -214,6 +215,7 @@ function Writing({ scene, book, world, section, focus }: { scene: Scene; book: B
             <span className="hidden @4xl/topbar:inline">{focus ? 'Leave Focus' : 'Focus'}</span>
           </Button>
         </TopBar>
+        {section === 'film' && world && !note && <ReadAloudBar scene={scene} book={book} world={world} />}
         {findOpen && <FindBar scene={scene} book={book} section={section} side={sideOpen && sideScene ? sideScene.id : null} />}
         <div className="@container/writing flex min-h-0 flex-1">
           <div ref={panes} className="flex min-w-0 flex-1 overflow-x-auto">

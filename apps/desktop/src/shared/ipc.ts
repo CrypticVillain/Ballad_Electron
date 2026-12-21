@@ -23,6 +23,7 @@ export const IPC = {
   vaultSave: 'vault:save',
   vaultSaveSync: 'vault:save-sync',
   vaultReveal: 'vault:reveal',
+  vaultSafetyCopy: 'vault:safety-copy',
   accountsWorlds: 'accounts:worlds',
   accountsAdd: 'accounts:add',
   accountsUpdate: 'accounts:update',
@@ -58,6 +59,7 @@ export const IPC = {
   importLibraryMap: 'files:import-library-map',
   savePicture: 'files:save-picture',
   openManuscript: 'files:open-manuscript',
+  openBackup: 'files:open-backup',
 } as const;
 
 import type { Appearance, SuiteAppearance } from './themes/appearance';
@@ -132,6 +134,8 @@ export type BalladApi = {
     saveSync(json: string): void;
     /** Opens the vault folder in Explorer / Finder. */
     reveal(): void;
+    /** Writes this (the vault as it is) beside the vault file, dated, before a backup replaces it: the copy's path. */
+    safetyCopy(json: string): Promise<string>;
   };
   accounts: {
     /** Every signed-in account's worlds, as last saved (the world menu). */
@@ -167,6 +171,8 @@ export type BalladApi = {
     importLibraryMap(input: { bundled?: string; url?: string }): Promise<{ file: string } | null>;
     /** Writing → Import A Book: asks for a manuscript (Markdown, text, Word, Scrivener) and reads it; null if cancelled. */
     openManuscript(): Promise<OpenedManuscript | null>;
+    /** Settings → Data → Import A Backup: asks for a backup (an Open dialog) and reads it as text; null if cancelled. */
+    openBackup(): Promise<{ name: string; text: string } | null>;
   };
   /** Play's table (main/table.ts: a server's part, on this computer). */
   table: {

@@ -62,6 +62,28 @@ export function saveVault(json: string): Promise<void> {
 /** Once every save sent so far is on disk (table.ts reads the file for a Play window). */
 export const vaultWritten = (): Promise<void> => writing;
 
+/**
+ * Before Import A Backup replaces everything: what's here now, written beside
+ * the vault as vault-before-import-<date and time>.json (never over another).
+ * Its path.
+ */
+export async function saveSafetyCopy(json: string): Promise<string> {
+  await writing;
+  prepare();
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  for (let n = 1; ; n++) {
+    const target = path.join(vaultDir(), `vault-before-import-${stamp}${n > 1 ? ` (${n})` : ''}.json`);
+    try {
+      await fs.promises.writeFile(target, json, { encoding: 'utf8', flag: 'wx' });
+      return target;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || n > 50) throw error;
+    }
+  }
+}
+
 export function saveVaultSync(json: string): void {
   prepare();
   fs.writeFileSync(temp(), json, 'utf8');

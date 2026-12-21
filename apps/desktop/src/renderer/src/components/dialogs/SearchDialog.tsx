@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router';
-import { BookOpenIcon, CameraIcon, CircleUserIcon, ContactIcon, DicesIcon, GlobeIcon, MapPinIcon, MaximizeIcon, MoonIcon, PenLineIcon, PlusIcon, SettingsIcon, ShieldIcon, SkullIcon, SwordsIcon, WaypointsIcon, Grid3x3Icon } from 'lucide-react';
+import { BookOpenIcon, CameraIcon, CircleUserIcon, ContactIcon, DicesIcon, GlobeIcon, MapPinIcon, MaximizeIcon, MoonIcon, PenLineIcon, PlusIcon, SettingsIcon, ShieldIcon, SkullIcon, SwordsIcon, WaypointsIcon, Grid3x3Icon, StickyNoteIcon } from 'lucide-react';
 import { SECTION_ICON } from '@/components/shell/WorldMenu';
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from '@/components/ui/command';
 import { openSection, openWorld } from '@/lib/actions';
@@ -37,6 +37,7 @@ export function SearchDialog() {
   const pcs = useWorldRecords('pcs');
   const monsters = useWorldRecords('monsters');
   const encounters = useWorldRecords('encounters');
+  const boards = useWorldRecords('boards');
   // Play: open it, the campaigns and the commands; the rest is Tabletop's to search.
   const play = section === 'play';
   const prefs = usePreferences();
@@ -139,6 +140,16 @@ export function SearchDialog() {
                 <WaypointsIcon />
                 <span className="truncate">{event.title}</span>
                 <CommandShortcut>{event.year}</CommandShortcut>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+        {!play && !player && (
+          <CommandGroup heading="Boards">
+            {boards.map((board) => (
+              <CommandItem key={board.id} value={`board ${board.name} ${board.cards.map((c) => c.text).join(' ').slice(0, 600)} ${board.id}`} onSelect={go(() => void navigate({ to: '/boards/$boardId', params: { boardId: board.id } }))}>
+                <StickyNoteIcon />
+                <span className="truncate">{board.name || 'Untitled Board'}</span>
               </CommandItem>
             ))}
           </CommandGroup>

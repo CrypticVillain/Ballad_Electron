@@ -18,6 +18,7 @@ import { useBooks, useLive } from '@/lib/hooks';
 import { byOrder, type Book, type Scene, type World } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { PILL } from '@/film/common';
+import { ReadAloudButton } from '@/film/readaloud/ReadAloud';
 import { RevisionsDialog } from '@/film/revisions/RevisionsDialog';
 import { roundSnapshot } from '@/film/revisions/actions';
 import { importScript, updateTitlePage, type ImportedScript } from './actions';
@@ -32,7 +33,7 @@ import { scriptHtml } from './pdf';
  * Filmmaking → Script tools, in a script scene's top bar: Revisions (lock
  * the script, colored revision rounds), Import (a Fountain or Final Draft
  * file), Export (a screenplay PDF, Final Draft, Fountain; the title page),
- * and Reports.
+ * Reports, and Read Aloud (film/readaloud).
  */
 
 export const fileName = (title: string, ext: string) => `${(title.trim() || 'Script').replace(/[\\/:*?"<>|]+/g, '').slice(0, 80)}.${ext}`;
@@ -63,6 +64,7 @@ export function ScriptTools({ book, world }: { scene: Scene; book: Book; world: 
           </Link>
         </Button>
       </Hint>
+      <ReadAloudButton />
       <Button variant="outline" size="sm" className={PILL} onClick={() => setOpen('import')}>
         <FileUpIcon /> Import
       </Button>

@@ -37,6 +37,11 @@ const PLACEHOLDER: Record<Section, string> = {
   play: 'What happened at the table? @ names an NPC or place, # a piece of lore.',
 };
 
+/** The editors on the page, by scene: what each holds now, ids and all (Read Aloud reads the script from here). */
+const open = new Map<string, () => unknown[]>();
+/** What a scene's editor holds now (its blocks with the editor's ids, unsaved typing too), if it's open. */
+export const liveContent = (sceneId: string): unknown[] | undefined => open.get(sceneId)?.();
+
 const isElement = (type: string): type is ScreenplayElement => (SCREENPLAY as readonly string[]).includes(type);
 
 /** Whether the caret is at the very end of its block's text (so Enter would start a new block, not split this one). */
@@ -88,6 +93,14 @@ export function ManuscriptEditor({ scene, worldId, section, placeholder, paper =
   const [current, setCurrent] = useState<string>('paragraph');
   // A script's autocomplete (film/script): it takes Tab, arrows and Enter while it's showing.
   const assist = useRef<ScriptAssistHandle>(null);
+
+  useEffect(() => {
+    const read = () => editor.document as unknown[];
+    open.set(scene.id, read);
+    return () => {
+      if (open.get(scene.id) === read) open.delete(scene.id);
+    };
+  }, [editor, scene.id]);
 
   // Debounced save: one vault write per pause in typing, flushed on unmount.
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
