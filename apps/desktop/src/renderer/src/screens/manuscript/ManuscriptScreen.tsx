@@ -215,7 +215,8 @@ function Writing({ scene, book, world, section, focus }: { scene: Scene; book: B
             <span className="hidden @4xl/topbar:inline">{focus ? 'Leave Focus' : 'Focus'}</span>
           </Button>
         </TopBar>
-        {section === 'film' && world && !note && <ReadAloudBar scene={scene} book={book} world={world} />}
+        {/* Its own per scene (the screen stays, for the side pane): leaving a scene stops it, and the next one reads on. */}
+        {section === 'film' && world && !note && <ReadAloudBar key={scene.id} scene={scene} book={book} world={world} />}
         {findOpen && <FindBar scene={scene} book={book} section={section} side={sideOpen && sideScene ? sideScene.id : null} />}
         <div className="@container/writing flex min-h-0 flex-1">
           <div ref={panes} className="flex min-w-0 flex-1 overflow-x-auto">
