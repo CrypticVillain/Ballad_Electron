@@ -114,6 +114,12 @@ export type Preferences = {
    * Appearance; on by default.
    */
   scriptPaper: boolean;
+  /** Writing side by side: the manuscript's second pane is open. */
+  sidePane: boolean;
+  /** How much of the two panes' width the second one takes (0.3 to 0.7). */
+  sidePaneShare: number;
+  /** What the second pane shows, by the book being written (its id). */
+  sidePanes: Record<string, SidePaneShows>;
   /** Words a day, for the week's meter and the status bar. */
   dailyGoal: number;
   /** The status bar shows words: today's against the goal (and a book's total in Writing). */
@@ -161,6 +167,9 @@ export type Preferences = {
   savedNames: SavedName[];
 };
 
+/** What the manuscript's second pane shows: another scene, a world bible entry, or a research note. */
+export type SidePaneShows = { kind: 'scene' | 'entry' | 'research'; id: string };
+
 /** A name kept from the generator: what it is and where it came from. */
 export type SavedName = { name: string; genre: string; kind: NameKind };
 
@@ -175,6 +184,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
   worldIds: {},
   manuscriptFont: 'serif',
   scriptPaper: true,
+  sidePane: false,
+  sidePaneShare: 0.5,
+  sidePanes: {},
   dailyGoal: 1000,
   statusWords: true,
   statusEntries: true,
@@ -199,6 +211,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
   nameGender: 'any',
   savedNames: [],
 };
+
+/** Neither writing pane takes more than 70% of the width. */
+export const clampShare = (share: number) => (Number.isFinite(share) ? Math.min(0.7, Math.max(0.3, share)) : 0.5);
 
 const KEY = 'ballad.preferences';
 
@@ -303,6 +318,13 @@ export function applySaved(prefs: Preferences, saved: Record<string, unknown> | 
   if (typeof saved.worldId === 'string') prefs.worldIds.default ??= saved.worldId;
   if (MANUSCRIPT_FONTS.includes(saved.manuscriptFont as ManuscriptFont)) prefs.manuscriptFont = saved.manuscriptFont as ManuscriptFont;
   if (typeof saved.scriptPaper === 'boolean') prefs.scriptPaper = saved.scriptPaper;
+  if (typeof saved.sidePane === 'boolean') prefs.sidePane = saved.sidePane;
+  if (typeof saved.sidePaneShare === 'number') prefs.sidePaneShare = clampShare(saved.sidePaneShare);
+  if (saved.sidePanes && typeof saved.sidePanes === 'object') {
+    prefs.sidePanes = Object.fromEntries(
+      Object.entries(saved.sidePanes as Record<string, SidePaneShows | null>).filter(([, s]) => s && ['scene', 'entry', 'research'].includes(s.kind) && typeof s.id === 'string'),
+    ) as Record<string, SidePaneShows>;
+  }
   if (typeof saved.dailyGoal === 'number' && saved.dailyGoal >= 0) prefs.dailyGoal = saved.dailyGoal;
   if (typeof saved.statusWords === 'boolean') prefs.statusWords = saved.statusWords;
   if (typeof saved.statusEntries === 'boolean') prefs.statusEntries = saved.statusEntries;

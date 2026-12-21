@@ -15,6 +15,7 @@ import { DualToggle, ScriptAssist, type ScriptAssistHandle } from '@/film/script
 import { useWorldEntries } from '@/lib/shared';
 import { editPending, editSaved } from '@/lib/idle';
 import { InkPageContext } from './InkBlock';
+import { registerEditor, setActiveEditor } from './open';
 
 /** A manuscript needs prose blocks, not media or tables: the slash menu keeps these. */
 const SLASH_ITEMS = new Set(['paragraph', 'heading', 'heading_2', 'heading_3', 'quote', 'bullet_list', 'numbered_list', 'check_list', 'page_break']);
@@ -65,6 +66,7 @@ function caretAtEnd(): boolean {
  * of one starts the usual next one (Character → Dialogue → Action).
  *
  * Saved a moment after you stop typing; the words you add count toward today.
+ * While it's on the screen, Find and Replace and the side-by-side pane reach it through open.ts.
  * Mount it with key={scene.id}: the document is read once, when it mounts.
  * `placeholder`: what an empty one says (a Tabletop note's, by its category).
  */
@@ -89,15 +91,21 @@ export function ManuscriptEditor({ scene, worldId, section, placeholder, paper =
 
   // Debounced save: one vault write per pause in typing, flushed on unmount.
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const save = () => updateSceneContent(scene.id, editor.document as unknown[]);
+  const save = (typed?: boolean) => updateSceneContent(scene.id, editor.document as unknown[], typed);
   useEffect(
-    () => () => {
-      if (timer.current) {
+    () => {
+      const flush = (typed?: boolean) => {
+        if (!timer.current) return;
         clearTimeout(timer.current);
         timer.current = null;
-        save();
+        save(typed);
         editSaved();
-      }
+      };
+      const unregister = registerEditor({ sceneId: scene.id, editor, flush });
+      return () => {
+        flush();
+        unregister();
+      };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -193,7 +201,7 @@ export function ManuscriptEditor({ scene, worldId, section, placeholder, paper =
 
   return (
     <InkPageContext.Provider value={scene.id}>
-    <div onKeyDownCapture={onKeyDown}>
+    <div onKeyDownCapture={onKeyDown} onFocusCapture={() => setActiveEditor(scene.id)}>
       {script && (
         <div role="toolbar" aria-label="Screenplay element" className="sticky top-0 z-10 mb-3 flex flex-wrap gap-1 bg-background px-[54px] py-2">
           {SCREENPLAY.map((type) => (

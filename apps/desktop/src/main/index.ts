@@ -5,6 +5,7 @@
  *   identity.ts    the Windows app ID (taskbar icon); dev runs get their own
  *   appIcon.ts     the app icon you picked (dark, light or the system's), everywhere it shows
  *   window.ts      creates the main window (secure defaults, external links → browser)
+ *   contextMenu.ts right-clicking text: spelling suggestions, Cut, Copy, Paste
  *   ipc.ts         answers the renderer's `window.api` calls (contract: src/shared/ipc.ts)
  *   accounts.ts    the signed-in accounts (each its own vault folder) and which one is open
  *   vault.ts       reads and writes the open account's vault file

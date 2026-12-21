@@ -324,6 +324,15 @@
   text-decoration: line-through;
 }
 
+/* Find's matches in the text (writing/manuscript/find/editor.ts); the current one stronger. */
+::highlight(ballad-find) {
+  background-color: color-mix(in oklab, var(--primary) 30%, transparent);
+}
+::highlight(ballad-find-current) {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
 /* Small mono labels in every style (Ledger included): Ballad leans on them. */
 .label {
   font-family: var(--font-code);

@@ -45,6 +45,7 @@ import { IPC } from '../shared/ipc';
 import { playerScene, type TableRecords } from '../shared/walls';
 import { accountDir, activeAccountId, getRegistry } from './accounts';
 import { iconImage } from './appIcon';
+import { attachTextMenu } from './contextMenu';
 import { replaceFileSync } from './files';
 import { NO_FOCUS, onDisplay, reveal } from './window';
 
@@ -433,7 +434,8 @@ export function openPlayWindow(ownerId: string, worldId: string) {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      spellcheck: false,
+      // The chat, notes and handouts: misspellings underlined, with suggestions on right-click (contextMenu.ts).
+      spellcheck: true,
       // The table's music starts when the GM starts a scene, without a click in this window.
       autoplayPolicy: 'no-user-gesture-required',
     },
@@ -453,6 +455,7 @@ export function openPlayWindow(ownerId: string, worldId: string) {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url);
     return { action: 'deny' };
   });
+  attachTextMenu(win, NO_FOCUS);
   // Play stays Play: nothing navigates it to the rest of the app.
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   const hash = `/play-window?owner=${encodeURIComponent(ownerId)}&world=${encodeURIComponent(worldId)}`;

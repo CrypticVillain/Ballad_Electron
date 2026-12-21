@@ -1,22 +1,27 @@
-import { Link, Navigate, useNavigate, useParams } from '@tanstack/react-router';
-import { LayoutGridIcon, MaximizeIcon, MinimizeIcon } from 'lucide-react';
-import { useMemo } from 'react';
-import { ManuscriptEditor } from '@/components/editor/ManuscriptEditor';
+import { Link, Navigate, useNavigate, useParams, useRouter } from '@tanstack/react-router';
+import { ArrowLeftRightIcon, Columns2Icon, LayoutGridIcon, MaximizeIcon, MinimizeIcon, SearchIcon } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { flushEditors } from '@/components/editor/open';
 import { Empty } from '@/components/shared/bits';
+import { Hint } from '@/components/shared/Hint';
 import { TopBar } from '@/components/shared/TopBar';
 import { Button } from '@/components/ui/button';
-import { startBook, updateScene } from '@/lib/actions';
+import { startBook } from '@/lib/actions';
 import { useBooks, useCharacter, useLive, useRecord, useRole, useSection, useSectionInfo, useWorld } from '@/lib/hooks';
-import { byOrder, type Book, type Entry, type Part, type Scene, type Section, type World } from '@/lib/model';
-import { JOURNAL, SECTION_INFO } from '@/lib/sections';
-import { roman } from '@/lib/text';
+import type { Book, Scene, Section, World } from '@/lib/model';
+import { JOURNAL } from '@/lib/sections';
 import { cn } from '@/lib/utils';
-import { usePreferences } from '@/stores/preferences';
+import { clampShare, usePreferences } from '@/stores/preferences';
 import { useUi } from '@/stores/ui';
+import { useVault } from '@/stores/vault';
+import { closeFind, openFind, useFind } from '@/writing/manuscript/find/actions';
+import { FindBar } from '@/writing/manuscript/find/FindBar';
 import { Binder } from './Binder';
-import { NOTE_INFO } from './notes';
-import { ScenePanel, useSessionNumber } from './ScenePanel';
-import { ManuscriptTools, useAutoRevision, useEditorKey } from '@/writing/manuscript/ManuscriptTools';
+import { ScenePage, useScenePlace } from './ScenePage';
+import { ScenePanel } from './ScenePanel';
+import { SidePane } from './SidePane';
+import { showBeside, toggleSidePane } from './beside';
+import { ManuscriptTools } from '@/writing/manuscript/ManuscriptTools';
 import { ScriptTools } from '@/film/script/ScriptTools';
 
 /** /manuscript: opens the scene (script scene, session, journal entry) you last worked on in the open world. */
@@ -69,132 +74,177 @@ export function ManuscriptIndex() {
 /**
  * /manuscript/$sceneId — writing a scene (a script's scene, a session's
  * notes): the binder on the left, the text in the middle, the scene panel on
- * the right. Focus mode (Ctrl+Shift+F) leaves only the text.
+ * the right. Focus mode (Ctrl+Shift+F) leaves only the text (and the second
+ * pane, if it's open).
+ *
+ * Side by side (Ctrl+\): a second pane beside the text shows another scene,
+ * written in as this one is, or a world bible entry or research note to read
+ * (SidePane). It's remembered on this computer, what it shows by book.
+ * Ctrl+Shift+\ swaps the two scenes. With both open, the scene panel steps
+ * aside when there isn't room for it.
+ *
+ * Find and Replace (Ctrl+F, Ctrl+H): the bar under the top bar (FindBar), in
+ * the scene whose text had the focus last, or across the book.
  */
 export function ManuscriptScreen() {
   const { sceneId } = useParams({ from: '/manuscript/$sceneId' });
   const scene = useRecord('scenes', sceneId);
   const book = useRecord('books', scene?.bookId);
   const part = useRecord('parts', scene?.partId);
-  const pov = useRecord('entries', scene?.povId);
   const world = useWorld();
   const section = useSection();
   const books = useBooks();
   const focus = useUi((s) => s.focus);
-  const parts = useLive('parts');
-  const scenes = useLive('scenes');
 
   // A scene of another world (or section, or the other Tabletop view's book) than the open one: back to this one's. (A
   // player's journal needs no campaign; a Tabletop note sits in no part.)
   const note = scene?.kind === 'note';
   if (!scene || !book || (!part && !note) || !books.some((b) => b.id === book.id)) return <Navigate to="/manuscript" replace />;
-  return <Writing key={scene.id} scene={scene} book={book} part={part} pov={pov} world={world} section={section} focus={focus} parts={parts} scenes={scenes} />;
+  return <Writing scene={scene} book={book} world={world} section={section} focus={focus} />;
 }
 
-function Writing({
-  scene,
-  book,
-  part,
-  pov,
-  world,
-  section,
-  focus,
-  parts,
-  scenes,
-}: {
-  scene: Scene;
-  book: Book;
-  part: Part | undefined;
-  pov: Entry | undefined;
-  world: World | undefined;
-  section: Section;
-  focus: boolean;
-  parts: Part[];
-  scenes: Scene[];
-}) {
-  const info = SECTION_INFO[section];
-  // A script is on paper unless that's turned off; a manuscript or session never is.
-  const scriptPaper = usePreferences((s) => s.scriptPaper);
-  const paper = section === 'film' && scriptPaper;
-  // A player's journal is made of entries (a session, as they saw it).
-  const sceneNoun = book.audience === 'player' ? 'Entry' : info.scene;
-  const session = useSessionNumber(scene);
-  const note = scene.kind === 'note' ? NOTE_INFO[scene.category ?? 'general'] : null;
-  const partNumber = part ? parts.filter((p) => p.bookId === book.id).sort(byOrder).findIndex((p) => p.id === part.id) + 1 : 0;
-  const sceneNumber = section === 'tabletop' ? session : scenes.filter((s) => s.partId === part?.id).sort(byOrder).findIndex((s) => s.id === scene.id) + 1;
-  // A Writing scene's own tools (writing/manuscript): history, comments, export.
+function Writing({ scene, book, world, section, focus }: { scene: Scene; book: Book; world: World | undefined; section: Section; focus: boolean }) {
+  const navigate = useNavigate();
+  const router = useRouter();
+  const { crumbs, note } = useScenePlace(scene, section);
   const writing = section === 'writing' && !note && Boolean(world);
-  useAutoRevision(scene, writing);
-  const editorKey = useEditorKey(scene.id);
-  const crumbs = note ? [book.title || `Untitled ${info.book.title}`, 'Notes', note.label] : [book.title || `Untitled ${info.book.title}`, `${book.partNoun} ${roman(partNumber)}`, `${sceneNoun} ${sceneNumber}`];
+  const sideOpen = usePreferences((s) => s.sidePane);
+  const saved = usePreferences((s) => s.sidePanes[book.id] ?? null);
+  const share = usePreferences((s) => s.sidePaneShare);
+  const findOpen = useFind((s) => s.open);
+  const panes = useRef<HTMLDivElement>(null);
+  const [dragging, setDragging] = useState<number | null>(null);
+  // The same scene is never open for writing twice: the second pane asks for another.
+  const shows = saved?.kind === 'scene' && saved.id === scene.id ? null : saved;
+  const sideScene = useRecord('scenes', shows?.kind === 'scene' ? shows.id : undefined);
+
+  // Leaving a scene (the binder, Back, Ctrl+N): what's typed in either pane is saved before the next one reads it.
+  useEffect(() => router.subscribe('onBeforeNavigate', () => flushEditors()), [router]);
+
+  // Opening the scene the second pane shows (from the binder, say): the pane takes the one you were in.
+  const previous = useRef(scene.id);
+  useEffect(() => {
+    const was = previous.current;
+    previous.current = scene.id;
+    const beside = usePreferences.getState().sidePanes[scene.bookId];
+    const left = useVault.getState().vault.scenes[was];
+    if (was !== scene.id && beside?.kind === 'scene' && beside.id === scene.id) showBeside(scene.bookId, left && !left.deletedAt ? { kind: 'scene', id: was } : null);
+  }, [scene.id, scene.bookId]);
+
+  /** The two scenes change places. */
+  const swap = () => {
+    if (!sideOpen || !sideScene) return;
+    flushEditors();
+    showBeside(sideScene.bookId, { kind: 'scene', id: scene.id });
+    void navigate({ to: '/manuscript/$sceneId', params: { sceneId: sideScene.id } });
+  };
+  const swapRef = useRef(swap);
+  swapRef.current = swap;
+
+  // Ctrl+F find · Ctrl+H replace · Ctrl+\ side by side · Ctrl+Shift+\ swap (not while a dialog or popup is open).
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      const key = event.key.toLowerCase();
+      if (event.code === 'Backslash' || key === '\\' || key === '|') {
+        event.preventDefault();
+        if (event.shiftKey) swapRef.current();
+        else toggleSidePane();
+      } else if (!event.shiftKey && (key === 'f' || key === 'h')) {
+        event.preventDefault();
+        openFind(key === 'h');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  /** Dragging the line between the panes: the second one's share of their width. */
+  const drag = (event: ReactPointerEvent) => {
+    const box = panes.current?.getBoundingClientRect();
+    if (!box) return;
+    event.preventDefault();
+    const at = (x: number) => clampShare((box.right - x) / box.width);
+    const move = (e: PointerEvent) => setDragging(at(e.clientX));
+    const up = (e: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setDragging(null);
+      usePreferences.getState().setPreference('sidePaneShare', at(e.clientX));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const width = dragging ?? share;
+  const pill = 'rounded-full font-mono text-xs tracking-[0.08em] uppercase';
 
   return (
     <>
-      {!focus && <Binder book={book} sceneId={scene.id} />}
+      {!focus && <Binder key={scene.id} book={book} sceneId={scene.id} />}
       <main data-surface="editor" className="flex min-w-0 flex-1 flex-col bg-background">
         <TopBar crumbs={crumbs}>
-          {writing && world && !focus && <ManuscriptTools scene={scene} book={book} world={world} />}
+          {writing && world && !focus && <ManuscriptTools key={scene.id} scene={scene} book={book} world={world} />}
           {section === 'film' && world && !focus && <ScriptTools scene={scene} book={book} world={world} />}
           {(section === 'writing' || section === 'film') && !note && !focus && (
-            <Button asChild variant="outline" size="sm" className="rounded-full font-mono text-xs tracking-[0.08em] uppercase">
-              <Link to="/corkboard/$bookId" params={{ bookId: book.id }}>
-                <LayoutGridIcon /> Corkboard
+            <Button asChild variant="outline" size="sm" className={pill}>
+              <Link to="/corkboard/$bookId" params={{ bookId: book.id }} aria-label="Corkboard">
+                <LayoutGridIcon /> <span className="hidden @4xl/topbar:inline">Corkboard</span>
               </Link>
             </Button>
           )}
-          <Button variant="outline" size="sm" className="rounded-full font-mono text-xs tracking-[0.08em] uppercase" onClick={() => useUi.getState().setFocus(!focus)}>
+          <Hint label="Find And Replace · Ctrl+F, Ctrl+H">
+            <Button variant="outline" size="icon-sm" className="rounded-full" aria-label="Find And Replace" aria-pressed={findOpen} onClick={() => (findOpen ? closeFind() : openFind(false))}>
+              <SearchIcon />
+            </Button>
+          </Hint>
+          <Hint label="Side By Side · Ctrl+\">
+            <Button variant="outline" size="icon-sm" className="rounded-full" aria-label="Side By Side" aria-pressed={sideOpen} onClick={toggleSidePane}>
+              <Columns2Icon />
+            </Button>
+          </Hint>
+          {sideOpen && sideScene && (
+            <Hint label="Swap The Scenes · Ctrl+Shift+\">
+              <Button variant="outline" size="icon-sm" className="rounded-full" aria-label="Swap The Scenes" onClick={swap}>
+                <ArrowLeftRightIcon />
+              </Button>
+            </Hint>
+          )}
+          <Button variant="outline" size="sm" className={pill} aria-label={focus ? 'Leave Focus' : 'Focus'} onClick={() => useUi.getState().setFocus(!focus)}>
             {focus ? <MinimizeIcon /> : <MaximizeIcon />}
-            {focus ? 'Leave Focus' : 'Focus'}
+            <span className="hidden @4xl/topbar:inline">{focus ? 'Leave Focus' : 'Focus'}</span>
           </Button>
         </TopBar>
-        <div className="flex min-h-0 flex-1">
-          <div className={cn('min-w-0 flex-1 overflow-y-auto', paper && 'px-6')} data-selectable>
-            {/* A script on paper (Settings → Appearance, Scripts On Plain Paper): a white page no style reaches, on the editor surface. */}
-            <article
-              data-paper={paper || undefined}
-              className={cn(
-                'mx-auto flex w-full max-w-[700px] flex-col gap-4 px-12 pt-10 pb-32',
-                focus && 'max-w-[760px] pt-16',
-                section === 'film' && 'max-w-[760px]',
-                paper && 'my-7 min-h-[1050px] rounded-[3px] border border-black/10 bg-white px-[54px] pb-24 text-[#0a0a0a] shadow-[0_1px_2px_rgb(0_0_0/0.06)]',
-              )}
-            >
-              <div className="flex flex-col gap-1.5">
-                <span className="font-mono text-[11.5px] tracking-[0.08em] text-link uppercase">
-                  {note ? (
-                    <>
-                      {note.label}
-                      {scene.pinned && ' · Pinned'}
-                    </>
-                  ) : (
-                    <>
-                      {book.partNoun} {roman(partNumber)} · {sceneNoun} {sceneNumber}
-                      {pov && section === 'writing' && ` · POV ${pov.name.split(' ')[0]}`}
-                      {scene.when && section !== 'writing' && ` · ${scene.when}`}
-                    </>
-                  )}
-                </span>
-                {/* Wraps instead of scrolling sideways; Enter goes to the text. */}
-                <textarea
-                  aria-label={`${note ? 'Note' : sceneNoun} title`}
-                  rows={1}
-                  value={scene.title}
-                  placeholder={`UNTITLED ${(note?.label ?? sceneNoun).toUpperCase()}`}
-                  onChange={(e) => updateScene(scene.id, { title: e.target.value.replace(/\n/g, ' ') })}
+        {findOpen && <FindBar scene={scene} book={book} section={section} side={sideOpen && sideScene ? sideScene.id : null} />}
+        <div className="@container/writing flex min-h-0 flex-1">
+          <div ref={panes} className="flex min-w-0 flex-1 overflow-x-auto">
+            <ScenePage key={scene.id} scene={scene} section={section} focus={focus} className="min-w-[320px]" style={{ flex: sideOpen ? `${1 - width} 1 0` : '1 1 0' }} />
+            {sideOpen && (
+              <>
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="Resize The Panes"
+                  aria-valuemin={30}
+                  aria-valuemax={70}
+                  aria-valuenow={Math.round((1 - width) * 100)}
+                  tabIndex={0}
+                  onPointerDown={drag}
                   onKeyDown={(e) => {
-                    if (e.key !== 'Enter') return;
+                    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
                     e.preventDefault();
-                    document.querySelector<HTMLElement>('.bn-editor')?.focus();
+                    usePreferences.getState().setPreference('sidePaneShare', clampShare(share + (e.key === 'ArrowLeft' ? 0.05 : -0.05)));
                   }}
-                  className="field-sizing-content w-full resize-none overflow-hidden bg-transparent font-display text-[40px] leading-[1.05] font-black uppercase outline-none placeholder:text-muted-foreground/40"
+                  className={cn('w-1.5 shrink-0 cursor-col-resize border-l bg-transparent outline-none hover:bg-border focus-visible:bg-ring', dragging !== null && 'bg-border')}
                 />
-              </div>
-              <div className="-mx-[54px]">
-                <ManuscriptEditor key={`${scene.id}:${editorKey}`} scene={scene} worldId={world?.id ?? ''} section={section} paper={paper} placeholder={note ? `${note.placeholder} @ names an NPC or place; / makes a checklist or a heading.` : undefined} />
-              </div>
-            </article>
+                <SidePane book={book} scene={scene} section={section} shows={shows} focus={focus} style={{ flex: `${width} 1 0` }} />
+              </>
+            )}
           </div>
-          {!focus && <ScenePanel scene={scene} section={section} />}
+          {!focus && (
+            <div className={sideOpen ? 'hidden @min-[960px]/writing:contents' : 'contents'}>
+              <ScenePanel key={scene.id} scene={scene} section={section} />
+            </div>
+          )}
         </div>
       </main>
     </>

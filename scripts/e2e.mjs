@@ -67,8 +67,8 @@ const AREAS = [
   { when: /components\/dialogs\/(Search|New|World)/, files: ['core'] },
   // Sharing between the GM and players.
   { when: /components\/tabletop\/Sharing/, files: ['sharing'] },
-  // The manuscript and its editor (Writing's manuscript, Tabletop's sessions and journal, film's script).
-  { when: /components\/editor\/|screens\/manuscript\/|writing\/manuscript\/|lib\/text/, files: ['manuscript', 'film'] },
+  // The manuscript and its editor (Writing's manuscript, Tabletop's sessions and journal, film's script); desk: side by side, Find and Replace, right-clicking text.
+  { when: /components\/editor\/|screens\/manuscript\/|writing\/manuscript\/|lib\/text/, files: ['manuscript', 'film', 'desk'] },
   // Handwriting (components/ink, Overture's): the editor's block, research notes, Play's marks.
   { when: /components\/ink\/|lib\/ink\.ts/, files: ['manuscript', 'writing', 'play', 'markup'] },
   // Marking up pictures, maps and storyboards; handwriting on entries; Play's scratchpad.
