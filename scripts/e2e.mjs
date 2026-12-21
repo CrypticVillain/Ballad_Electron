@@ -77,6 +77,10 @@ const AREAS = [
   { when: /screens\/bible\/|writing\/lore\//, files: ['bible', 'sharing'] },
   { when: /screens\/maps\/|writing\/maps\//, files: ['maps', 'writing'] },
   { when: /names\//, files: ['names'] },
+  // Boards (Writing, Filmmaking, Tabletop's GM); Read Aloud (Filmmaking's script); Import A Backup (Settings → Data).
+  { when: /writing\/boards\//, files: ['boards'] },
+  { when: /film\/readaloud\/|film\/script\/(elements|ScriptTools)/, files: ['read-aloud'] },
+  { when: /lib\/backup\/|components\/dialogs\/(ImportBackup|Settings)/, files: ['backup'] },
   { when: /writing\//, files: ['writing'] },
   // Create A Sequel (Writing and Filmmaking), and the pieces it shares with Copy Campaign.
   { when: /src\/renderer\/src\/sequel\/|components\/shared\/CopyPicker|tabletop\/copy\//, files: ['writing', 'film', 'tabletop'] },

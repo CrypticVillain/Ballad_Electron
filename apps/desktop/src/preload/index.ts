@@ -37,6 +37,7 @@ const api: BalladBridge = {
       ipcRenderer.sendSync(IPC.vaultSaveSync, json);
     },
     reveal: () => ipcRenderer.send(IPC.vaultReveal),
+    safetyCopy: (json) => ipcRenderer.invoke(IPC.vaultSafetyCopy, json),
   },
   accounts: {
     worlds: () => ipcRenderer.invoke(IPC.accountsWorlds),
@@ -57,6 +58,7 @@ const api: BalladBridge = {
     importLibraryMap: (input) => ipcRenderer.invoke(IPC.importLibraryMap, input),
     savePicture: (data, ext) => ipcRenderer.invoke(IPC.savePicture, data, ext),
     openManuscript: () => ipcRenderer.invoke(IPC.openManuscript),
+    openBackup: () => ipcRenderer.invoke(IPC.openBackup),
   },
   table: {
     campaigns: () => ipcRenderer.invoke(IPC.tableCampaigns),

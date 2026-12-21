@@ -1,10 +1,12 @@
 import { longRest } from '@/lib/tabletop';
+import { refName, remapCards } from '@/writing/boards/edit';
+import { contentOf } from '@/writing/boards/model';
 import { byOrder, live, newId, now, type BaseRecord, type Book, type Collection, type Layout, type RecordOf, type Scene, type Vault, type World } from '@/lib/model';
 
 /**
  * Tabletop → Copy Campaign (pure): a new campaign made from one you have, with only
  * what you pick. Each section (sessions, notes, Play's scenes, encounters, the
- * bestiary, the party, NPCs, places, lore, maps, the timeline) is copied thing by thing, so
+ * bestiary, the party, NPCs, places, lore, maps, the timeline, boards) is copied thing by thing, so
  * you can take every NPC but one, or the maps and nothing else.
  *
  * Copies are new records with new ids. Links between things are kept when
@@ -19,7 +21,7 @@ import { byOrder, live, newId, now, type BaseRecord, type Book, type Collection,
  * (the copy starts unshared), and the marks drawn on scenes in a session.
  */
 
-export const COPY_SECTIONS = ['sessions', 'notes', 'play', 'encounters', 'bestiary', 'party', 'npcs', 'places', 'lore', 'maps', 'timeline'] as const;
+export const COPY_SECTIONS = ['sessions', 'notes', 'play', 'encounters', 'bestiary', 'party', 'npcs', 'places', 'lore', 'maps', 'timeline', 'boards'] as const;
 export type CopySection = (typeof COPY_SECTIONS)[number];
 
 export type { CopyItem } from '@/components/shared/CopyPicker';
@@ -113,6 +115,9 @@ export function campaignContents(vault: Vault, worldId: string): CampaignContent
         const count = events.filter((e) => e.storylineId === s.id).length;
         return { id: s.id, name: named(s.name, 'Storyline'), detail: `${count} ${count === 1 ? 'event' : 'events'}` };
       }),
+    boards: mine('boards')
+      .sort(byOrder)
+      .map((b) => ({ id: b.id, name: named(b.name, 'Untitled Board'), detail: b.cards.length ? `${b.cards.length} ${b.cards.length === 1 ? 'card' : 'cards'}` : undefined })),
   };
 }
 
@@ -309,7 +314,7 @@ export function copyCampaign(vault: Vault, sourceId: string, plan: CopyPlan): Co
       const untick = plan.untickChecklists;
       const unplay = plan.unplaySessions && s.kind !== 'note' && s.status === 'done';
       add('scenes', {
-        ...record(s, newId()),
+        ...record(s, fresh(s.id)),
         bookId,
         partId: s.kind === 'note' ? '' : partIds.get(s.partId)!,
         povId: s.povId ? (ids.get(s.povId) ?? null) : null,
@@ -323,6 +328,11 @@ export function copyCampaign(vault: Vault, sourceId: string, plan: CopyPlan): Co
       });
       count();
     }
+  }
+  // Boards last: their cards point at the copied sessions and entries.
+  for (const b of inWorld('boards').filter((x) => picked.boards.has(x.id))) {
+    add('boards', { ...record(b, newId()), worldId, ...remapCards(contentOf(b), ids, (ref) => refName(vault, ref)) });
+    count();
   }
   return { vault: out, world, copied };
 }

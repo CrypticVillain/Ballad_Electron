@@ -95,11 +95,14 @@ export function campaigns(): TableCampaign[] {
   return out.sort((a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name));
 }
 
+/** The GM's own planning, which no window at the table needs: never sent to one. */
+const GM_ONLY = new Set(['boards']);
+
 /** The records a campaign's table needs: the campaign, its own records, and the music its scenes and encounters play. */
 function campaignRecords(vault: VaultFile, worldId: string): Record<string, unknown> {
   const out: Record<string, unknown> = { version: vault.version };
   for (const [collection, records] of Object.entries(vault)) {
-    if (!records || typeof records !== 'object' || collection === 'version') continue;
+    if (!records || typeof records !== 'object' || collection === 'version' || GM_ONLY.has(collection)) continue;
     if (collection === 'worlds') out.worlds = { [worldId]: (records as Record<string, unknown>)[worldId] };
     else if (collection === 'music') out.music = records;
     else out[collection] = Object.fromEntries(Object.entries(records as Record<string, { worldId?: string }>).filter(([, r]) => r?.worldId === worldId));
@@ -197,7 +200,7 @@ export function send(ownerId: string, changes: TableChange[]) {
 export function relay(changes: TableChange[]) {
   if (playWindow && !playWindow.isDestroyed()) {
     // The open account's campaign: everything; another's (a player's window): their own sheets, as they change them here.
-    const shown = playOwner === activeAccountId() ? changes : changes.filter((c) => c.collection === 'pcs' && (c.record as Sheet | null)?.worldId === playWorld);
+    const shown = playOwner === activeAccountId() ? changes.filter((c) => !GM_ONLY.has(c.collection)) : changes.filter((c) => c.collection === 'pcs' && (c.record as Sheet | null)?.worldId === playWorld);
     if (shown.length) playWindow.webContents.send(IPC.tableChanges, shown);
   }
   mirrorSheets(activeAccountId(), changes);

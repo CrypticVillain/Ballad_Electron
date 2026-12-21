@@ -25,6 +25,7 @@ import { DICE_LOOK_INFO } from '@/lib/diceLooks';
 import { DELETE_AREA_INFO, DELETE_AREAS, lookOf, usePreferences, type DeleteArea } from '@/stores/preferences';
 import { useUi } from '@/stores/ui';
 import { useVault } from '@/stores/vault';
+import { ImportBackupButton } from './ImportBackup';
 import { UpdatesSetting } from './UpdatesSetting';
 import type { AppIconChoice } from '../../../../shared/ipc';
 import type { SurfaceKind } from '../../../../shared/themes/appearance';
@@ -452,6 +453,7 @@ function Data() {
           >
             <DownloadIcon /> Export Everything As JSON
           </Button>
+          <ImportBackupButton />
           {world && (
             <Button
               variant="outline"

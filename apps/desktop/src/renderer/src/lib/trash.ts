@@ -44,6 +44,7 @@ const SHOWN: { collection: Collection; noun: (r: AnyRecord, vault: Vault) => str
   { collection: 'events', noun: () => 'Event', name: (r) => str(r.title) },
   { collection: 'arcs', noun: () => 'Arc', name: (r) => str(r.name) },
   { collection: 'research', noun: () => 'Research Note', name: (r) => str(r.title) },
+  { collection: 'boards', noun: () => 'Board', name: (r) => str(r.name) },
   { collection: 'relationships', noun: () => 'Relationship', name: (r) => str(r.label) },
   { collection: 'shots', noun: () => 'Shot', name: (r) => str(r.description) },
   { collection: 'shootDays', noun: () => 'Shoot Day', name: (r) => str(r.date) },

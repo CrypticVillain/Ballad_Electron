@@ -18,6 +18,7 @@ import { NOTE_INFO } from './notes';
 import { ScenePanel, useSessionNumber } from './ScenePanel';
 import { ManuscriptTools, useAutoRevision, useEditorKey } from '@/writing/manuscript/ManuscriptTools';
 import { ScriptTools } from '@/film/script/ScriptTools';
+import { ReadAloudBar } from '@/film/readaloud/ReadAloud';
 
 /** /manuscript: opens the scene (script scene, session, journal entry) you last worked on in the open world. */
 export function ManuscriptIndex() {
@@ -147,6 +148,7 @@ function Writing({
             {focus ? 'Leave Focus' : 'Focus'}
           </Button>
         </TopBar>
+        {section === 'film' && world && !note && <ReadAloudBar scene={scene} book={book} world={world} />}
         <div className="flex min-h-0 flex-1">
           <div className={cn('min-w-0 flex-1 overflow-y-auto', paper && 'px-6')} data-selectable>
             {/* A script on paper (Settings → Appearance, Scripts On Plain Paper): a white page no style reaches, on the editor surface. */}

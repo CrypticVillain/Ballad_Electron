@@ -17,6 +17,7 @@
  *   /writing/calendar                     the world's own calendar
  *   /writing/research, /writing/research/$noteId   research notes
  *
+ *   /boards, /boards/$boardId  freeform plotting boards (writing/boards): Writing, Filmmaking, Tabletop's GM
  *   /names                     the name generator, by genre (Writing and Tabletop)
  *
  *   Filmmaking (each module its own folder: film/<module>)
@@ -74,6 +75,7 @@ import { RelationshipsScreen } from '@/writing/relationships/RelationshipsScreen
 import { ArcsScreen } from '@/writing/arcs/ArcsScreen';
 import { CalendarScreen } from '@/writing/calendar/CalendarScreen';
 import { ResearchIndex, ResearchScreen } from '@/writing/research/ResearchScreen';
+import { BoardScreen, BoardsIndex } from '@/writing/boards/BoardsScreen';
 import { NamesScreen } from '@/names/NamesScreen';
 
 const rootRoute = createRootRoute({ component: AppShell });
@@ -117,6 +119,8 @@ const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute: () => rootRoute, path: '/writing/calendar', component: CalendarScreen }),
   createRoute({ getParentRoute: () => rootRoute, path: '/writing/research', component: ResearchIndex }),
   createRoute({ getParentRoute: () => rootRoute, path: '/writing/research/$noteId', component: ResearchScreen }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/boards', component: BoardsIndex }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/boards/$boardId', component: BoardScreen }),
   createRoute({ getParentRoute: () => rootRoute, path: '/names', component: NamesScreen }),
   createRoute({ getParentRoute: () => rootRoute, path: '/scenes', component: ScenesPage }),
   createRoute({

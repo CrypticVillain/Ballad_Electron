@@ -8,6 +8,7 @@ import {
   ScrollTextIcon,
   ShieldIcon,
   SkullIcon,
+  StickyNoteIcon,
   SwordsIcon,
   UsersIcon,
   WaypointsIcon,
@@ -73,6 +74,7 @@ const SECTIONS: Record<CopySection, { label: string; noun: string; icon: LucideI
   lore: { label: 'Lore', noun: 'lore entries', icon: BookOpenIcon },
   maps: { label: 'Maps', noun: 'maps', icon: MapIcon, options: [{ key: 'dropGmPins', label: 'Leave out GM-only pins', hint: 'Only the pins the players can see come along.' }] },
   timeline: { label: 'Timeline', noun: 'storylines', icon: WaypointsIcon, note: 'Each storyline with its events.' },
+  boards: { label: 'Boards', noun: 'boards', icon: StickyNoteIcon, note: 'A card for something you don’t copy keeps its name, as plain words.' },
 };
 
 type Preset = 'everything' | 'newTable' | 'nothing';

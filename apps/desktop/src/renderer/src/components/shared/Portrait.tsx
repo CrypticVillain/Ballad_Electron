@@ -28,7 +28,8 @@ export function Portrait({ image, name, className, text, icon }: { image?: strin
   return (
     <span className={cn('flex shrink-0 items-center justify-center overflow-hidden', !image && (icon ? 'bg-muted text-muted-foreground' : 'bg-foreground text-background-solid'), className)}>
       {image ? (
-        <img src={mediaSrc(image)} alt="" className="size-full object-cover" draggable={false} />
+        // A picture whose file isn't beside this vault (a backup from another computer) leaves the space empty.
+        <img src={mediaSrc(image)} alt="" className="size-full object-cover" draggable={false} onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />
       ) : icon ? (
         <ImageIcon className="size-1/2 max-h-6 max-w-6 opacity-70" />
       ) : (
