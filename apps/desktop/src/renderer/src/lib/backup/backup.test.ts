@@ -52,10 +52,10 @@ test('not Ballad’s, newer, or damaged: refused, saying why', () => {
   assert.match(error(json({ version: 5, worlds: { w1: world }, scenes: { s1: { ...scene, content: 'oops' } } })), /no proper content/);
   // Play's random tables and macros: what the Tables page and the hotbar read.
   const table = { id: 'r1', createdAt: t, updatedAt: t, worldId: 'w1', name: 'Weather', mode: 'weight', die: 'd6', rows: [] };
-  assert.match(error(json({ version: 5, worlds: { w1: world }, randomTables: { r1: { ...table, rows: 'rain' } } })), /no proper rows/);
+  assert.match(error(json({ version: 5, worlds: { w1: world }, books: {}, randomTables: { r1: { ...table, rows: 'rain' } } })), /no proper rows/);
   const macro = { id: 'm1', createdAt: t, updatedAt: t, worldId: 'w1', accountId: 'a', name: 'Attack', text: '/r 1d20', order: 0 };
-  assert.match(error(json({ version: 5, worlds: { w1: world }, macros: { m1: { ...macro, text: 5 } } })), /no proper text/);
-  assert.ok(readBackup(json({ version: 5, worlds: { w1: world }, randomTables: { r1: table }, macros: { m1: macro } })).ok, 'whole ones are taken');
+  assert.match(error(json({ version: 5, worlds: { w1: world }, books: {}, macros: { m1: { ...macro, text: 5 } } })), /no proper text/);
+  assert.ok(readBackup(json({ version: 5, worlds: { w1: world }, books: {}, randomTables: { r1: table }, macros: { m1: macro } })).ok, 'whole ones are taken');
 });
 
 test('hostile: __proto__ anywhere, absurd nesting', () => {
