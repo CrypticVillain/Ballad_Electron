@@ -93,7 +93,7 @@ function backupVault(): Vault {
   const wren = createPc(null, { name: 'Wren', mine: true });
   logWords(500);
   const campaign = createWorld({ name: 'Lantern', section: 'tabletop' }).world;
-  updateRecord('worlds', campaign.id, { tabletop: { nextSession: '', ruleset: '5e', members: [{ accountId: 'someone' }], invites: [{ email: 'a@b.c', sentAt: '' }] } });
+  updateRecord('worlds', campaign.id, { tabletop: { nextSession: '', ruleset: 'srd-5.2', members: [{ accountId: 'someone' }], invites: [{ email: 'a@b.c', sentAt: '' }] } });
   createPc(campaign.id, { name: 'Brin', ownerAccountId: 'someone' });
   void wren;
   return structuredClone(vault());
@@ -137,12 +137,14 @@ test('Add Its Worlds: copies beside what’s here, every id new, every link poin
   const lantern = worlds.find((w) => w.name === 'Lantern')!;
   assert.deepEqual(lantern.tabletop?.members, [], 'no one else’s table');
   assert.deepEqual(lantern.tabletop?.invites, []);
+  assert.equal(lantern.tabletop?.ruleset, 'srd-5.2', 'its ruleset comes along');
   const brin = live(out.pcs).find((p) => p.name === 'Brin')!;
   assert.equal(brin.worldId, lantern.id);
   assert.equal(brin.ownerAccountId, undefined);
   const wren = live(out.pcs).find((p) => p.name === 'Wren')!;
   assert.equal(wren.worldId, null);
   assert.equal(wren.mine, true);
+  assert.equal(wren.ruleset, 'srd-5.2', 'a character in no campaign keeps their own ruleset');
   assert.deepEqual(out.days, before.days, 'the writing log isn’t added to');
 
   // Added twice: two copies, no id shared.

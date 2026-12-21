@@ -2,7 +2,7 @@ import { CrosshairIcon, EyeOffIcon, SkullIcon } from 'lucide-react';
 import { DazedIcon } from '@/components/shared/icons';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { mediaSrc } from '@/components/shared/Portrait';
-import { CONDITION_TEXT } from '@/lib/tabletop';
+import { useCampaignRuleset } from '@/lib/rulesets/hooks';
 import { initials } from '@/lib/text';
 import { cn } from '@/lib/utils';
 import type { Point } from '../geometry/grid';
@@ -49,6 +49,7 @@ export function TokenLayer({
   moving: Map<string, Point>;
   onPointerDown: (e: ReactPointerEvent, id: string) => void;
 }) {
+  const { conditionText } = useCampaignRuleset();
   const k = 1 / zoom;
   const at = (v: TokenView) => moving.get(v.token.id) ?? v.token;
   return (
@@ -118,7 +119,7 @@ export function TokenLayer({
             {v.conditions.length > 0 && (
               <div className="absolute flex flex-wrap justify-end" style={{ right: -4 * k, bottom: -4 * k, gap: 2 * k, maxWidth: w }}>
                 {v.conditions.slice(0, 4).map((c) => (
-                  <span key={c} title={`${c}: ${CONDITION_TEXT[c] ?? ''}`} className="flex items-center justify-center rounded-full bg-amber-400 font-bold text-black shadow" style={{ width: 16 * k, height: 16 * k, fontSize: 9 * k }}>
+                  <span key={c} title={`${c}: ${conditionText[c] ?? ''}`} className="flex items-center justify-center rounded-full bg-amber-400 font-bold text-black shadow" style={{ width: 16 * k, height: 16 * k, fontSize: 9 * k }}>
                     {c.slice(0, 2)}
                   </span>
                 ))}

@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Switch } from '@/components/ui/switch';
 import { createEntry as createRecordEntry, createMonster } from '@/lib/actions';
 import { createEntry, editEntry, matches, nameRank, useItems } from '@/lib/compendium';
-import { crValue, partyBudget, rate, RATING_LABEL, xpOf, type Rating } from '@/lib/encounterMath';
+import { crValue, type Rating } from '@/lib/encounterMath';
 import { useCharacter, useRole, useWorld, useWorldRecords } from '@/lib/hooks';
 import { bestiaryInput, DYSON_MAPS, sourceName, useLibrary } from '@/lib/library';
 import { addLibraryEncounter, addLibraryMap, npcEntryInput, type Owner } from '@/lib/library/add';
@@ -17,6 +17,7 @@ import { BALLAD_ENCOUNTERS } from '@/lib/library/ballad-encounters';
 import { ITEM_CATEGORIES, RARITIES } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { useUi, type NewKind, type NewTarget } from '@/stores/ui';
+import { useCampaignRuleset } from '@/lib/rulesets/hooks';
 
 /**
  * The New popup: every New for maps, NPCs, places, items, creatures and
@@ -585,6 +586,7 @@ const RATING_DOT: Partial<Record<Rating, string>> = { low: 'bg-online', moderate
 
 /** Ballad's ready-made fights, rated for the campaign's party: by level, habitat and how hard they are for you. */
 function EncounterPicker({ finish }: { finish: Finish }) {
+  const rules = useCampaignRuleset();
   const navigate = useNavigate();
   const library = useLibrary();
   const world = useWorld();
@@ -598,17 +600,17 @@ function EncounterPicker({ finish }: { finish: Finish }) {
   const options = useMemo(() => {
     if (!library) return null;
     const crOf = (id: string) => library.monsters.find((m) => m.id === id)?.cr;
-    return BALLAD_ENCOUNTERS.map((e) => ({ e, rating: levels ? rate(xpOf(e.creatures, crOf), partyBudget(levels)) : null }))
+    return BALLAD_ENCOUNTERS.map((e) => ({ e, rating: levels ? rules.encounters.rate(rules.encounters.xpOf(e.creatures, crOf), rules.encounters.partyBudget(levels)) : null }))
       .filter(({ e }) => !tiers.length || TIERS.some((t) => tiers.includes(t.label) && t.test(e.level)))
       .filter(({ e }) => !habitat || e.environments.includes(habitat))
       .filter(({ rating }) => !ratings.length || (rating && ratings.includes(rating)))
       .map(({ e, rating }) => ({
         id: e.id,
         name: e.name,
-        meta: [`Level ${e.level}`, e.environments.join(', '), rating && `${RATING_LABEL[rating]} for your party`].filter(Boolean).join(' · '),
+        meta: [`Level ${e.level}`, e.environments.join(', '), rating && `${rules.encounters.ratingLabel[rating]} for your party`].filter(Boolean).join(' · '),
         search: `${e.summary} ${e.environments.join(' ')}`,
       }));
-  }, [library, levels, tiers, habitat, ratings]);
+  }, [library, levels, tiers, habitat, ratings, rules.encounters]);
   const pick = (id: string) => {
     const e = BALLAD_ENCOUNTERS.find((x) => x.id === id);
     if (!e || !library || !world) return;
@@ -620,7 +622,7 @@ function EncounterPicker({ finish }: { finish: Finish }) {
   const filters: Filter[] = [
     { kind: 'range', label: 'Level', options: TIERS.map((t) => ({ value: t.label, label: t.label })), value: tiers, onChange: setTiers },
     ...(levels
-      ? [{ kind: 'tags' as const, label: 'For your party', options: (['low', 'moderate', 'high', 'beyond'] as Rating[]).map((r) => ({ value: r, label: RATING_LABEL[r], dot: RATING_DOT[r] })), value: ratings, onChange: setRatings }]
+      ? [{ kind: 'tags' as const, label: 'For your party', options: (['low', 'moderate', 'high', 'beyond'] as Rating[]).map((r) => ({ value: r, label: rules.encounters.ratingLabel[r], dot: RATING_DOT[r] })), value: ratings, onChange: setRatings }]
       : []),
     { kind: 'select', label: 'Habitat', every: 'Every habitat', options: tally(BALLAD_ENCOUNTERS, (e) => e.environments), value: habitat, onChange: setHabitat },
   ];

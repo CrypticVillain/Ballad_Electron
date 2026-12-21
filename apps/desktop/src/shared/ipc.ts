@@ -255,7 +255,8 @@ export type SaveTextInput = {
 };
 
 /** A campaign the open account can play (main/table.ts): its own (it's the GM), or one it's a member of. */
-export type TableCampaign = { ownerId: string; ownerName: string; worldId: string; name: string; owner: boolean };
+/** `ruleset`: the campaign's rules as its vault says (renderer/src/lib/rulesets reads it: anything unknown is the 2014 rules). */
+export type TableCampaign = { ownerId: string; ownerName: string; worldId: string; name: string; owner: boolean; ruleset?: string };
 
 /** A campaign the open account is invited to (by its email), from its GM. */
 export type TableInvite = { ownerId: string; ownerName: string; worldId: string; name: string; sentAt: string };

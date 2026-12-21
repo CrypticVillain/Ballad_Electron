@@ -9,7 +9,7 @@ import { TopBar } from '@/components/shared/TopBar';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { pickCharacter, updateRecord } from '@/lib/actions';
-import { ABILITY_NAME, initiative, modifier, passive, proficiencyBonus, signed } from '@/lib/tabletop';
+import { ABILITY_NAME, initiative, modifier, passive, signed } from '@/lib/tabletop';
 import { useCharacter, useLive, useMyCharacters, useRole } from '@/lib/hooks';
 import { ABILITIES, type PlayerCharacter } from '@/lib/model';
 import { cn } from '@/lib/utils';
@@ -38,6 +38,7 @@ import { CombatActions, FeaturesPanel } from './SheetPanels';
 import { checkCard, initiativeCard, pcInitiative } from '@/play/sheet/cards';
 import { PlayModeBar, PlayModeButton, PlayModeContext, usePlayModeFor } from '@/play/sheet/playMode';
 import { campaignName, campaignOptions, moveCharacter, useCampaigns } from '@/tabletop/members/campaigns';
+import { useCharacterRuleset } from '@/lib/rulesets/hooks';
 
 export const SHEET_TABS: { tab: SheetTab; label: string; icon: LucideIcon }[] = [
   { tab: 'actions', label: 'Actions', icon: SwordsIcon },
@@ -77,6 +78,7 @@ export function PlayerSheet({ tab }: { tab: SheetTab }) {
 }
 
 function Sheet({ pc, tab }: { pc: PlayerCharacter; tab: SheetTab }) {
+  const rules = useCharacterRuleset(pc);
   const set = (changes: Partial<PlayerCharacter>) => updateRecord('pcs', pc.id, changes);
   const characters = useMyCharacters();
   const campaigns = useCampaigns();
@@ -155,7 +157,7 @@ function Sheet({ pc, tab }: { pc: PlayerCharacter; tab: SheetTab }) {
                   />
                 </div>
               ))}
-              <BonusBox label="Proficiency" value={signed(proficiencyBonus(pc.level))} />
+              <BonusBox label="Proficiency" value={signed(rules.proficiencyBonus(pc.level))} />
               <div className="flex flex-col items-center justify-between gap-1 rounded-2xl border px-1 py-2.5">
                 <span className="label text-[9px]">Speed</span>
                 <NumberInput label="Speed" value={pc.speed} step={5} onChange={(speed) => set({ speed })} className="w-12 text-center font-display text-[30px] font-black" />

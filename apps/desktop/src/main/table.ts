@@ -56,7 +56,7 @@ import { windowBackground } from './look';
 import { vaultWritten } from './vault';
 
 type Invite = { email: string; sentAt: string };
-type WorldFile = { id: string; name: string; section?: string; deletedAt?: string | null; tabletop?: { members?: { accountId: string }[]; invites?: Invite[]; declined?: Invite[] }; dnd?: unknown };
+type WorldFile = { id: string; name: string; section?: string; deletedAt?: string | null; tabletop?: { members?: { accountId: string }[]; invites?: Invite[]; declined?: Invite[]; ruleset?: unknown }; dnd?: unknown };
 type VaultFile = { version?: number; worlds?: Record<string, WorldFile> } & Record<string, unknown>;
 /** A sheet, as far as mirroring it goes. */
 type Sheet = { id: string; worldId?: string | null; ownerAccountId?: string; deletedAt?: string | null; updatedAt?: string; mine?: boolean };
@@ -96,7 +96,7 @@ export function campaigns(): TableCampaign[] {
       if (!isCampaign(w)) continue;
       const owner = account.id === me;
       if (!owner && !w.tabletop?.members?.some((m) => m.accountId === me)) continue;
-      out.push({ ownerId: account.id, ownerName: account.name || account.email.split('@')[0] || os.userInfo().username || 'Unnamed Account', worldId: w.id, name: w.name || 'Untitled Campaign', owner });
+      out.push({ ownerId: account.id, ownerName: account.name || account.email.split('@')[0] || os.userInfo().username || 'Unnamed Account', worldId: w.id, name: w.name || 'Untitled Campaign', owner, ...(typeof w.tabletop?.ruleset === 'string' ? { ruleset: w.tabletop.ruleset } : {}) });
     }
   }
   return out.sort((a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name));

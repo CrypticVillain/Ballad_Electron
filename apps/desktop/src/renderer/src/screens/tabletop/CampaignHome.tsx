@@ -12,10 +12,12 @@ import { useBooks, useLive, useWorldRecords } from '@/lib/hooks';
 import type { PlayerCharacter, World } from '@/lib/model';
 import { classNames } from '@/lib/multiclass';
 import { tabletopDefaults } from '@/lib/sections';
-import { Faceplate, PlateInput, WorldsSidebar } from '@/screens/home/HomeScreen';
+import { Faceplate, WorldsSidebar } from '@/screens/home/HomeScreen';
 import { useUi } from '@/stores/ui';
 import { HpBar, useParty } from './PartyScreen';
 import { Portrait } from '@/components/shared/Portrait';
+import { confirmRulesetChange, RulesetField } from '@/components/shared/RulesetField';
+import { campaignRulesetId } from '@/lib/rulesets';
 
 /**
  * Campaign Home (/, Tabletop, GM view) — the table at a glance, everything open:
@@ -60,7 +62,15 @@ export function CampaignHome({ world }: { world: World }) {
             <Faceplate
               world={world}
               lit={Boolean(tabletop.nextSession && tabletop.nextSession >= today())}
-              left={<PlateInput label="Rules" value={tabletop.ruleset} placeholder="5E" onChange={(ruleset) => updateTabletop(world.id, { ruleset })} width="w-24" />}
+              left={
+                <RulesetField
+                  variant="inline"
+                  short
+                  value={campaignRulesetId(world)}
+                  onChange={(ruleset) => void confirmRulesetChange(campaignRulesetId(world), ruleset).then((ok) => ok && updateTabletop(world.id, { ruleset }))}
+                  className="tracking-[0.18em] uppercase"
+                />
+              }
               right={
                 <>
                   Next Session ·

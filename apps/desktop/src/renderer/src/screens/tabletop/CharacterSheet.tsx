@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { restore, trash, updateRecord } from '@/lib/actions';
-import { natural, ABILITY_NAME, ATTUNEMENT_SLOTS, carriedWeight, carryingCapacity, COIN_NAME, coinsInGold, CONDITION_TEXT, CONDITIONS, damage, heal, initiative, longRest, modifier, passivePerception, proficiencyBonus, saveBonus, signed, SKILLS, skillBonus, spellAttack, spellSaveDc } from '@/lib/tabletop';
+import { natural, ABILITY_NAME, ATTUNEMENT_SLOTS, carriedWeight, carryingCapacity, COIN_NAME, coinsInGold, damage, heal, initiative, longRest, modifier, passivePerception, saveBonus, signed, SKILLS, skillBonus, spellAttack, spellSaveDc } from '@/lib/tabletop';
 import { ABILITIES, COINS, type Ability, type Coin, type Item, type PlayerCharacter, type World } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { CharacterPlate } from './CharacterPlate';
@@ -27,12 +27,13 @@ import { usePreferences } from '@/stores/preferences';
 import { useUi } from '@/stores/ui';
 import { FeaturesPanel } from './SheetPanels';
 import { sameName, useItems, useSpells } from '@/lib/compendium';
-import { castersOf, slotChoices, spellClass } from '@/lib/compendium/multiclass';
+import { slotChoices } from '@/lib/compendium/multiclass';
 import { isMulticlass } from '@/lib/multiclass';
 import { HitDiceRow } from './HitDiceRow';
 import { attackCard, bonusCard, checkCard, damageCard, deathSaveCard, hitCard, initiativeCard, itemCard, pcInitiative, saveCard, skillCard, spellCard, spellInfoCard, textCard, weaponCard, type Sent, type SheetOptions } from '@/play/sheet/cards';
 import { critDice, splitDamage } from '@/play/sheet/rolls';
 import { rollOptions, PlayModeBar, PlayModeButton, PlayModeContext, usePlayMode, usePlayModeFor, type PlayMode } from '@/play/sheet/playMode';
+import { useCharacterRuleset } from '@/lib/rulesets/hooks';
 
 /**
  * CharacterSheet — a player character's sheet, laid out the way an online character sheet
@@ -66,9 +67,10 @@ export function LockButton() {
 }
 
 export function CharacterSheet({ pc, world, readOnly, crumb = 'Party' }: { pc: PlayerCharacter; world: World; readOnly?: boolean; crumb?: string }) {
+  const rules = useCharacterRuleset(pc);
   const navigate = useNavigate();
   const set = (changes: Partial<PlayerCharacter>) => updateRecord('pcs', pc.id, changes);
-  const prof = proficiencyBonus(pc.level);
+  const prof = rules.proficiencyBonus(pc.level);
   const down = pc.hp.current === 0;
 
   const unlocked = useUi((s) => s.sheetUnlocked);
@@ -397,6 +399,7 @@ export function RowActions({ name, onEdit, onRemove }: { name: string; onEdit: (
 }
 
 export function Spells({ pc }: { pc: PlayerCharacter }) {
+  const rules = useCharacterRuleset(pc);
   const set = (changes: Partial<PlayerCharacter>) => updateRecord('pcs', pc.id, changes);
   const levels = pc.slots.map((slot, i) => ({ level: i + 1, max: slot[0], used: slot[1] })).filter((s) => s.max > 0 || s.level <= 3);
   const setSlot = (level: number, slot: [number, number]) => set({ slots: pc.slots.map((s, i) => (i === level - 1 ? slot : s)) });
@@ -408,7 +411,7 @@ export function Spells({ pc }: { pc: PlayerCharacter }) {
   const dc = spellSaveDc(pc);
   const attack = spellAttack(pc);
   const multi = isMulticlass(pc);
-  const casters = multi ? castersOf(pc) : [];
+  const casters = multi ? rules.multiclass.castersOf(pc) : [];
   const infoOf = (name: string) => compendium.find((s) => !s.hidden && sameName(s.name, name));
   return (
     <Card title="Spell Slots & Spells" action={<AddButton label="Add spell" onClick={() => setDialog({})} />}>
@@ -539,12 +542,12 @@ export function Spells({ pc }: { pc: PlayerCharacter }) {
                       <RowPicture image={spellPictures.get(spell.name.trim().toLowerCase())} className="ml-0 size-5 rounded" />
                       <span className="truncate text-[13px]">{spell.name || 'Unnamed Spell'}</span>
                     </span>
-                    {multi && spellClass(pc, spell, infoOf(spell.name)) && <span className="font-mono text-[10.5px] text-muted-foreground uppercase">{spellClass(pc, spell, infoOf(spell.name))!.className}</span>}
+                    {multi && rules.multiclass.spellClass(pc, spell, infoOf(spell.name)) && <span className="font-mono text-[10.5px] text-muted-foreground uppercase">{rules.multiclass.spellClass(pc, spell, infoOf(spell.name))!.className}</span>}
                     <span className="font-mono text-[11px] text-muted-foreground">{spell.level === 0 ? 'Cantrip' : `Level ${spell.level}`}</span>
                   </>
                 )}
                 {play && <CastButton pc={pc} spell={spell} info={infoOf(spell.name)} play={play} />}
-                {play && <SendToTableButton label={spell.name || 'the spell'} onClick={() => play.send(spellInfoCard(pc, spell.name, infoOf(spell.name), spell.className))} />}
+                {play && <SendToTableButton label={spell.name || 'the spell'} onClick={() => play.send(spellInfoCard(pc, spell.name, infoOf(spell.name), spell.className, rules))} />}
                 <RowActions name={spell.name || 'spell'} onEdit={() => setDialog({ index: i })} onRemove={() => {
                     const had = pc.spells;
                     confirmDelete({ noun: 'Spell', verb: 'Remove', name: spell.name || 'This Spell', area: 'tabletop:party', extra: `It comes off ${pc.name || 'the character'}’s spells.`, remove: () => (set({ spells: had.filter((_, j) => j !== i) }), () => set({ spells: had })) });
@@ -560,13 +563,14 @@ export function Spells({ pc }: { pc: PlayerCharacter }) {
 
 /** Play Mode: casts a spell at the table, with the lowest slot it can take that's left (a cantrip, none). */
 function CastButton({ pc, spell, info, play }: { pc: PlayerCharacter; spell: PlayerCharacter['spells'][number]; info: Parameters<typeof spellCard>[2]; play: PlayMode }) {
+  const rules = useCharacterRuleset(pc);
   const level = info?.level ?? spell.level;
   const choice = level === 0 ? undefined : slotChoices(pc, level)[0];
   const slot = level === 0 ? 0 : (choice?.level ?? null);
   const name = spell.name || 'the spell';
   return (
     <Hint label={slot === null ? 'No slots left for it' : slot === 0 ? `Cast ${name} at the table` : `Cast ${name} at the table, with a level ${slot} ${choice?.pact ? 'Pact Magic slot' : 'slot'}`}>
-      <Button variant="outline" size="xs" aria-label={`Cast ${name}`} disabled={slot === null} onClick={(e) => slot !== null && play.send(spellCard(pc, spell.name, info, slot, rollOptions(e), undefined, { className: spell.className, pact: choice?.pact }))}>
+      <Button variant="outline" size="xs" aria-label={`Cast ${name}`} disabled={slot === null} onClick={(e) => slot !== null && play.send(spellCard(pc, spell.name, info, slot, rollOptions(e), undefined, { className: spell.className, pact: choice?.pact, rules }))}>
         {slot === null ? 'No Slots' : slot === 0 ? 'Cast' : `Cast L${slot}`}
       </Button>
     </Hint>
@@ -581,8 +585,9 @@ function CastButton({ pc, spell, info, play }: { pc: PlayerCharacter; spell: Pla
  * here too, to end it.
  */
 export function ConditionsCard({ pc }: { pc: PlayerCharacter }) {
+  const rules = useCharacterRuleset(pc);
   const set = (changes: Partial<PlayerCharacter>) => updateRecord('pcs', pc.id, changes);
-  const active = CONDITIONS.filter((c) => pc.conditions.includes(c));
+  const active = rules.conditions.filter((c) => pc.conditions.includes(c));
   return (
     <Card title="Conditions" meta={active.length ? `${active.length} Active` : undefined}>
       <div role="status" aria-live="polite" className={cn('flex flex-col gap-1.5 rounded-xl border px-3 py-2', active.length ? 'border-destructive/50 bg-destructive/8' : 'border-dashed')}>
@@ -591,7 +596,7 @@ export function ConditionsCard({ pc }: { pc: PlayerCharacter }) {
             <p key={condition} className="flex gap-2 text-[12.5px] leading-snug text-destructive">
               <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" />
               <span>
-                <b>{condition}.</b> {CONDITION_TEXT[condition]}
+                <b>{condition}.</b> {rules.conditionText[condition]}
               </span>
             </p>
           ))
@@ -611,7 +616,7 @@ export function ConditionsCard({ pc }: { pc: PlayerCharacter }) {
         </div>
       )}
       <div className="flex flex-wrap gap-1.5">
-        {CONDITIONS.map((condition) => {
+        {rules.conditions.map((condition) => {
           const on = pc.conditions.includes(condition);
           return (
             <HoverCard
@@ -628,7 +633,7 @@ export function ConditionsCard({ pc }: { pc: PlayerCharacter }) {
                 </button>
               }
             >
-              <p className="text-[12.5px] leading-normal">{CONDITION_TEXT[condition]}</p>
+              <p className="text-[12.5px] leading-normal">{rules.conditionText[condition]}</p>
               <p className="border-t pt-1.5 text-[11.5px] text-muted-foreground">{on ? 'Click to clear it.' : 'Click to set it.'}</p>
             </HoverCard>
           );

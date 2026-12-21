@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { Empty, Label } from '@/components/shared/bits';
 import { usePictures } from '@/components/shared/Portrait';
 import { Button } from '@/components/ui/button';
-import { buildEncounter, crXp, DIFFICULTIES, partyBudget, rate, RATING_LABEL, xpOf, type Built, type Difficulty, type Pick, type Rating } from '@/lib/encounterMath';
+import type { Built, Difficulty, Pick, Rating } from '@/lib/encounterMath';
 import { useRole, useWorld, useWorldRecords } from '@/lib/hooks';
 import { BALLAD_ENCOUNTERS, type BalladEncounter } from '@/lib/library/ballad-encounters';
 import { sourceName, type Library } from '@/lib/library';
@@ -13,6 +13,7 @@ import { addLibraryEncounter } from '@/lib/library/add';
 import { matches } from '@/lib/compendium';
 import { cn } from '@/lib/utils';
 import { Chip, DetailColumn, ListColumn, Row } from '@/screens/tabletop/CompendiumScreen';
+import { useCampaignRuleset } from '@/lib/rulesets/hooks';
 
 /**
  * The Library's Encounters: Ballad's own ready-made fights (lib/library/
@@ -92,13 +93,14 @@ const TIERS: { label: string; test: (level: number) => boolean }[] = [
 ];
 
 function ReadyMade({ library, levels }: { library: Library; levels: number[] }) {
+  const rules = useCampaignRuleset();
   const navigate = useNavigate();
   const { id } = useSearch({ from: '/library/$kind' });
   const [query, setQuery] = useState('');
   const [tier, setTier] = useState<string | null>(null);
   const [habitat, setHabitat] = useState<string | null>(null);
   const crOf = useCrOf(library);
-  const budget = partyBudget(levels);
+  const budget = rules.encounters.partyBudget(levels);
   const habitats = [...new Set(BALLAD_ENCOUNTERS.flatMap((e) => e.environments))].sort();
   const list = BALLAD_ENCOUNTERS.filter((e) => !tier || TIERS.find((t) => t.label === tier)!.test(e.level))
     .filter((e) => !habitat || e.environments.includes(habitat))
@@ -127,7 +129,7 @@ function ReadyMade({ library, levels }: { library: Library; levels: number[] }) 
           </select>
         </div>
         {list.map((e) => (
-          <Row key={e.id} id={e.id} selected={e.id === selected?.id} onSelect={select} trail={<RatingBadge rating={rate(xpOf(e.creatures, crOf), budget)} />}>
+          <Row key={e.id} id={e.id} selected={e.id === selected?.id} onSelect={select} trail={<RatingBadge rating={rules.encounters.rate(rules.encounters.xpOf(e.creatures, crOf), budget)} />}>
             <span className="truncate text-[13.5px] font-medium">{e.name}</span>
             <span className="truncate text-[11.5px] text-muted-foreground">
               Level {e.level} · {e.environments.join(', ')}
@@ -176,13 +178,14 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 const ANY = 'Any';
 
 function Builder({ library, levels }: { library: Library; levels: number[] }) {
+  const rules = useCampaignRuleset();
   const [habitat, setHabitat] = useState(ANY);
   const [difficulty, setDifficulty] = useState<Difficulty>('moderate');
   const [srdOnly, setSrdOnly] = useState(true);
   const [built, setBuilt] = useState<Built | null | undefined>(undefined);
-  const pool = useMemo(() => library.monsters.filter((m) => (!srdOnly || m.src === 'srd-2014') && (habitat === ANY || m.environments.includes(habitat))), [library, srdOnly, habitat]);
+  const pool = useMemo(() => library.monsters.filter((m) => (!srdOnly || rules.sources.includes(m.src)) && (habitat === ANY || m.environments.includes(habitat))), [library, srdOnly, habitat, rules.sources]);
   const habitats = useMemo(() => [...new Set(library.monsters.flatMap((m) => m.environments))].sort(), [library]);
-  const build = () => setBuilt(buildEncounter(pool, levels, difficulty));
+  const build = () => setBuilt(rules.encounters.buildEncounter(pool, levels, difficulty));
   const name = `${habitat === ANY ? '' : `${habitat} `}${DIFFICULTY_NAME[difficulty]} Encounter`;
 
   return (
@@ -208,16 +211,16 @@ function Builder({ library, levels }: { library: Library; levels: number[] }) {
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <Label>Difficulty</Label>
-            {DIFFICULTIES.map((d) => (
+            {rules.encounters.difficulties.map((d) => (
               <Chip key={d} on={difficulty === d} onClick={() => setDifficulty(d)}>
-                {DIFFICULTY_NAME[d]} · {partyBudget(levels)[d].toLocaleString('en-US')} XP
+                {DIFFICULTY_NAME[d]} · {rules.encounters.partyBudget(levels)[d].toLocaleString('en-US')} XP
               </Chip>
             ))}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <Label>Creatures</Label>
             <Chip on={srdOnly} onClick={() => setSrdOnly(true)}>
-              SRD 5.1
+              {rules.sources.map(sourceName).join(' · ')}
             </Chip>
             <Chip on={!srdOnly} onClick={() => setSrdOnly(false)}>
               Every Book
@@ -265,15 +268,17 @@ const RATING_TONE: Record<Rating, string> = {
 };
 
 function RatingBadge({ rating }: { rating: Rating }) {
-  return <span className={cn('shrink-0 font-mono text-[10.5px] tracking-[0.06em] uppercase', RATING_TONE[rating])}>{RATING_LABEL[rating]}</span>;
+  const rules = useCampaignRuleset();
+  return <span className={cn('shrink-0 font-mono text-[10.5px] tracking-[0.06em] uppercase', RATING_TONE[rating])}>{rules.encounters.ratingLabel[rating]}</span>;
 }
 
 /** The creatures, their XP, and how hard they are for this party. Each name opens its stat block. */
 function Creatures({ picks, library, levels }: { picks: Pick[]; library: Library; levels: number[] }) {
+  const rules = useCampaignRuleset();
   const navigate = useNavigate();
   const crOf = useCrOf(library);
-  const xp = xpOf(picks, crOf);
-  const budget = partyBudget(levels);
+  const xp = rules.encounters.xpOf(picks, crOf);
+  const budget = rules.encounters.partyBudget(levels);
   return (
     <div className="flex flex-col overflow-hidden rounded-2xl border">
       {picks.map((p) => {
@@ -287,13 +292,13 @@ function Creatures({ picks, library, levels }: { picks: Pick[]; library: Library
             </button>
             <span className="hidden text-[12px] text-muted-foreground @md:inline">{sourceName(m.src)}</span>
             <span className="font-mono text-[12px] text-muted-foreground tabular-nums">CR {m.cr}</span>
-            <span className="w-20 text-right font-mono text-[12px] tabular-nums">{(crXp(m.cr) * p.count).toLocaleString('en-US')} XP</span>
+            <span className="w-20 text-right font-mono text-[12px] tabular-nums">{(rules.encounters.crXp(m.cr) * p.count).toLocaleString('en-US')} XP</span>
           </div>
         );
       })}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 bg-muted/50 px-4 py-2.5 text-[12.5px]">
         <span className="flex items-center gap-1.5">
-          <SwordsIcon className="size-3.5" /> <RatingBadge rating={rate(xp, budget)} /> for {levels.length} at level{new Set(levels).size > 1 ? 's' : ''} {[...new Set(levels)].join(', ')}
+          <SwordsIcon className="size-3.5" /> <RatingBadge rating={rules.encounters.rate(xp, budget)} /> for {levels.length} at level{new Set(levels).size > 1 ? 's' : ''} {[...new Set(levels)].join(', ')}
         </span>
         <span className="ml-auto font-mono tabular-nums">{xp.toLocaleString('en-US')} XP</span>
         <span className="w-full font-mono text-[11px] text-muted-foreground tabular-nums">

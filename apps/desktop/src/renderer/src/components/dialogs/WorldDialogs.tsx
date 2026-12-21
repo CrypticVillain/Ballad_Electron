@@ -2,6 +2,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Field, FIELD } from '@/components/shared/Field';
+import { confirmRulesetChange, RulesetField } from '@/components/shared/RulesetField';
 import { SelectField } from '@/components/shared/SelectField';
 import {
   AlertDialog,
@@ -19,6 +20,7 @@ import { Input } from '@/components/ui/input';
 import { createWorld, restore, trashWorld, updateTabletop, updateFilm, updateWorld } from '@/lib/actions';
 import { useLive, useRecord, useSection } from '@/lib/hooks';
 import { FILM_FORMATS } from '@/lib/model';
+import { campaignRulesetId } from '@/lib/rulesets';
 import { tabletopDefaults, filmDefaults, SECTION_INFO, worldSection } from '@/lib/sections';
 import { useUi } from '@/stores/ui';
 import { CopyCampaignDialog } from '@/tabletop/copy/CopyCampaignDialog';
@@ -31,8 +33,9 @@ import { PlayersField } from '@/tabletop/members/Players';
  * production or a campaign, and the words follow:
  *
  *   New      a name, a genre and the world's "now" (a production's format, a
- *            campaign's rules); it opens with a first book (script, session log) ready
- *   Edit     the same, for the open one (Home edits them in place too)
+ *            campaign's ruleset); it opens with a first book (script, session log) ready
+ *   Edit     the same, for the open one (Home edits them in place too); a new
+ *            ruleset asks first (its characters aren't converted)
  *   Delete   confirms; the toast after can undo it
  *   Copy     Tabletop: a new campaign from one, with what you pick (tabletop/copy)
  *   Sequel   Writing and Filmmaking: a new world or production that follows one, with what you pick (sequel/)
@@ -63,19 +66,20 @@ function WorldForm({ open, id, onClose }: { open: boolean; id: string | null; on
     if (!open) return;
     setDraft(
       world
-        ? { name: world.name, genre: world.genre, era: world.era, format: world.film?.format ?? blank.format, ruleset: world.tabletop?.ruleset ?? blank.ruleset }
+        ? { name: world.name, genre: world.genre, era: world.era, format: world.film?.format ?? blank.format, ruleset: world.tabletop ? campaignRulesetId(world) : blank.ruleset }
         : blank,
     );
     // Only when the dialog opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, id]);
 
-  const save = () => {
+  const save = async () => {
+    if (world && section === 'tabletop' && !(await confirmRulesetChange(campaignRulesetId(world), draft.ruleset))) return;
     const values = { name: draft.name.trim() || `Untitled ${info.container}`, genre: draft.genre.trim(), era: draft.era.trim() };
     const target = world ?? createWorld({ ...values, section }).world;
     if (world) updateWorld(world.id, values);
     if (section === 'film') updateFilm(target.id, { format: draft.format });
-    if (section === 'tabletop') updateTabletop(target.id, { ruleset: draft.ruleset.trim() });
+    if (section === 'tabletop') updateTabletop(target.id, { ruleset: draft.ruleset });
     if (!world) void navigate({ to: '/' });
     onClose();
   };
@@ -102,13 +106,13 @@ function WorldForm({ open, id, onClose }: { open: boolean; id: string | null; on
           className="flex flex-col gap-3"
           onSubmit={(e) => {
             e.preventDefault();
-            save();
+            void save();
           }}
         >
           <Field label="Name">
             <Input autoFocus value={draft.name} placeholder={placeholder} maxLength={80} onChange={(e) => setDraft({ ...draft, name: e.target.value })} className={FIELD} />
           </Field>
-          <div className="grid grid-cols-2 gap-3">
+          <div className={section === 'tabletop' ? 'flex flex-col gap-3' : 'grid grid-cols-2 gap-3'}>
             <Field label="Genre">
               <Input value={draft.genre} placeholder={section === 'film' ? 'Documentary' : 'Low Fantasy'} onChange={(e) => setDraft({ ...draft, genre: e.target.value })} className={FIELD} />
             </Field>
@@ -117,8 +121,8 @@ function WorldForm({ open, id, onClose }: { open: boolean; id: string | null; on
                 <SelectField label="Format" value={draft.format} onChange={(format) => setDraft({ ...draft, format })} options={FILM_FORMATS.map((f) => ({ value: f as string, label: f }))} />
               </Field>
             ) : section === 'tabletop' ? (
-              <Field label="Rules">
-                <Input value={draft.ruleset} placeholder="5e" onChange={(e) => setDraft({ ...draft, ruleset: e.target.value })} className={FIELD} />
+              <Field label="Ruleset">
+                <RulesetField value={draft.ruleset} onChange={(ruleset) => setDraft({ ...draft, ruleset })} />
               </Field>
             ) : (
               <Field label="Now (Its Year)">

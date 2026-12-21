@@ -11,6 +11,7 @@
  * NPCs are character entries. The screens read their words from here.
  */
 import type { TabletopDetails, EntryKind, FilmDetails, FilmStage, SceneStatus, Section, WorldSection } from './model';
+import { DEFAULT_RULESET } from './rulesets/ids';
 
 export type KindInfo = {
   plural: string;
@@ -179,5 +180,5 @@ export function filmDefaults(): FilmDetails {
 export const JOURNAL = { title: 'Journal', partNoun: 'Arc', targetWords: 0, audience: 'player' } as const;
 
 export function tabletopDefaults(): TabletopDetails {
-  return { nextSession: '', ruleset: '5e' };
+  return { nextSession: '', ruleset: DEFAULT_RULESET };
 }

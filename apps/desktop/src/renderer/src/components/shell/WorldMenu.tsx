@@ -37,6 +37,7 @@ import { usePlaying } from '@/play/sheet/playMode';
 import { BADGE_DOT, invitesLabel, useInviteCounts } from '@/tabletop/members/invites';
 import type { TableCampaign } from '../../../../shared/ipc';
 import { useAreas } from './layouts';
+import { rulesetOf } from '@/lib/rulesets';
 
 export const SECTION_ICON: Record<Section, LucideIcon> = { writing: PenLineIcon, film: ClapperboardIcon, tabletop: CastleIcon, play: SwordShieldIcon };
 
@@ -119,9 +120,9 @@ export function WorldMenu() {
     section === 'film'
       ? [world?.film?.format, world?.genre].filter(Boolean).join(' · ')
       : section === 'tabletop'
-        ? (player ? ['Player View', world ? world.name : 'No Campaign'] : ['GM View', world?.tabletop?.ruleset]).filter(Boolean).join(' · ')
+        ? (player ? ['Player View', world ? world.name : 'No Campaign'] : ['GM View', world?.tabletop && rulesetOf(world).short]).filter(Boolean).join(' · ')
         : section === 'play'
-          ? ['At The Table', world?.tabletop?.ruleset].filter(Boolean).join(' · ')
+          ? ['At The Table', world?.tabletop && rulesetOf(world).short].filter(Boolean).join(' · ')
         : [world?.genre, world?.era, `${books.length} ${books.length === 1 ? 'Book' : 'Books'}`].filter(Boolean).join(' · ');
   const SectionIcon = SECTION_ICON[section];
 

@@ -13,7 +13,7 @@
  * welcome in the chat. All original, around the SRD's creatures.
  */
 import { combatant, createEncounter, createEntry, createMonster, createPc } from '@/lib/actions';
-import { srdBuild } from '@/lib/compendium/classes';
+import { RULESETS } from '@/lib/rulesets';
 import { bestiaryInput, loadLibrary } from '@/lib/library';
 import { newId, type Abilities, type Monster, type PlayerCharacter, type World } from '@/lib/model';
 import { tabletopDefaults } from '@/lib/sections';
@@ -29,6 +29,10 @@ import { say } from './table/actions';
 import { freeTrack } from '@/lib/library/music';
 import { addLibraryTrack } from '@/tabletop/music/actions';
 import type { AttachedMusic, MusicTrack, TrackStart } from '@/tabletop/music/model';
+
+// Built under the 2014 rules (SRD 5.1) until they're rebuilt under the 2024 ones (lib/rulesets).
+const RULES = RULESETS['srd-5.1'];
+const srdBuild = (...args: Parameters<typeof RULES.creation.srdBuild>) => ({ ...RULES.creation.srdBuild(...args), ruleset: RULES.id });
 
 export const DEMO_NAME = 'Demo: The Goblin Road';
 
@@ -214,7 +218,7 @@ export async function setUpDemoGame(): Promise<World> {
     name: DEMO_NAME,
     genre: 'Classic Fantasy',
     summary: 'Old Tobin’s wagon was ambushed on the road to Millbrook. The goblins who did it live in a cave up the hill, and they took his strongbox.',
-    tabletop: { ...tabletopDefaults(), ruleset: '5e' },
+    tabletop: { ...tabletopDefaults(), ruleset: RULES.id },
   });
   const w = world.id;
   const [garrick, ilsa, hilde, pip] = party(w) as [PlayerCharacter, PlayerCharacter, PlayerCharacter, PlayerCharacter];

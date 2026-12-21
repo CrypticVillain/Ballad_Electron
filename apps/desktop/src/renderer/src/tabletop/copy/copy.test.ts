@@ -15,7 +15,7 @@ beforeEach(() => useVault.setState({ vault: emptyVault() }));
 /** A small campaign: two NPCs (related), a place, a creature, a party member, an encounter, a map, a storyline, a session and a note. */
 function campaign() {
   const { world, scene } = createWorld({ name: 'Lantern', section: 'tabletop', genre: 'Low Fantasy' });
-  updateWorld(world.id, { tabletop: { ruleset: '5e', nextSession: '2026-11-12', schedule: [{ id: 's1', date: '2026-11-12' }] } });
+  updateWorld(world.id, { tabletop: { ruleset: 'srd-5.1', nextSession: '2026-11-12', schedule: [{ id: 's1', date: '2026-11-12' }] } });
   const mara = createEntry(world.id, 'character', { name: 'Mara' });
   const tomas = createEntry(world.id, 'character', { name: 'Tomas' });
   const furnace = createEntry(world.id, 'place', { name: 'The Furnace' });
@@ -78,6 +78,7 @@ test('copying everything makes a whole new campaign, linked to its own copies', 
   assert.equal(world.genre, 'Low Fantasy');
   assert.equal(world.tabletop?.schedule?.length, 1);
   assert.notEqual(world.tabletop?.schedule?.[0]?.id, 's1');
+  assert.equal(world.tabletop?.ruleset, 'srd-5.1', 'the ruleset comes along');
   assert.equal(copied, 10);
 
   const entries = ofWorld(next.entries, world.id);
@@ -107,6 +108,7 @@ test('copying everything makes a whole new campaign, linked to its own copies', 
   const pc = ofWorld(next.pcs, world.id)[0]!;
   const monster = ofWorld(next.monsters, world.id)[0]!;
   assert.equal(pc.mine, undefined, 'the copy is the GM’s, not your own character');
+  assert.equal(pc.ruleset, 'srd-5.1', 'made in the campaign, under its ruleset, and copied with it');
   assert.deepEqual(encounter.combatants.map((x) => x.refId), [pc.id, monster.id]);
   assert.equal(encounter.round, 3);
 

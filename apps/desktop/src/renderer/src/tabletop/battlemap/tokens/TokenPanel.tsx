@@ -11,12 +11,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Switch } from '@/components/ui/switch';
-import { CONDITION_TEXT, CONDITIONS } from '@/lib/tabletop';
 import { cn } from '@/lib/utils';
 import { TOKEN_SIZES, type GridSettings, type TokenFate, type TokenSize } from '../model';
 import { useBoardUi } from '../ui';
 import { bringToFront, changeHp, removeTokens, setHp, toggleCondition, updateToken } from './actions';
 import type { TokenView } from './resolve';
+import { useCampaignRuleset } from '@/lib/rulesets/hooks';
 
 /**
  * Tabletop → Battle maps: the picked tokens, beside the board (in place of the
@@ -69,15 +69,16 @@ function DamageHeal({ onApply, label }: { onApply: (amount: number, how: 'damage
 }
 
 function Conditions({ has, onToggle }: { has: (c: string) => boolean | 'some'; onToggle: (c: string) => void }) {
+  const rules = useCampaignRuleset();
   return (
     <div className="flex flex-wrap gap-1">
-      {CONDITIONS.map((c) => {
+      {rules.conditions.map((c) => {
         const on = has(c);
         return (
           <button
             key={c}
             type="button"
-            title={CONDITION_TEXT[c]}
+            title={rules.conditionText[c]}
             aria-pressed={on === true}
             onClick={() => onToggle(c)}
             className={cn('rounded-full border px-2 py-0.5 text-[11.5px] text-muted-foreground hover:bg-muted', on === true && 'border-amber-500 bg-amber-400/20 text-foreground', on === 'some' && 'border-dashed border-amber-500 text-foreground')}

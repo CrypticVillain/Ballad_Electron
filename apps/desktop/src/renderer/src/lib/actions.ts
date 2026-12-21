@@ -41,6 +41,7 @@ import { blocksLinks, blocksToText, wordCount } from '@/lib/text';
 import { currentAccountId, currentRole, currentSection, usePreferences, worldKey } from '@/stores/preferences';
 import { useUi } from '@/stores/ui';
 import { useVault } from '@/stores/vault';
+import { campaignRulesetId, DEFAULT_RULESET } from '@/lib/rulesets';
 
 const stamp = () => {
   const t = now();
@@ -472,10 +473,13 @@ export function createBudgetLine(worldId: string, kind: BudgetLine['kind'], inpu
 
 // ── Tabletop ──────────────────────────────────────────────────────────────────
 
+/** A new character sheet: in a campaign, under its ruleset; in none, the latest rules (unless `input` says). */
 export function createPc(worldId: string | null, input: Partial<PlayerCharacter> = {}): PlayerCharacter {
+  const campaign = worldId ? vault().worlds[worldId] : undefined;
   const pc: PlayerCharacter = {
     ...stamp(),
     worldId,
+    ruleset: campaign ? campaignRulesetId(campaign) : DEFAULT_RULESET,
     name: '',
     player: '',
     species: '',

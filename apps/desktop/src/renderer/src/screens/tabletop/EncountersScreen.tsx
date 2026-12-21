@@ -13,7 +13,7 @@ import { useEncounterLayout } from '@/components/shell/layouts';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { combatant, createEncounter, restore, trash, updateRecord } from '@/lib/actions';
-import { CONDITIONS, damage, heal, initiative, modifier, signed } from '@/lib/tabletop';
+import { damage, heal, initiative, modifier, signed } from '@/lib/tabletop';
 import { useRecord, useRole, useWorld, useWorldRecords } from '@/lib/hooks';
 import type { Combatant, Encounter, Monster, PlayerCharacter } from '@/lib/model';
 import { cn } from '@/lib/utils';
@@ -23,6 +23,7 @@ import { confirmDelete } from '@/components/tabletop/Sharing';
 import { PillTabs } from '@/components/shared/bits';
 import { EncounterMap, EncounterMusic } from '@/tabletop/encounters/EncounterMap';
 import { Rewards } from '@/tabletop/encounters/RewardsPanel';
+import { useCampaignRuleset } from '@/lib/rulesets/hooks';
 
 /** Highest initiative first; ties go to the one added first. Combatants without one sit at the end. */
 export function initiativeOrder(combatants: Combatant[]): Combatant[] {
@@ -284,6 +285,7 @@ function AddMonster({ monsters, onAdd }: { monsters: Monster[]; onAdd: (monster:
 }
 
 function CombatantRow({ combatant: c, active, pc, onChange, onRemove }: { combatant: Combatant; active: boolean; pc: PlayerCharacter | undefined; onChange: (changes: Partial<Combatant>) => void; onRemove: () => void }) {
+  const rules = useCampaignRuleset();
   const [amount, setAmount] = useState('');
   const hp = pc ? pc.hp : { max: c.maxHp, current: c.hp, temp: 0 };
   const conditions = pc ? pc.conditions : c.conditions;
@@ -340,7 +342,7 @@ function CombatantRow({ combatant: c, active, pc, onChange, onRemove }: { combat
             variant="chip"
             value={null as string | null}
             onChange={(condition) => condition && setConditions([...conditions, condition])}
-            options={[{ value: null, label: '+ Condition' }, ...CONDITIONS.filter((x) => !conditions.includes(x)).map((x) => ({ value: x as string | null, label: x }))]}
+            options={[{ value: null, label: '+ Condition' }, ...rules.conditions.filter((x) => !conditions.includes(x)).map((x) => ({ value: x as string | null, label: x }))]}
             className="h-6 text-[10.5px]"
           />
         </span>

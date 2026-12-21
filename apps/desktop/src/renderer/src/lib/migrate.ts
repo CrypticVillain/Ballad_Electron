@@ -6,6 +6,7 @@
  * Missing collections are filled in for every version.
  */
 import { emptyVault, live, newId, VAULT_VERSION, type Vault } from './model';
+import { asRulesetId, LEGACY_RULESET } from './rulesets/ids';
 import { snapshotOf } from './snapshots';
 
 export function migrate(raw: Partial<Vault>): Vault {
@@ -52,6 +53,22 @@ export function migrate(raw: Partial<Vault>): Vault {
         vault.shares = { ...vault.shares, [id]: { id, createdAt: t, updatedAt: t, deletedAt: null, worldId: world.id, collection: thing.collection, sourceId: thing.id, snapshot, version: 1, recipients: party } };
       }
     }
+  }
+  if (version < 6) {
+    // 6: rulesets. A campaign's free-text rules ("5e") become a ruleset, and every character gets one of its own: all of
+    // them were built under the 2014 rules (SRD 5.1). New ones default to the 2024 rules (lib/rulesets).
+    for (const world of Object.values(vault.worlds)) {
+      if (world.section !== 'tabletop' && !world.tabletop) continue;
+      vault.worlds[world.id] = { ...world, tabletop: { nextSession: '', ...world.tabletop, ruleset: LEGACY_RULESET } };
+    }
+    for (const pc of Object.values(vault.pcs)) vault.pcs[pc.id] = { ...pc, ruleset: LEGACY_RULESET };
+  }
+  // Any version: a ruleset that isn't one (from a newer Ballad, or written by hand) is the 2014 rules, never a crash.
+  for (const world of Object.values(vault.worlds)) {
+    if (world.tabletop && world.tabletop.ruleset !== asRulesetId(world.tabletop.ruleset)) vault.worlds[world.id] = { ...world, tabletop: { ...world.tabletop, ruleset: asRulesetId(world.tabletop.ruleset) } };
+  }
+  for (const pc of Object.values(vault.pcs)) {
+    if (pc.ruleset !== undefined && pc.ruleset !== asRulesetId(pc.ruleset)) vault.pcs[pc.id] = { ...pc, ruleset: asRulesetId(pc.ruleset) };
   }
   vault.version = VAULT_VERSION;
   return vault;

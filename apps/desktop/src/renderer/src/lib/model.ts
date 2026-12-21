@@ -21,13 +21,14 @@
  * shape changes.
  */
 
-export const VAULT_VERSION = 5;
+export const VAULT_VERSION = 6;
 
 // The Writing modules' own records (each in its folder under writing/).
 import type { TableRules } from '@/play/table/rules';
 import type { Macro } from '@/play/macros/model';
 import type { RandomTable } from '@/tabletop/tables/model';
 import type { Loot } from '@/tabletop/encounters/rewards';
+import type { RulesetId } from '@/lib/rulesets/ids';
 import type { Arc } from '@/writing/arcs/model';
 import type { Board } from '@/writing/boards/model';
 import type { WorldCalendar } from '@/writing/calendar/model';
@@ -101,8 +102,8 @@ export type TabletopDetails = {
   sessionTime?: string;
   /** Sessions the GM put on the calendar (the players see them too). */
   schedule?: ScheduledSession[];
-  /** The rules the table uses ("5e", "5e (2024)", homebrew): a label only. */
-  ruleset: string;
+  /** The rules the campaign plays by (lib/rulesets): its characters' too, while they're in it. */
+  ruleset: RulesetId;
   /**
    * The other accounts in the campaign (online: its players). The campaign's
    * owner is the account whose vault it's in: its GM.
@@ -484,6 +485,11 @@ export type PlayerCharacter = BaseRecord & {
   pact?: { level: number; max: number; used: number };
   /** A multiclass character's spent hit dice, by the die's size ({ 10: 1, 6: 2 }). */
   hitDiceUsed?: Record<string, number>;
+  /**
+   * The rules they were built under (lib/rulesets), set when they're made. In a
+   * campaign, the campaign's apply (rulesetOf); this is theirs out of one.
+   */
+  ruleset?: RulesetId;
 };
 
 /**

@@ -6,6 +6,7 @@ import type { SelectOption } from '@/components/shared/SelectField';
 import { updateRecord } from '@/lib/actions';
 import { useLive } from '@/lib/hooks';
 import type { PlayerCharacter } from '@/lib/model';
+import { campaignRulesetId, type RulesetId } from '@/lib/rulesets';
 import { useVault } from '@/stores/vault';
 import type { TableCampaign } from '../../../../shared/ipc';
 import { bringCharacter } from './actions';
@@ -18,7 +19,7 @@ import { bringCharacter } from './actions';
  * none) takes them out of the one they were in, and out of its GM's party.
  */
 
-export type Campaign = { id: string; name: string; /** Another account's campaign: its GM's name (null: your own). */ gm: string | null; ownerId: string | null };
+export type Campaign = { id: string; name: string; /** Another account's campaign: its GM's name (null: your own). */ gm: string | null; ownerId: string | null; ruleset: RulesetId };
 
 const useJoined = create<{ list: TableCampaign[] }>(() => ({ list: [] }));
 let listening = false;
@@ -42,9 +43,15 @@ export function useCampaigns(): Campaign[] {
   const own = useLive('worlds').filter((w) => w.section === 'tabletop');
   const joined = useJoined((s) => s.list);
   return [
-    ...own.map((w) => ({ id: w.id, name: w.name || 'Untitled Campaign', gm: null, ownerId: null })),
-    ...joined.filter((c) => !own.some((w) => w.id === c.worldId)).map((c) => ({ id: c.worldId, name: c.name, gm: c.ownerName, ownerId: c.ownerId })),
+    ...own.map((w) => ({ id: w.id, name: w.name || 'Untitled Campaign', gm: null, ownerId: null, ruleset: campaignRulesetId(w) })),
+    ...joined.filter((c) => !own.some((w) => w.id === c.worldId)).map((c) => ({ id: c.worldId, name: c.name, gm: c.ownerName, ownerId: c.ownerId, ruleset: campaignRulesetId(c) })),
   ];
+}
+
+/** The campaigns another account runs that you've joined, as the table lists them (their ruleset among it), for lib/rulesets/hooks. */
+export function useJoinedCampaigns(): TableCampaign[] {
+  useEffect(listen, []);
+  return useJoined((s) => s.list);
 }
 
 /** A campaign's name ('' for none, or one this account can't see). */

@@ -25,10 +25,14 @@ import { addDays, today } from '@/lib/dates';
 import { live, newId, now, type Abilities, type Entry, type Scene, type SceneStatus, type WorldSection, type World } from '@/lib/model';
 import { tabletopDefaults, filmDefaults, JOURNAL } from '@/lib/sections';
 import { useVault } from '@/stores/vault';
-import { srdBuild } from './compendium/classes';
+import { RULESETS } from '@/lib/rulesets';
 import { block, p } from './seed';
 import { SALTREACH_SIZE, saltreachMap } from './seedMap';
 import { shareItems } from '@/lib/shared';
+
+// Built under the 2014 rules (SRD 5.1) until they're rebuilt under the 2024 ones (lib/rulesets).
+const RULES = RULESETS['srd-5.1'];
+const srdBuild = (...args: Parameters<typeof RULES.creation.srdBuild>) => ({ ...RULES.creation.srdBuild(...args), ruleset: RULES.id });
 
 const sample = { sample: true };
 
@@ -143,7 +147,7 @@ export function seedCampaign(): World {
     name: 'The Sunken Lantern',
     genre: 'Coastal Horror',
     summary: 'The lighthouse off Saltreach went dark a hundred years ago. Last week it lit up again, and ships started coming in without their crews.',
-    tabletop: { ...tabletopDefaults(), ruleset: '5e', nextSession: addDays(today(), 4), sessionTime: '19:00' },
+    tabletop: { ...tabletopDefaults(), ruleset: RULES.id, nextSession: addDays(today(), 4), sessionTime: '19:00' },
   });
   const w = world.id;
 

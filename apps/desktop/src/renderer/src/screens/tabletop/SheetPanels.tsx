@@ -10,7 +10,6 @@ import { Hint } from '@/components/shared/Hint';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { updateRecord } from '@/lib/actions';
-import { classOf } from '@/lib/compendium/classes';
 import { classesOf, isMulticlass } from '@/lib/multiclass';
 import { COMBAT_ACTIONS, shortRest } from '@/lib/tabletop';
 import type { Feature, PlayerCharacter } from '@/lib/model';
@@ -19,6 +18,7 @@ import { featureCard, textCard } from '@/play/sheet/cards';
 import { rollOptions, usePlayMode } from '@/play/sheet/playMode';
 import { Card, SendToTableButton, useEditable } from './CharacterSheet';
 import { FeatureDialog } from './SheetDialogs';
+import { useCharacterRuleset } from '@/lib/rulesets/hooks';
 
 /**
  * The sheet's Actions In Combat and Features & Traits panels.
@@ -125,6 +125,7 @@ function ActionChip({ name, own, children }: { name: string; own?: boolean; chil
 type Filter = 'all' | 'limited' | 'active' | 'passive';
 
 export function FeaturesPanel({ pc }: { pc: PlayerCharacter }) {
+  const rules = useCharacterRuleset(pc);
   const traits = pc.traits ?? [];
   const [filter, setFilter] = useState<Filter>('all');
   const [dialog, setDialog] = useState<{ id?: string } | null>(null);
@@ -132,7 +133,7 @@ export function FeaturesPanel({ pc }: { pc: PlayerCharacter }) {
   const shown = traits.filter((f) => filter === 'all' || (filter === 'limited' ? Boolean(f.uses) : filter === 'active' ? f.action && f.action !== 'passive' : !f.action || f.action === 'passive'));
   // A multiclass character's class features go class by class, each with its subclass's after it; the rest follow.
   const byClass = isMulticlass(pc)
-    ? classesOf(pc).flatMap((c) => [{ source: c.className, title: `${c.className} ${c.level}` }, ...[c.subclass, classOf(c)?.subclass?.name].filter((s): s is string => Boolean(s)).map((s) => ({ source: s, title: `${c.className} · ${c.subclass || s}` }))])
+    ? classesOf(pc).flatMap((c) => [{ source: c.className, title: `${c.className} ${c.level}` }, ...[c.subclass, rules.classOf(c)?.subclass?.name].filter((s): s is string => Boolean(s)).map((s) => ({ source: s, title: `${c.className} · ${c.subclass || s}` }))])
     : [];
   const has = new Set(shown.map((f) => f.source || 'Other'));
   const sources = [...new Set([...byClass.map((c) => c.source).filter((s) => has.has(s)), ...has])];

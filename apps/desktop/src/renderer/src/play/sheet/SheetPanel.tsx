@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { updateRecord } from '@/lib/actions';
 import { sameName, useItems, useSpells } from '@/lib/compendium';
-import { castersOf, slotChoices, spellClass } from '@/lib/compendium/multiclass';
+import { slotChoices } from '@/lib/compendium/multiclass';
 import { useLive } from '@/lib/hooks';
 import { classLine, hitDice, isMulticlass } from '@/lib/multiclass';
 import { ABILITY_NAME, COMBAT_ACTIONS, damage, heal, longRest, modifier, saveBonus, shortRest, signed, skillBonus, SKILLS, spellAttack, spellSaveDc } from '@/lib/tabletop';
@@ -20,6 +20,7 @@ import { useTableRules } from '../table/rules';
 import { usePlayUi } from '../scenes/ui';
 import { attackCard, damageCard, hitCard, spellInfoCard, weaponCard, checkCard, deathSaveCard, featureCard, hitDieCard, initiativeCard, itemCard, monsterActionCard, monsterSaveCard, pcInitiative, saveCard, skillCard, spellCard, textCard, type Sent, type SheetOptions } from './cards';
 import { splitDamage, type RollMode } from './rolls';
+import { useCharacterRuleset } from '@/lib/rulesets/hooks';
 
 const ABILITIES: Ability[] = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
 const MODES: { value: RollMode; label: string }[] = [
@@ -124,6 +125,7 @@ function Extra({ label, value, placeholder, onChange }: { label: string; value: 
 type Tab = 'checks' | 'actions' | 'spells' | 'features' | 'items';
 
 function PcSheet({ pc, world, options, send, speaker }: { pc: PlayerCharacter; world: World; options: SheetOptions; send: (s: Sent) => void; speaker: Speaker }) {
+  const rules = useCharacterRuleset(pc);
   const concentration = useTableRules(world.id).concentration;
   const [tab, setTab] = useState<Tab>('actions');
   const spells = useSpells();
@@ -303,7 +305,7 @@ function PcSheet({ pc, world, options, send, speaker }: { pc: PlayerCharacter; w
         <div className="flex flex-col gap-3 p-3">
           {isMulticlass(pc) ? (
             <ul aria-label="Spellcasting" className="flex flex-col gap-0.5 text-[12.5px]">
-              {castersOf(pc).map((c) => (
+              {rules.multiclass.castersOf(pc).map((c) => (
                 <li key={c.name}>
                   <b>{c.name}</b> · <span className="text-muted-foreground">Save DC</span> <b>{c.dc}</b> · <span className="text-muted-foreground">Spell attack</span> <b>{signed(c.attack)}</b> · <span className="font-mono text-[11px] uppercase">{c.ability}</span>
                 </li>
@@ -378,13 +380,14 @@ function PcSheet({ pc, world, options, send, speaker }: { pc: PlayerCharacter; w
 }
 
 function SpellRow({ pc, spell, info, options, send }: { pc: PlayerCharacter; spell: PlayerCharacter['spells'][number]; info: ReturnType<ReturnType<typeof useSpells>['find']>; options: SheetOptions; send: (s: Sent) => void }) {
+  const rules = useCharacterRuleset(pc);
   const level = info?.level ?? spell.level;
   // The slots it can be cast with: its own level and up, with one left.
   const slots = level === 0 ? [] : slotChoices(pc, level);
   const [slot, setSlot] = useState<string | null>(null);
   const picked = slots.find((s) => s.key === slot) ?? slots[0];
   const at = picked?.level ?? level;
-  const from = isMulticlass(pc) ? spellClass(pc, spell, info)?.className : undefined;
+  const from = isMulticlass(pc) ? rules.multiclass.spellClass(pc, spell, info)?.className : undefined;
   return (
     <Row name={spell.name} meta={[from, info?.castingTime, info?.range, spell.prepared ? 'Prepared' : ''].filter(Boolean).join(' · ')}>
       {level > 0 && slots.length > 1 && (
@@ -397,8 +400,8 @@ function SpellRow({ pc, spell, info, options, send }: { pc: PlayerCharacter; spe
           ))}
         </select>
       )}
-      <RollButton label={`Cast ${spell.name}`} text={level === 0 ? 'Cast' : slots.length ? `Cast L${at}` : 'No Slots'} disabled={level > 0 && !slots.length} onClick={() => send(spellCard(pc, spell.name, info, level === 0 ? 0 : at, options, undefined, { className: spell.className, pact: picked?.pact }))} />
-      <SendButton label={`Send ${spell.name} to the chat`} onClick={() => send(spellInfoCard(pc, spell.name, info, spell.className))} />
+      <RollButton label={`Cast ${spell.name}`} text={level === 0 ? 'Cast' : slots.length ? `Cast L${at}` : 'No Slots'} disabled={level > 0 && !slots.length} onClick={() => send(spellCard(pc, spell.name, info, level === 0 ? 0 : at, options, undefined, { className: spell.className, pact: picked?.pact, rules }))} />
+      <SendButton label={`Send ${spell.name} to the chat`} onClick={() => send(spellInfoCard(pc, spell.name, info, spell.className, rules))} />
     </Row>
   );
 }

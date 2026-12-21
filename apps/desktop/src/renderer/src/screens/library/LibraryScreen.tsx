@@ -29,7 +29,7 @@ import { SIDEBAR_ROW, SIDEBAR_ROW_ON, Sidebar, SidebarSection } from '@/componen
 import { Button } from '@/components/ui/button';
 import { createMonster, updateRecord } from '@/lib/actions';
 import { matches, nameRank, SRD_CREDIT, useItems, useSpells } from '@/lib/compendium';
-import { CLASSES as SRD_CLASSES, SPECIES as SRD_SPECIES } from '@/lib/compendium/classes';
+import { RULESETS } from '@/lib/rulesets';
 import { ABILITY_NAME, actionKind, modifier, signed, usesFromText } from '@/lib/tabletop';
 import { useCharacter, useRole, useWorld, useWorldRecords, useLive } from '@/lib/hooks';
 import { bestiaryInput, DYSON_MAPS, LICENSE_NOTE, LICENSES, sourceName, SOURCES, useLibrary, type Block, type DysonMap, type Library, type LibraryMonster } from '@/lib/library';
@@ -693,7 +693,7 @@ function SourcesPage() {
       via: '5e-bits/5e-database (MIT)',
       license: 'CC-BY-4.0',
       commercial: 'Yes, with the attribution notice.',
-      what: `${SRD_SPECIES.length} species, ${SRD_CLASSES.length} classes level by level, 319 spells, 578 items`,
+      what: `${RULESETS['srd-5.1'].species.length} species, ${RULESETS['srd-5.1'].classes.length} classes level by level, 319 spells, 578 items`,
       overlap: 'The base everything else is compared against. SRD 5.2 rewrites most of it; Level Up rewrites most of its spells.',
       url: 'https://dnd.wizards.com/resources/systems-reference-document',
     },

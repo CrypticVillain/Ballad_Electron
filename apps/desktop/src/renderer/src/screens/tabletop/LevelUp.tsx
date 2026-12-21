@@ -10,10 +10,10 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { updateRecord } from '@/lib/actions';
-import { CLASSES, classOf, featuresAt, isPactCaster, mergeFeatures, pactAt, refreshFeatures, slotsAt, spellCounts, toFeature, type Trait } from '@/lib/compendium/classes';
-import { addProficiencies, blockedBy, castingAbility, changeClasses, multiclassProficiencies, prerequisiteText, settleFeatures, spellListOf } from '@/lib/compendium/multiclass';
+import { mergeFeatures, type Trait } from '@/lib/compendium/classes';
+import { useCharacterRuleset } from '@/lib/rulesets/hooks';
 import { classesOf, classLine, isMulticlass } from '@/lib/multiclass';
-import { ABILITY_NAME, actionKind, averageLevelHp, improve, modifier, proficiencyBonus, signed, usesFromText } from '@/lib/tabletop';
+import { ABILITY_NAME, actionKind, averageLevelHp, improve, modifier, signed, usesFromText } from '@/lib/tabletop';
 import { ABILITIES, newId, type Ability, type ClassEntry, type Feature, type PlayerCharacter } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { SpellPicker } from './CharacterCreator';
@@ -40,6 +40,7 @@ const ASI_LEVELS = [4, 8, 12, 16, 19];
 type Target = { kind: 'advance'; index: number } | { kind: 'join'; id: string } | { kind: 'other' };
 
 export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: () => void }) {
+  const rules = useCharacterRuleset(pc);
   const classes = classesOf(pc);
   const multi = isMulticlass(pc);
   const [choosing, setChoosing] = useState(multi);
@@ -47,11 +48,11 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
   const [otherName, setOtherName] = useState('');
   const [ignore, setIgnore] = useState(false);
   const joining = target.kind !== 'advance';
-  const joined = target.kind === 'join' ? CLASSES.find((c) => c.id === target.id) : undefined;
+  const joined = target.kind === 'join' ? rules.classes.find((c) => c.id === target.id) : undefined;
   const entry: ClassEntry =
     target.kind === 'advance' ? classes[target.index]! : target.kind === 'join' ? { className: joined!.name, classId: joined!.id, subclass: '', level: 0, hitDie: joined!.hitDie } : { className: otherName.trim(), subclass: '', level: 0 };
   // A class named by hand is the table's own, even if it shares a name with one of the SRD's.
-  const cls = target.kind === 'other' ? undefined : target.kind === 'join' ? joined : classOf(entry);
+  const cls = target.kind === 'other' ? undefined : target.kind === 'join' ? joined : rules.classOf(entry);
   const level = Math.min(20, pc.level + 1);
   const classLevel = entry.level + 1;
   const row = cls?.levels[classLevel - 1];
@@ -62,7 +63,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
   const hasSubclass = Boolean(cls?.subclass && classLevel >= cls.subclass.level && (entry.subclassId === cls.subclass.id || (getsSubclass && subclass.srd) || entry.subclass === cls.subclass.name));
   // What another of their classes gave already (Extra Attack, Unarmored Defense) isn't gained twice.
   const others = classes.filter((_, i) => !(target.kind === 'advance' && i === target.index));
-  const settled = settleFeatures(pc.traits ?? [], cls ? featuresAt(cls, classLevel, hasSubclass) : [], others);
+  const settled = rules.multiclass.settleFeatures(pc.traits ?? [], cls ? rules.featuresAt(cls, classLevel, hasSubclass) : [], others);
   const gained = settled.gained;
   const [skip, setSkip] = useState<string[]>([]);
   const [custom, setCustom] = useState<Trait>({ name: '', text: '' });
@@ -71,18 +72,18 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
   const [picks, setPicks] = useState<Ability[]>([]);
   const [feat, setFeat] = useState<Trait>({ name: '', text: '' });
   const scores = asi && asiMode !== 'feat' ? improve(pc.abilities, asiMode === 'one' ? picks.slice(0, 1).flatMap((a) => [a, a]) : picks.slice(0, 2)) : pc.abilities;
-  const before = spellCounts(cls, entry.level, pc.abilities);
-  const after = spellCounts(cls, classLevel, scores);
+  const before = rules.spellCounts(cls, entry.level, pc.abilities);
+  const after = rules.spellCounts(cls, classLevel, scores);
   const newCantrips = Math.max(0, after.cantrips - before.cantrips);
   const newSpells = after.prepared ? Math.max(0, after.spells - before.spells) : Math.max(0, after.spells - before.spells);
   const [spells, setSpells] = useState<{ name: string; level: number }[]>([]);
   const casts = Boolean(cls?.spellcasting && (after.maxLevel > 0 || after.cantrips > 0));
   // A new class's proficiencies: the few it gives to someone joining it, and a skill to pick (a bard's, ranger's or rogue's).
-  const gives = joined ? multiclassProficiencies(joined) : { proficiencies: [], skills: [] };
+  const gives = joined ? rules.multiclass.multiclassProficiencies(joined) : { proficiencies: [], skills: [] };
   const [skill, setSkill] = useState<string | null>(null);
   const [instrument, setInstrument] = useState('');
   const skillChoices = gives.skills.filter((k) => !pc.skills.includes(k));
-  const proficiencies = joined ? addProficiencies(pc.proficiencies ?? '', joined).replace('One Musical Instrument', instrument.trim() || 'One Musical Instrument') : (pc.proficiencies ?? '');
+  const proficiencies = joined ? rules.multiclass.addProficiencies(pc.proficiencies ?? '', joined).replace('One Musical Instrument', instrument.trim() || 'One Musical Instrument') : (pc.proficiencies ?? '');
   const addedProficiencies = proficiencies.slice((pc.proficiencies ?? '').trimEnd().length).trim();
   const next: ClassEntry[] =
     target.kind === 'advance'
@@ -90,9 +91,9 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
       : [...classes, { ...entry, level: 1, hitDie, ...(getsSubclass ? { subclass: subclass.name.trim(), subclassId: subclass.srd ? cls!.subclass!.id : undefined } : {}) }];
   // One class before and after: the sheet changes just as it always has.
   const single = !multi && !joining;
-  const multiSlots = single ? null : changeClasses(pc, next);
+  const multiSlots = single ? null : rules.multiclass.changeClasses(pc, next);
   /** A warlock's Pact Magic after this level, one class or several. */
-  const pactAfter = single ? pactAt(cls, level) : multiSlots?.pact;
+  const pactAfter = single ? rules.pactAt(cls, level) : multiSlots?.pact;
   const steps: Step[] = [
     ...(choosing ? (['class'] as Step[]) : []),
     'hp',
@@ -112,7 +113,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
   /** The level goes in another class: the steps start over for it. */
   const pick = (t: Target) => {
     const was = t.kind === 'advance' ? classes[t.index]! : undefined;
-    const c = t.kind === 'join' ? CLASSES.find((x) => x.id === t.id) : t.kind === 'advance' ? classOf(was!) : undefined;
+    const c = t.kind === 'join' ? rules.classes.find((x) => x.id === t.id) : t.kind === 'advance' ? rules.classOf(was!) : undefined;
     const die = was?.hitDie ?? c?.hitDie ?? 8;
     setTarget(t);
     setHitDie(die);
@@ -132,7 +133,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
   const apply = () => {
     const kept = gained.filter((g) => !skip.includes(g.trait.name));
     const added: Feature[] = [
-      ...kept.map(({ trait, source }) => toFeature(trait, source, cls, classLevel, scores)),
+      ...kept.map(({ trait, source }) => rules.toFeature(trait, source, cls, classLevel, scores)),
       ...(!cls && custom.name.trim() ? [{ id: newId(), name: custom.name.trim(), source: single ? 'Class' : entry.className || 'Class', text: custom.text, uses: usesFromText(custom.text), action: actionKind(custom.text) } as Feature] : []),
       ...(asi && asiMode === 'feat' && feat.name.trim() ? [{ id: newId(), name: feat.name.trim(), source: 'Feat', text: feat.text, uses: usesFromText(feat.text), action: actionKind(feat.text) } as Feature] : []),
     ];
@@ -140,15 +141,15 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
     const learned = spells.map((s) => ({ ...s, prepared: true, className: entry.className }));
     const known = (s: { name: string }) => pc.spells.some((p) => p.name.toLowerCase() === s.name.toLowerCase() && (single || (p.className ?? classes[0]!.className) === entry.className));
     // Taking up a second class: the spells they have are the first one's (so each is cast with its own ability).
-    const theirs = !multi && joining && (castingAbility(classes[0]!) || pc.spellcasting) ? pc.spells.map((s) => (s.className ? s : { ...s, className: classes[0]!.className })) : pc.spells;
+    const theirs = !multi && joining && (rules.multiclass.castingAbility(classes[0]!) || pc.spellcasting) ? pc.spells.map((s) => (s.className ? s : { ...s, className: classes[0]!.className })) : pc.spells;
     const changes: Partial<PlayerCharacter> = single
       ? {
           level,
           hp: { ...pc.hp, max: pc.hp.max + hpGain, current: pc.hp.current + hpGain },
           abilities: scores,
-          traits: mergeFeatures(refreshFeatures(traits, next, scores), added),
-          slots: cls ? slotsAt(cls, level, pc.slots) : pc.slots,
-          ...(isPactCaster(cls) ? { pact: pactAt(cls, level, pc.pact?.used) } : {}),
+          traits: mergeFeatures(rules.refreshFeatures(traits, next, scores), added),
+          slots: cls ? rules.slotsAt(cls, level, pc.slots) : pc.slots,
+          ...(rules.isPactCaster(cls) ? { pact: rules.pactAt(cls, level, pc.pact?.used) } : {}),
           spells: [...pc.spells, ...learned.filter((s) => !known(s))],
           hitDie,
           ...(getsSubclass ? { subclass: subclass.name.trim(), subclassId: subclass.srd ? cls!.subclass!.id : undefined } : {}),
@@ -157,7 +158,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
           ...multiSlots,
           hp: { ...pc.hp, max: pc.hp.max + hpGain, current: pc.hp.current + hpGain },
           abilities: scores,
-          traits: mergeFeatures(refreshFeatures(traits, next, scores), added),
+          traits: mergeFeatures(rules.refreshFeatures(traits, next, scores), added),
           spells: [...theirs, ...learned.filter((s) => !known(s))],
           ...(joined ? { proficiencies, ...(skill ? { skills: [...pc.skills, skill] } : {}) } : {}),
         };
@@ -168,7 +169,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
   };
 
   const justNumber = () => {
-    const changes = single ? { level } : changeClasses(pc, next);
+    const changes = single ? { level } : rules.multiclass.changeClasses(pc, next);
     const prior = Object.fromEntries(Object.keys(changes).map((k) => [k, pc[k as keyof PlayerCharacter]])) as Partial<PlayerCharacter>;
     updateRecord('pcs', pc.id, changes);
     toast(`Level ${level}`, { description: 'Only the number changed: update the rest on the sheet.', action: { label: 'Undo', onClick: () => updateRecord('pcs', pc.id, prior) } });
@@ -188,8 +189,8 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
                   : joining
                     ? `${pc.name || 'Your character'} takes up ${entry.className || 'a new class'} (level ${level} in all).`
                     : `${pc.name || 'Your character'}, ${entry.className} ${entry.level} → ${classLevel} (level ${level} in all).`}{' '}
-                Proficiency {signed(proficiencyBonus(level))}
-                {proficiencyBonus(level) > proficiencyBonus(pc.level) && ' (up one)'}.
+                Proficiency {signed(rules.proficiencyBonus(level))}
+                {rules.proficiencyBonus(level) > rules.proficiencyBonus(pc.level) && ' (up one)'}.
               </DialogDescription>
             </div>
             <span className="flex shrink-0 flex-col items-end gap-1.5">
@@ -226,22 +227,22 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
               </div>
               <Label>Take Up A New Class</Label>
               {(() => {
-                const leaving = blockedBy(classes, undefined, pc.abilities);
+                const leaving = rules.multiclass.blockedBy(classes, undefined, pc.abilities);
                 return (
                   leaving.length > 0 &&
                   !ignore && (
                     <p role="note" className="text-[13px] text-destructive">
-                      To take up another class they need {leaving.map((c) => `${prerequisiteText(c)} (for ${c.name})`).join(', ')}.
+                      To take up another class they need {leaving.map((c) => `${rules.multiclass.prerequisiteText(c)} (for ${c.name})`).join(', ')}.
                     </p>
                   )
                 );
               })()}
               <div role="group" aria-label="New classes" className="grid grid-cols-3 gap-2">
-                {CLASSES.filter((c) => !classes.some((have) => classOf(have)?.id === c.id)).map((c) => {
-                  const blocked = blockedBy(classes, c, pc.abilities).length > 0 && !ignore;
+                {rules.classes.filter((c) => !classes.some((have) => rules.classOf(have)?.id === c.id)).map((c) => {
+                  const blocked = rules.multiclass.blockedBy(classes, c, pc.abilities).length > 0 && !ignore;
                   return (
                     <Option key={c.id} on={target.kind === 'join' && target.id === c.id} disabled={blocked} onClick={() => pick({ kind: 'join', id: c.id })} title={c.name}>
-                      Needs {prerequisiteText(c)}
+                      Needs {rules.multiclass.prerequisiteText(c)}
                     </Option>
                   );
                 })}
@@ -254,7 +255,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
                   checked={ignore}
                   onCheckedChange={(v) => {
                     setIgnore(v === true);
-                    if (v !== true && target.kind === 'join' && blockedBy(classes, joined, pc.abilities).length) pick({ kind: 'advance', index: 0 });
+                    if (v !== true && target.kind === 'join' && rules.multiclass.blockedBy(classes, joined, pc.abilities).length) pick({ kind: 'advance', index: 0 });
                   }}
                 />
                 Ignore the ability score prerequisites (our table doesn’t use them)
@@ -436,7 +437,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
 
           {step === 'spells' && cls && (
             <div className="flex flex-col gap-4">
-              <SlotTable before={single ? slotsAt(cls, pc.level) : pc.slots} after={single ? slotsAt(cls, level) : multiSlots!.slots!} />
+              <SlotTable before={single ? rules.slotsAt(cls, pc.level) : pc.slots} after={single ? rules.slotsAt(cls, level) : multiSlots!.slots!} />
               {pactAfter && (
                 <p className="font-mono text-[13px]">
                   Pact Magic: {pactAfter.max} level {pactAfter.level} {pactAfter.max === 1 ? 'slot' : 'slots'}, back on a short rest.
@@ -450,7 +451,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
                     : 'No new spells to learn this level, only the slots above.'}
               </p>
               {(newSpells > 0 || newCantrips > 0 || after.prepared) && (
-                <SpellPicker className={spellListOf(next.find((c) => c.className === entry.className) ?? entry)} maxLevel={after.maxLevel} cantrips={newCantrips} spells={after.prepared && cls.id !== 'wizard' ? Math.max(newSpells, 6) : newSpells} picked={spells} onChange={setSpells} />
+                <SpellPicker className={rules.multiclass.spellListOf(next.find((c) => c.className === entry.className) ?? entry)} maxLevel={after.maxLevel} cantrips={newCantrips} spells={after.prepared && cls.id !== 'wizard' ? Math.max(newSpells, 6) : newSpells} picked={spells} onChange={setSpells} sources={rules.sources} />
               )}
             </div>
           )}
@@ -463,7 +464,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
               <Line label="Hit Points">
                 {pc.hp.max} → {pc.hp.max + hpGain} ({hp.how === 'roll' ? 'rolled' : 'average'})
               </Line>
-              {!single && <Line label="Classes">{classLine({ ...pc, ...changeClasses(pc, next, false) })}</Line>}
+              {!single && <Line label="Classes">{classLine({ ...pc, ...rules.multiclass.changeClasses(pc, next, false) })}</Line>}
               {getsSubclass && subclass.name && <Line label="Subclass">{subclass.name}</Line>}
               {joined && <Line label="Proficiencies">{[addedProficiencies, skill].filter(Boolean).join(', ') || 'None new'}</Line>}
               {asi && <Line label={asiMode === 'feat' ? 'Feat' : 'Scores'}>{asiMode === 'feat' ? feat.name || 'Not named yet' : ABILITIES.filter((a) => scores[a] !== pc.abilities[a]).map((a) => `${ABILITY_NAME[a]} ${pc.abilities[a]} → ${scores[a]}`).join(', ') || 'None picked yet'}</Line>}

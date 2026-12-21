@@ -1,8 +1,8 @@
-import { spellAbility } from '@/lib/compendium/multiclass';
 import { hitDice, setHitDiceUsed } from '@/lib/multiclass';
 import type { Ability, Feature, Item, ItemInfo, Monster, PlayerCharacter, SpellInfo } from '@/lib/model';
 import { ABILITY_NAME, modifier, saveBonus, signed, skillBonus, spellAttack, spellSaveDc, initiative as initiativeBonus } from '@/lib/tabletop';
 import { castDice, cardRoll, d20Expression, damageRolls, itemHealing, parseAction, parseSpell, splitDamage, tidy, type CardRoll, type RollCard, type RollMode } from './rolls';
+import { rulesetOf, type Ruleset } from '@/lib/rulesets';
 
 /**
  * Play → what each thing on a sheet sends to the chat (pure: the random
@@ -59,10 +59,12 @@ export function attackCard(who: string, attack: { name: string; bonus: number; d
  * damage or healing as cast, the slot spent, and its text. A spell the
  * compendium doesn't know is sent by name. `how`: the class it was learned
  * from (a multiclass character casts it with that class's ability), and
- * whether the slot is a multiclass warlock's Pact Magic.
+ * whether the slot is a multiclass warlock's Pact Magic; `rules`, the
+ * ruleset the character plays by (lib/rulesets: useCharacterRuleset; else
+ * their own).
  */
-export function spellCard(sheet: PlayerCharacter, name: string, info: SpellInfo | undefined, slot: number, o: SheetOptions, rng: Rng = Math.random, how: { className?: string; pact?: boolean } = {}): Sent {
-  const pc = { ...sheet, spellcasting: spellAbility(sheet, how, info) };
+export function spellCard(sheet: PlayerCharacter, name: string, info: SpellInfo | undefined, slot: number, o: SheetOptions, rng: Rng = Math.random, how: { className?: string; pact?: boolean; rules?: Ruleset } = {}): Sent {
+  const pc = { ...sheet, spellcasting: (how.rules ?? rulesetOf(sheet)).multiclass.spellAbility(sheet, how, info) };
   const level = info?.level ?? 0;
   const facts: { label: string; value: string }[] = [];
   const rolls: CardRoll[] = [];
@@ -242,7 +244,7 @@ export function weaponCard(who: string, attack: { name: string; bonus: number; d
 }
 
 /** A spell, linked in the chat: what it is and does, nothing cast (no slot spent). */
-export const spellInfoCard = (pc: PlayerCharacter, name: string, info: SpellInfo | undefined, className?: string): Sent => (info ? { card: { ...spellCard(pc, name, info, 0, { mode: 'normal', d20Extra: '', damageExtra: '' }, undefined, { className }).card, rolls: [], concentration: undefined } } : textCard(name, pc.name, ''));
+export const spellInfoCard = (pc: PlayerCharacter, name: string, info: SpellInfo | undefined, className?: string, rules?: Ruleset): Sent => (info ? { card: { ...spellCard(pc, name, info, 0, { mode: 'normal', d20Extra: '', damageExtra: '' }, undefined, { className, rules }).card, rolls: [], concentration: undefined } } : textCard(name, pc.name, ''));
 
 // ── The Library, linked in the chat (Play Mode) ──
 

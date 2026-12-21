@@ -9,12 +9,12 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Textarea } from '@/components/ui/textarea';
 import { updateRecord } from '@/lib/actions';
 import { levelLabel, matches, nameRank, sameName, spellLine, useItems, useSpells } from '@/lib/compendium';
-import { ALL_FEATURES, classOf, featureOwner, toFeature } from '@/lib/compendium/classes';
-import { castingAbility, learnedFrom, spellListOf } from '@/lib/compendium/multiclass';
 import { classesOf, isMulticlass } from '@/lib/multiclass';
-import { modifier, proficiencyBonus, signed } from '@/lib/tabletop';
+import { modifier, signed } from '@/lib/tabletop';
 import { newId, type Feature, type Item, type PlayerCharacter } from '@/lib/model';
 import { cn } from '@/lib/utils';
+import type { Ruleset } from '@/lib/rulesets';
+import { useCharacterRuleset } from '@/lib/rulesets/hooks';
 
 /**
  * The sheet's add and edit dialogs for items, spells, features and attacks.
@@ -233,11 +233,12 @@ export function ItemDialog({ pc, index, onClose }: { pc: PlayerCharacter; index?
 // ── Spells ──────────────────────────────────────────────────────────────
 
 export function SpellDialog({ pc, index, onClose }: { pc: PlayerCharacter; index?: number; onClose: () => void }) {
+  const rules = useCharacterRuleset(pc);
   const spells = useSpells();
   // The spell lists to filter by: the class's; a multiclass character's casting classes'.
   const classes = classesOf(pc);
   const multi = isMulticlass(pc);
-  const lists = classes.filter((c) => (multi ? castingAbility(c) : classOf(c))).map((c) => ({ from: c.className, list: spellListOf(c) }));
+  const lists = classes.filter((c) => (multi ? rules.multiclass.castingAbility(c) : rules.classOf(c))).map((c) => ({ from: c.className, list: rules.multiclass.spellListOf(c) }));
   const adding = index === undefined;
   const [draft, setDraft] = useState<PlayerCharacter['spells'][number]>(() => (adding ? { name: '', level: 1, prepared: true } : { ...pc.spells[index]! }));
   const [only, setOnly] = useState<{ from: string; list: string } | null>(lists[0] ?? null);
@@ -275,7 +276,7 @@ export function SpellDialog({ pc, index, onClose }: { pc: PlayerCharacter; index
       }
       onPick={(id) => {
         const s = spells.find((x) => x.id === id)!;
-        setDraft((d) => ({ name: s.name, level: s.level, prepared: adding ? true : d.prepared, className: adding ? (multi && only ? only.from : learnedFrom(pc, s)) : d.className }));
+        setDraft((d) => ({ name: s.name, level: s.level, prepared: adding ? true : d.prepared, className: adding ? (multi && only ? only.from : rules.multiclass.learnedFrom(pc, s)) : d.className }));
       }}
       preview={info ? [spellLine(info), `${info.castingTime} · ${info.range} · ${info.components} · ${info.duration}`, info.text].join('\n\n') : undefined}
       saveLabel={adding ? 'Add Spell' : 'Save'}
@@ -316,17 +317,18 @@ export function SpellDialog({ pc, index, onClose }: { pc: PlayerCharacter; index
 
 type Attack = PlayerCharacter['attacks'][number];
 
-/** A weapon's attack for a character: proficiency plus STR (DEX for ranged; the better for finesse). */
-export function weaponAttack(pc: PlayerCharacter, weapon: { name: string; stats: string; type: string }): Attack {
+/** A weapon's attack for a character: proficiency (by their ruleset) plus STR (DEX for ranged; the better for finesse). */
+export function weaponAttack(pc: PlayerCharacter, weapon: { name: string; stats: string; type: string }, rules: Pick<Ruleset, 'proficiencyBonus'>): Attack {
   const dice = /^(\d+d\d+)/.exec(weapon.stats)?.[1] ?? '1d4';
   const mod = /Finesse/.test(weapon.stats) ? Math.max(modifier(pc.abilities.str), modifier(pc.abilities.dex)) : /Ranged/.test(weapon.type) ? modifier(pc.abilities.dex) : modifier(pc.abilities.str);
-  return { name: weapon.name, bonus: proficiencyBonus(pc.level) + mod, damage: `${dice}${mod ? signed(mod) : ''}` };
+  return { name: weapon.name, bonus: rules.proficiencyBonus(pc.level) + mod, damage: `${dice}${mod ? signed(mod) : ''}` };
 }
 
 export function AttackDialog({ pc, index, onClose }: { pc: PlayerCharacter; index?: number; onClose: () => void }) {
+  const rules = useCharacterRuleset(pc);
   const items = useItems();
   const adding = index === undefined;
-  const [draft, setDraft] = useState<Attack>(() => (adding ? { name: '', bonus: proficiencyBonus(pc.level) + modifier(pc.abilities.str), damage: '1d8' } : { ...pc.attacks[index]! }));
+  const [draft, setDraft] = useState<Attack>(() => (adding ? { name: '', bonus: rules.proficiencyBonus(pc.level) + modifier(pc.abilities.str), damage: '1d8' } : { ...pc.attacks[index]! }));
   const set = (changes: Partial<Attack>) => setDraft((d) => ({ ...d, ...changes }));
   const weapons = items.filter((i) => !i.hidden && i.category === 'Weapon');
   const carried = (name: string) => pc.inventory.some((it) => sameName(it.name, name));
@@ -336,7 +338,7 @@ export function AttackDialog({ pc, index, onClose }: { pc: PlayerCharacter; inde
       .filter((w) => matches(query, w.name, w.type, w.stats))
       .sort((a, b) => Number(carried(b.name)) - Number(carried(a.name)) || nameRank(query, a.name) - nameRank(query, b.name) || a.name.localeCompare(b.name))
       .map((w) => {
-        const a = weaponAttack(pc, w);
+        const a = weaponAttack(pc, w, rules);
         return { id: w.id, name: w.name, meta: `${carried(w.name) ? 'Carried · ' : ''}${signed(a.bonus)} to hit · ${a.damage} · ${w.stats.split(' · ').slice(1).join(' · ') || w.type}`, text: [w.type, w.stats, w.text].filter(Boolean).join('\n\n') };
       });
   const save = () => {
@@ -349,7 +351,7 @@ export function AttackDialog({ pc, index, onClose }: { pc: PlayerCharacter; inde
       title={adding ? 'Add An Attack' : 'Edit Attack'}
       adding={adding}
       rows={rows}
-      onPick={(id) => setDraft(weaponAttack(pc, weapons.find((w) => w.id === id)!))}
+      onPick={(id) => setDraft(weaponAttack(pc, weapons.find((w) => w.id === id)!, rules))}
       preview={info ? [info.type, info.stats, info.text].filter(Boolean).join('\n\n') : undefined}
       saveLabel={adding ? 'Add Attack' : 'Save'}
       canSave={Boolean(draft.name.trim())}
@@ -378,6 +380,7 @@ const RESET_LABEL = { short: 'Short Rest', long: 'Long Rest', none: 'Never' } as
 const SOURCES = ['Species', 'Class', 'Subclass', 'Background', 'Feat', 'Other'];
 
 export function FeatureDialog({ pc, id, onClose }: { pc: PlayerCharacter; id?: string; onClose: () => void }) {
+  const rules = useCharacterRuleset(pc);
   const classes = classesOf(pc);
   const own = (source: string) => Number(classes.some((c) => c.className === source));
   const adding = id === undefined;
@@ -385,9 +388,9 @@ export function FeatureDialog({ pc, id, onClose }: { pc: PlayerCharacter; id?: s
   const [group, setGroup] = useState<string | null>(null);
   const set = (changes: Partial<Feature>) => setDraft((d) => ({ ...d, ...changes }));
   const rows = (query: string) =>
-    ALL_FEATURES.filter((f) => (!group || f.group === group) && matches(query, f.name, f.source))
+    rules.features.filter((f) => (!group || f.group === group) && matches(query, f.name, f.source))
       .sort((a, b) => nameRank(query, a.name) - nameRank(query, b.name) || own(b.source) - own(a.source) || (a.level ?? 0) - (b.level ?? 0) || a.name.localeCompare(b.name))
-      .map((f, i) => ({ id: String(ALL_FEATURES.indexOf(f)), name: f.name, meta: `${f.source}${f.level ? ` · Level ${f.level}` : ''}`, text: f.text, key: i }));
+      .map((f, i) => ({ id: String(rules.features.indexOf(f)), name: f.name, meta: `${f.source}${f.level ? ` · Level ${f.level}` : ''}`, text: f.text, key: i }));
   const save = () => {
     const feature = { ...draft, name: draft.name.trim() };
     const traits = pc.traits ?? [];
@@ -410,9 +413,9 @@ export function FeatureDialog({ pc, id, onClose }: { pc: PlayerCharacter; id?: s
         </span>
       }
       onPick={(index) => {
-        const f = ALL_FEATURES[Number(index)]!;
-        const { cls, level } = featureOwner(classes, f);
-        const picked = toFeature(f, f.source, cls, level, pc.abilities);
+        const f = rules.features[Number(index)]!;
+        const { cls, level } = rules.featureOwner(classes, f);
+        const picked = rules.toFeature(f, f.source, cls, level, pc.abilities);
         setDraft((d) => ({ ...picked, id: d.id, uses: picked.uses ? { ...picked.uses, used: Math.min(d.uses?.used ?? 0, picked.uses.max) } : picked.uses }));
       }}
       saveLabel={adding ? 'Add Feature' : 'Save'}

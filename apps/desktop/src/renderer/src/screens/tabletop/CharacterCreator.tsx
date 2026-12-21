@@ -9,27 +9,10 @@ import { TopBar } from '@/components/shared/TopBar';
 import { Button } from '@/components/ui/button';
 import { createMyCharacter } from '@/lib/actions';
 import { levelLabel, sameName, useItems, useSpells } from '@/lib/compendium';
-import {
-  BACKGROUNDS,
-  buildCharacter,
-  CLASSES,
-  draftBackground,
-  draftClass,
-  draftEquipment,
-  draftSkills,
-  draftSpecies,
-  emptyDraft,
-  featuresAt,
-  finalScores,
-  PRIMARY,
-  SPECIES,
-  speciesBonuses,
-  spellCounts,
-  type AbilityMethod,
-  type CharacterClass,
-  type Draft,
-} from '@/lib/compendium/classes';
-import { ABILITY_NAME, modifier, POINT_BUY, POINT_BUY_BUDGET, pointBuyCost, proficiencyBonus, roll, signed, SKILLS, STANDARD_ARRAY } from '@/lib/tabletop';
+import type { AbilityMethod, CharacterClass, Draft } from '@/lib/compendium/classes';
+import { RulesetField } from '@/components/shared/RulesetField';
+import { DEFAULT_RULESET, RULESETS, type Ruleset, type RulesetId } from '@/lib/rulesets';
+import { ABILITY_NAME, modifier, POINT_BUY, POINT_BUY_BUDGET, pointBuyCost, roll, signed, SKILLS, STANDARD_ARRAY } from '@/lib/tabletop';
 import { useWorld } from '@/lib/hooks';
 import { useVault } from '@/stores/vault';
 import { bringCharacter } from '@/tabletop/members/actions';
@@ -45,25 +28,34 @@ import { NameSuggest } from '@/names/NameSuggest';
  * sheet taking shape in the preview beside it. Every step can be left as it
  * is, and Skip makes the character from what's picked so far (nothing, if you
  * skip at once) so you can fill in the sheet yourself.
+ *
+ * It builds by the rules of the campaign picked (lib/rulesets); for a
+ * character in no campaign, by the Ruleset picked on the first step (the
+ * latest rules to start). The steps and their order are the ruleset's.
  */
-type Step = 'basics' | 'species' | 'class' | 'background' | 'abilities' | 'equipment' | 'spells' | 'review';
+type Step = Ruleset['creation']['steps'][number];
 const STEP_LABEL: Record<Step, string> = { basics: 'Name', species: 'Species', class: 'Class', background: 'Background', abilities: 'Ability Scores', equipment: 'Equipment', spells: 'Spells', review: 'Review' };
 
 export function CharacterCreator() {
   const navigate = useNavigate();
   const world = useWorld();
   const items = useItems();
-  const [draft, setDraft] = useState<Draft>(() => ({ ...emptyDraft(world?.id ?? null), base: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 } }));
+  const campaigns = useCampaigns();
+  // A character out of any campaign plays by the ruleset picked here; in one, by the campaign's.
+  const [own, setOwn] = useState<RulesetId>(DEFAULT_RULESET);
+  const [draft, setDraft] = useState<Draft>(() => ({ ...RULESETS[own].creation.emptyDraft(world?.id ?? null), base: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 } }));
+  const rulesetId = draft.worldId ? (campaigns.find((c) => c.id === draft.worldId)?.ruleset ?? own) : own;
+  const rules = RULESETS[rulesetId];
   const set = (changes: Partial<Draft>) => setDraft((d) => ({ ...d, ...changes }));
-  const cls = draftClass(draft);
-  const casts = spellCounts(cls, draft.level, finalScores(draft)).maxLevel > 0 || spellCounts(cls, draft.level, finalScores(draft)).cantrips > 0;
-  const steps: Step[] = ['basics', 'species', 'class', 'background', 'abilities', 'equipment', ...(casts ? (['spells'] as Step[]) : []), 'review'];
+  const cls = rules.creation.draftClass(draft);
+  const casts = rules.spellCounts(cls, draft.level, rules.creation.finalScores(draft)).maxLevel > 0 || rules.spellCounts(cls, draft.level, rules.creation.finalScores(draft)).cantrips > 0;
+  const steps: Step[] = rules.creation.steps.filter((s) => s !== 'spells' || casts);
   const [step, setStep] = useState<Step>('basics');
   const at = Math.max(0, steps.indexOf(step));
   const itemNamed = (name: string) => items.find((i) => !i.hidden && sameName(i.name, name));
 
   const finish = (skipped: boolean) => {
-    const pc = createMyCharacter(buildCharacter(draft, itemNamed));
+    const pc = createMyCharacter({ ...rules.creation.buildCharacter(draft, itemNamed), ruleset: rules.id });
     // Made for a campaign another account runs (one you've joined): into its party.
     if (pc.worldId && !useVault.getState().vault.worlds[pc.worldId]) bringCharacter(pc, pc.worldId);
     toast(skipped ? 'Character Made' : `${pc.name || 'Your Character'} Is Ready`, { description: skipped ? 'Fill in the rest on the sheet.' : `Level ${pc.level} ${pc.species} ${pc.className}`.replace(/\s+/g, ' ') });
@@ -99,14 +91,14 @@ export function CharacterCreator() {
         <div className="@container flex min-w-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto flex w-full max-w-[860px] flex-col gap-5 px-8 pt-7 pb-10">
-              {step === 'basics' && <Basics draft={draft} set={set} />}
-              {step === 'species' && <SpeciesStep draft={draft} set={set} />}
-              {step === 'class' && <ClassStep draft={draft} set={set} />}
-              {step === 'background' && <BackgroundStep draft={draft} set={set} />}
-              {step === 'abilities' && <AbilitiesStep draft={draft} set={set} />}
-              {step === 'equipment' && <EquipmentStep draft={draft} set={set} itemNamed={itemNamed} />}
-              {step === 'spells' && cls && <SpellsStep draft={draft} set={set} cls={cls} />}
-              {step === 'review' && <Review draft={draft} itemNamed={itemNamed} />}
+              {step === 'basics' && <Basics draft={draft} set={set} rules={rules} own={own} setOwn={setOwn} />}
+              {step === 'species' && <SpeciesStep draft={draft} set={set} rules={rules} />}
+              {step === 'class' && <ClassStep draft={draft} set={set} rules={rules} />}
+              {step === 'background' && <BackgroundStep draft={draft} set={set} rules={rules} />}
+              {step === 'abilities' && <AbilitiesStep draft={draft} set={set} rules={rules} />}
+              {step === 'equipment' && <EquipmentStep draft={draft} set={set} rules={rules} itemNamed={itemNamed} />}
+              {step === 'spells' && cls && <SpellsStep draft={draft} set={set} rules={rules} cls={cls} />}
+              {step === 'review' && <Review draft={draft} rules={rules} itemNamed={itemNamed} />}
             </div>
           </div>
           <footer className="flex items-center gap-2 border-t px-8 py-3">
@@ -127,13 +119,13 @@ export function CharacterCreator() {
             )}
           </footer>
         </div>
-        <Preview draft={draft} itemNamed={itemNamed} />
+        <Preview draft={draft} rules={rules} itemNamed={itemNamed} />
       </div>
     </main>
   );
 }
 
-type StepProps = { draft: Draft; set: (changes: Partial<Draft>) => void };
+type StepProps = { draft: Draft; set: (changes: Partial<Draft>) => void; rules: Ruleset };
 
 function Heading({ title, children }: { title: string; children?: ReactNode }) {
   return (
@@ -146,7 +138,7 @@ function Heading({ title, children }: { title: string; children?: ReactNode }) {
 
 // ── Steps ───────────────────────────────────────────────────────────────
 
-function Basics({ draft, set }: StepProps) {
+function Basics({ draft, set, rules, own, setOwn }: StepProps & { own: RulesetId; setOwn: (id: RulesetId) => void }) {
   const campaigns = useCampaigns();
   return (
     <>
@@ -173,18 +165,27 @@ function Basics({ draft, set }: StepProps) {
           <Stepper value={draft.level} min={1} max={20} onChange={(level) => set({ level })} />
         </Box>
       </div>
+      <Box label="Ruleset">
+        {draft.worldId ? (
+          <p className="text-[14px]">
+            {rules.name} <span className="text-muted-foreground">(the campaign’s)</span>
+          </p>
+        ) : (
+          <RulesetField variant="inline" value={own} onChange={setOwn} className="text-[14px] data-[size=default]:h-auto" />
+        )}
+      </Box>
       {draft.level > 1 && <p className="text-[13px] text-muted-foreground">Starting past 1st level: hit points are taken as the average for each level after the first, and every feature up to level {draft.level} is added. Ability score improvements are yours to add on the sheet.</p>}
     </>
   );
 }
 
-function SpeciesStep({ draft, set }: StepProps) {
-  const species = draftSpecies(draft);
+function SpeciesStep({ draft, set, rules }: StepProps) {
+  const species = rules.creation.draftSpecies(draft);
   return (
     <>
       <Heading title="Species">Each brings ability bonuses, a speed and traits of its own.</Heading>
       <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-3">
-        {SPECIES.map((s) => (
+        {rules.species.map((s) => (
           <Choice key={s.id} on={draft.speciesId === s.id} onClick={() => set({ speciesId: s.id, subraceId: s.subraces[0]?.id ?? null, bonusPicks: [], speciesSkills: [] })} title={s.name} meta={`${s.speed} ft.`}>
             {bonusText(s.bonuses)}
             {s.bonusChoice && `, +1 to ${s.bonusChoice.choose} others`}
@@ -237,15 +238,15 @@ function SpeciesStep({ draft, set }: StepProps) {
   );
 }
 
-function ClassStep({ draft, set }: StepProps) {
-  const cls = draftClass(draft);
+function ClassStep({ draft, set, rules }: StepProps) {
+  const cls = rules.creation.draftClass(draft);
   return (
     <>
       <Heading title="Class">What they do best: how much they can take (the hit die), what they’re trained in, and the features they gain as they level.</Heading>
       <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-3">
-        {CLASSES.map((c) => (
+        {rules.classes.map((c) => (
           <Choice key={c.id} on={draft.classId === c.id} onClick={() => set({ classId: c.id, classSkills: [], equipment: [], spells: [] })} title={c.name} meta={`d${c.hitDie}`}>
-            {ABILITY_NAME[PRIMARY[c.id] ?? c.saves[0]!]} · saves {c.saves.map((a) => a.toUpperCase()).join(', ')}
+            {ABILITY_NAME[rules.primaryAbility[c.id] ?? c.saves[0]!]} · saves {c.saves.map((a) => a.toUpperCase()).join(', ')}
             {c.spellcasting && ' · spells'}
           </Choice>
         ))}
@@ -274,21 +275,21 @@ function ClassStep({ draft, set }: StepProps) {
               </Chip>
             ))}
           </Row>
-          <TraitList traits={Array.from({ length: draft.level }, (_, i) => featuresAt(cls, i + 1, Boolean(cls.subclass && draft.level >= cls.subclass.level)).map((f) => f.trait)).flat()} title={`Features To Level ${draft.level}`} />
+          <TraitList traits={Array.from({ length: draft.level }, (_, i) => rules.featuresAt(cls, i + 1, Boolean(cls.subclass && draft.level >= cls.subclass.level)).map((f) => f.trait)).flat()} title={`Features To Level ${draft.level}`} />
         </section>
       )}
     </>
   );
 }
 
-function BackgroundStep({ draft, set }: StepProps) {
-  const background = draftBackground(draft);
-  const others = new Set([...(draftSpecies(draft)?.skills ?? []), ...draft.speciesSkills, ...draft.classSkills]);
+function BackgroundStep({ draft, set, rules }: StepProps) {
+  const background = rules.creation.draftBackground(draft);
+  const others = new Set([...(rules.creation.draftSpecies(draft)?.skills ?? []), ...draft.speciesSkills, ...draft.classSkills]);
   return (
     <>
       <Heading title="Background">Where they come from, and two skills it taught them. Acolyte is the SRD’s; the others bring their skills only, so the story is yours.</Heading>
       <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-3">
-        {BACKGROUNDS.map((b) => (
+        {rules.backgrounds.map((b) => (
           <Choice key={b.id} on={draft.backgroundId === b.id} onClick={() => set({ backgroundId: b.id, backgroundSkills: b.skills })} title={b.name} meta={b.srd ? 'SRD' : undefined}>
             {b.skills.join(', ')}
           </Choice>
@@ -325,21 +326,21 @@ const METHODS: { value: AbilityMethod; label: string; hint: string }[] = [
 ];
 
 /** The scores in the order a class wants them: its main ability, Constitution, then the rest. */
-function suggested(cls: CharacterClass | undefined, values: number[]): Abilities {
-  const primary = cls ? (PRIMARY[cls.id] ?? cls.saves[0]!) : 'str';
+function suggested(rules: Ruleset, cls: CharacterClass | undefined, values: number[]): Abilities {
+  const primary = cls ? (rules.primaryAbility[cls.id] ?? cls.saves[0]!) : 'str';
   const order = [...new Set<Ability>([primary, 'con', ...(cls?.saves ?? []), 'dex', 'wis', 'str', 'int', 'cha'])];
   const sorted = [...values].sort((a, b) => b - a);
   return Object.fromEntries(order.map((a, i) => [a, sorted[i] ?? 10])) as Abilities;
 }
 
-function AbilitiesStep({ draft, set }: StepProps) {
-  const cls = draftClass(draft);
+function AbilitiesStep({ draft, set, rules }: StepProps) {
+  const cls = rules.creation.draftClass(draft);
   const [rolled, setRolled] = useState<number[]>([]);
-  const bonus = speciesBonuses(draft);
+  const bonus = rules.creation.abilityBonusesOf(draft);
   const pool = draft.method === 'standard' ? STANDARD_ARRAY : draft.method === 'roll' ? rolled : [];
   const isPermutation = (values: number[]) => [...ABILITIES.map((a) => draft.base[a])].sort().join() === [...values].sort().join();
   useEffect(() => {
-    if (draft.method === 'standard' && !isPermutation(STANDARD_ARRAY)) set({ base: suggested(cls, STANDARD_ARRAY) });
+    if (draft.method === 'standard' && !isPermutation(STANDARD_ARRAY)) set({ base: suggested(rules, cls, STANDARD_ARRAY) });
     if (draft.method === 'pointbuy' && pointBuyCost(draft.base) > POINT_BUY_BUDGET) set({ base: { str: 8, dex: 8, con: 8, int: 8, wis: 8, cha: 8 } });
     // Only when the method changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -347,7 +348,7 @@ function AbilitiesStep({ draft, set }: StepProps) {
   const rollAll = () => {
     const values = Array.from({ length: 6 }, () => roll('4d6kh3')!.total);
     setRolled(values);
-    set({ base: suggested(cls, values) });
+    set({ base: suggested(rules, cls, values) });
   };
   /** Gives an ability a value from the pool, swapping with whichever had it. */
   const assign = (ability: Ability, value: number) => {
@@ -379,7 +380,7 @@ function AbilitiesStep({ draft, set }: StepProps) {
           </span>
         )}
         {cls && pool.length === 6 && (
-          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => set({ base: suggested(cls, pool) })}>
+          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => set({ base: suggested(rules, cls, pool) })}>
             <SparklesIcon /> Suggest For A {cls.name}
           </Button>
         )}
@@ -388,7 +389,7 @@ function AbilitiesStep({ draft, set }: StepProps) {
         {ABILITIES.map((a) => {
           const score = Math.min(20, draft.base[a] + bonus[a]);
           return (
-            <div key={a} className={cn('flex items-center gap-3 rounded-xl border px-3.5 py-2.5', cls && PRIMARY[cls.id] === a && 'border-primary/60')}>
+            <div key={a} className={cn('flex items-center gap-3 rounded-xl border px-3.5 py-2.5', cls && rules.primaryAbility[cls.id] === a && 'border-primary/60')}>
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="label text-[9.5px]">{ABILITY_NAME[a]}</span>
                 {pool.length === 6 ? (
@@ -414,9 +415,9 @@ function AbilitiesStep({ draft, set }: StepProps) {
   );
 }
 
-function EquipmentStep({ draft, set, itemNamed }: StepProps & { itemNamed: (name: string) => { stats: string } | undefined }) {
-  const cls = draftClass(draft);
-  const background = draftBackground(draft);
+function EquipmentStep({ draft, set, rules, itemNamed }: StepProps & { itemNamed: (name: string) => { stats: string } | undefined }) {
+  const cls = rules.creation.draftClass(draft);
+  const background = rules.creation.draftBackground(draft);
   return (
     <>
       <Heading title="Equipment">Pick between the class’s options; the rest comes with it. Armor sets Armor Class and weapons become attacks on the sheet.</Heading>
@@ -444,8 +445,8 @@ function EquipmentStep({ draft, set, itemNamed }: StepProps & { itemNamed: (name
   );
 }
 
-function SpellsStep({ draft, set, cls }: StepProps & { cls: CharacterClass }) {
-  const counts = spellCounts(cls, draft.level, finalScores(draft));
+function SpellsStep({ draft, set, rules, cls }: StepProps & { cls: CharacterClass }) {
+  const counts = rules.spellCounts(cls, draft.level, rules.creation.finalScores(draft));
   const picked = (level: 'cantrip' | 'spell') => draft.spells.filter((s) => (level === 'cantrip' ? s.level === 0 : s.level > 0));
   return (
     <>
@@ -454,7 +455,7 @@ function SpellsStep({ draft, set, cls }: StepProps & { cls: CharacterClass }) {
           ? `Pick ${counts.cantrips ? `${counts.cantrips} cantrips and ` : ''}the ${counts.spells} spells they ${cls.id === 'wizard' ? 'have in their spellbook' : 'prepare'} (up to level ${counts.maxLevel}). Prepared spells can change after each long rest.`
           : `Pick ${counts.cantrips ? `${counts.cantrips} cantrips and ` : ''}${counts.spells} spells they know (up to level ${counts.maxLevel}).`}
       </Heading>
-      <SpellPicker className={cls.name} maxLevel={counts.maxLevel} cantrips={counts.cantrips} spells={counts.spells} picked={draft.spells} onChange={(spells) => set({ spells })} />
+      <SpellPicker className={cls.name} maxLevel={counts.maxLevel} cantrips={counts.cantrips} spells={counts.spells} picked={draft.spells} onChange={(spells) => set({ spells })} sources={rules.sources} />
       <p className="text-[12.5px] text-muted-foreground">
         {picked('cantrip').length} / {counts.cantrips} cantrips · {picked('spell').length} / {counts.spells} spells
       </p>
@@ -462,19 +463,19 @@ function SpellsStep({ draft, set, cls }: StepProps & { cls: CharacterClass }) {
   );
 }
 
-/** Picks spells of a class from the compendium, cantrips and leveled spells each up to a count. */
-export function SpellPicker({ className, maxLevel, cantrips, spells, picked, onChange }: { className: string; maxLevel: number; cantrips: number; spells: number; picked: { name: string; level: number }[]; onChange: (picked: { name: string; level: number }[]) => void }) {
+/** Picks spells of a class from the compendium, cantrips and leveled spells each up to a count. `sources`: the ruleset's books, whose version of a spell is listed first. */
+export function SpellPicker({ className, maxLevel, cantrips, spells, picked, onChange, sources }: { className: string; maxLevel: number; cantrips: number; spells: number; picked: { name: string; level: number }[]; onChange: (picked: { name: string; level: number }[]) => void; sources: readonly string[] }) {
   const all = useSpells();
   const [query, setQuery] = useState('');
-  // One of each name (the SRD's own first: the Library repeats some, rewritten).
+  // One of each name (the ruleset's own first: the Library repeats some, rewritten).
   const list = useMemo(() => {
     const seen = new Set<string>();
     return all
       .filter((s) => !s.hidden && s.classes.includes(className) && s.level <= maxLevel && (s.level > 0 ? spells > 0 : cantrips > 0) && s.name.toLowerCase().includes(query.toLowerCase()))
-      .sort((a, b) => Number(b.book === 'srd-2014') - Number(a.book === 'srd-2014'))
+      .sort((a, b) => Number(sources.includes(b.book ?? '')) - Number(sources.includes(a.book ?? '')))
       .filter((s) => !seen.has(s.name.toLowerCase()) && Boolean(seen.add(s.name.toLowerCase())))
       .sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
-  }, [all, className, maxLevel, query, cantrips, spells]);
+  }, [all, className, maxLevel, query, cantrips, spells, sources]);
   const count = (cantrip: boolean) => picked.filter((p) => (p.level === 0) === cantrip).length;
   const levels = [...new Set(list.map((s) => s.level))];
   return (
@@ -513,8 +514,8 @@ export function SpellPicker({ className, maxLevel, cantrips, spells, picked, onC
   );
 }
 
-function Review({ draft, itemNamed }: { draft: Draft; itemNamed: (name: string) => ItemInfo | undefined }) {
-  const pc = buildCharacter(draft, itemNamed);
+function Review({ draft, rules, itemNamed }: { draft: Draft; rules: Ruleset; itemNamed: (name: string) => ItemInfo | undefined }) {
+  const pc = rules.creation.buildCharacter(draft, itemNamed);
   return (
     <>
       <Heading title={pc.name || 'Unnamed Character'}>
@@ -533,7 +534,7 @@ function Review({ draft, itemNamed }: { draft: Draft; itemNamed: (name: string) 
         <Fact label="Hit Points">{pc.hp!.max}</Fact>
         <Fact label="Armor Class">{pc.ac}</Fact>
         <Fact label="Speed">{pc.speed} ft.</Fact>
-        <Fact label="Proficiency">{signed(proficiencyBonus(pc.level!))}</Fact>
+        <Fact label="Proficiency">{signed(rules.proficiencyBonus(pc.level!))}</Fact>
       </div>
       <ReviewList title="Saves" items={pc.saves!.map((a) => ABILITY_NAME[a])} />
       <ReviewList title="Skills" items={pc.skills!} />
@@ -565,9 +566,9 @@ function ReviewList({ title, items }: { title: string; items: string[] }) {
 }
 
 /** The sheet as it stands, beside every step. */
-function Preview({ draft, itemNamed }: { draft: Draft; itemNamed: (name: string) => ItemInfo | undefined }) {
-  const pc = buildCharacter(draft, itemNamed);
-  const skills = draftSkills(draft);
+function Preview({ draft, rules, itemNamed }: { draft: Draft; rules: Ruleset; itemNamed: (name: string) => ItemInfo | undefined }) {
+  const pc = rules.creation.buildCharacter(draft, itemNamed);
+  const skills = rules.creation.draftSkills(draft);
   return (
     <aside aria-label="Preview" className="hidden w-[260px] shrink-0 flex-col gap-4 overflow-y-auto border-l bg-sidebar/50 px-4 py-5 xl:flex">
       <div className="cover-dots flex flex-col gap-1 rounded-xl px-4 py-3 text-background-solid">
@@ -592,7 +593,7 @@ function Preview({ draft, itemNamed }: { draft: Draft; itemNamed: (name: string)
       </div>
       <PreviewList title="Skills" items={skills} />
       <PreviewList title="Features" items={pc.traits!.map((f) => f.name)} />
-      <PreviewList title="Gear" items={draftEquipment(draft).map((it) => it.name)} />
+      <PreviewList title="Gear" items={rules.creation.draftEquipment(draft).map((it) => it.name)} />
       {draft.spells.length > 0 && <PreviewList title="Spells" items={draft.spells.map((s) => s.name)} />}
     </aside>
   );

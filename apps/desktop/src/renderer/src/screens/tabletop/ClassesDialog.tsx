@@ -8,11 +8,10 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { updateRecord } from '@/lib/actions';
-import { CLASSES, classOf } from '@/lib/compendium/classes';
-import { changeClasses } from '@/lib/compendium/multiclass';
 import { classesOf, isMulticlass, totalLevel } from '@/lib/multiclass';
 import type { ClassEntry, PlayerCharacter } from '@/lib/model';
 import { cn } from '@/lib/utils';
+import { useCharacterRuleset } from '@/lib/rulesets/hooks';
 
 /**
  * ClassesDialog — a character's classes by hand: each one's name (the SRD's
@@ -21,6 +20,7 @@ import { cn } from '@/lib/utils';
  * spell slots they give. Level Up is what adds features and hit points.
  */
 export function ClassesDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: () => void }) {
+  const rules = useCharacterRuleset(pc);
   const [rows, setRows] = useState<(ClassEntry & { key: number })[]>(() => classesOf(pc).map((c, key) => ({ ...c, key })));
   const [slots, setSlots] = useState(true);
   const set = (key: number, changes: Partial<ClassEntry>) => setRows((list) => list.map((r) => (r.key === key ? { ...r, ...changes } : r)));
@@ -31,12 +31,12 @@ export function ClassesDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
 
   /** A class named anew is the SRD's of that name, or none of them; its subclass is then its own. */
   const rename = (row: ClassEntry & { key: number }, className: string) => {
-    const cls = classOf({ className });
+    const cls = rules.classOf({ className });
     set(row.key, { className, classId: cls?.id, subclassId: undefined, hitDie: cls?.hitDie ?? row.hitDie });
   };
   const save = () => {
     const next: ClassEntry[] = rows.map((r) => ({ className: r.className.trim(), subclass: r.subclass.trim(), level: r.level, classId: r.classId, subclassId: r.subclassId, hitDie: r.hitDie }));
-    updateRecord('pcs', pc.id, changeClasses(pc, next, several && slots));
+    updateRecord('pcs', pc.id, rules.multiclass.changeClasses(pc, next, several && slots));
     onClose();
   };
 
@@ -48,7 +48,7 @@ export function ClassesDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
           <DialogDescription>Set each class and its level by hand. Hit points, features and proficiencies stay as they are on the sheet.</DialogDescription>
         </div>
         <datalist id="srd-classes">
-          {CLASSES.map((c) => (
+          {rules.classes.map((c) => (
             <option key={c.id} value={c.name} />
           ))}
         </datalist>
@@ -72,7 +72,7 @@ export function ClassesDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
                 />
               </Labeled>
               <Labeled label="Hit Die">
-                <SelectField label={`Hit die ${i + 1}`} value={row.hitDie ?? classOf(row)?.hitDie ?? 8} onChange={(hitDie) => set(row.key, { hitDie })} options={[6, 8, 10, 12].map((d) => ({ value: d, label: `d${d}` }))} className="h-9 w-full" />
+                <SelectField label={`Hit die ${i + 1}`} value={row.hitDie ?? rules.classOf(row)?.hitDie ?? 8} onChange={(hitDie) => set(row.key, { hitDie })} options={[6, 8, 10, 12].map((d) => ({ value: d, label: `d${d}` }))} className="h-9 w-full" />
               </Labeled>
               <Hint label={`Take ${row.className || 'it'} out`}>
                 <Button variant="ghost" size="icon-xs" className="mb-1.5" aria-label={`Remove ${row.className || 'class'}`} disabled={rows.length === 1} onClick={() => setRows(rows.filter((r) => r.key !== row.key))}>
