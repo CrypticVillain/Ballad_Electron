@@ -1,3 +1,4 @@
+import { classLine } from '@/lib/multiclass';
 import { longRest } from '@/lib/tabletop';
 import { byOrder, live, newId, now, type BaseRecord, type Book, type Collection, type Layout, type RecordOf, type Scene, type Vault, type World } from '@/lib/model';
 
@@ -99,7 +100,7 @@ export function campaignContents(vault: Vault, worldId: string): CampaignContent
       .map((m) => ({ id: m.id, name: named(m.name, 'Creature'), detail: m.cr ? `CR ${m.cr}` : undefined })),
     party: mine('pcs')
       .sort((a, b) => a.name.localeCompare(b.name))
-      .map((pc) => ({ id: pc.id, name: named(pc.name, 'Unnamed Character'), detail: [pc.className && `${pc.className} ${pc.level}`, pc.player].filter(Boolean).join(' · ') || undefined })),
+      .map((pc) => ({ id: pc.id, name: named(pc.name, 'Unnamed Character'), detail: [pc.className && classLine(pc), pc.player].filter(Boolean).join(' · ') || undefined })),
     npcs: entries('character'),
     places: entries('place'),
     lore: entries('lore'),

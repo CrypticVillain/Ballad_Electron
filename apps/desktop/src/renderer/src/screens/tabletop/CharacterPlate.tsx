@@ -1,8 +1,10 @@
 import { xpForNext } from '@/tabletop/encounters/rewards';
-import { MinusIcon, PlusIcon, SparklesIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { MinusIcon, PencilIcon, PlusIcon, SparklesIcon } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import type { PlayerCharacter } from '@/lib/model';
+import { classLine, isMulticlass, subclassLine } from '@/lib/multiclass';
 import { cn } from '@/lib/utils';
+import { ClassesDialog } from './ClassesDialog';
 import { useEditable } from './CharacterSheet';
 import { Portrait, PortraitPicker } from '@/components/shared/Portrait';
 import { RollModeToggle } from '@/play/sheet/playMode';
@@ -18,6 +20,10 @@ import { RollModeToggle } from '@/play/sheet/playMode';
  *
  * Nothing is cut to a fixed width: fields take their column, and the name
  * wraps (its size steps down with the plate).
+ *
+ * A multiclass character's classes show together ("Fighter 3 / Wizard 2")
+ * and change in their dialog, as do their levels by hand: which class a level
+ * is in has to be said. Unlocked, the dialog is also where a second one is added.
  */
 export function CharacterPlate({
   pc,
@@ -36,6 +42,8 @@ export function CharacterPlate({
   inspiration?: boolean;
 }) {
   const editable = useEditable();
+  const multi = isMulticlass(pc);
+  const [classes, setClasses] = useState(false);
   // XP toward the next level (an encounter's rewards add it).
   const next = xpForNext(pc.level);
   const ready = next !== null && (pc.xp ?? 0) >= next;
@@ -78,12 +86,12 @@ export function CharacterPlate({
           <Badge label="Level">
             <span className="flex items-center gap-0.5">
               {editable && (
-                <button type="button" aria-label="Level down" disabled={pc.level <= 1} onClick={() => set({ level: pc.level - 1 })} className="rounded p-1 hover:bg-background/15 disabled:opacity-30">
+                <button type="button" aria-label="Level down" disabled={pc.level <= 1} onClick={() => (multi ? setClasses(true) : set({ level: pc.level - 1 }))} className="rounded p-1 hover:bg-background/15 disabled:opacity-30">
                   <MinusIcon className="size-3.5" />
                 </button>
               )}
               <span className="min-w-[1.2em] text-center font-display text-[30px] leading-none font-black @xl/plate:text-[36px]">{pc.level}</span>
-              <button type="button" aria-label="Level up" disabled={pc.level >= 20} onClick={() => (onLevelUp ? onLevelUp() : set({ level: pc.level + 1 }))} className="rounded p-1 hover:bg-background/15 disabled:opacity-30">
+              <button type="button" aria-label="Level up" disabled={pc.level >= 20} onClick={() => (onLevelUp ? onLevelUp() : multi ? setClasses(true) : set({ level: pc.level + 1 }))} className="rounded p-1 hover:bg-background/15 disabled:opacity-30">
                 <PlusIcon className="size-3.5" />
               </button>
             </span>
@@ -106,11 +114,12 @@ export function CharacterPlate({
 
         <dl className="col-span-2 grid grid-cols-2 gap-x-5 gap-y-3 @xl/plate:grid-cols-4 @5xl/plate:col-span-1">
           <Fact label="Species" value={pc.species} placeholder="Elf" onChange={(species) => set({ species })} />
-          <Fact label="Class" value={pc.className} placeholder="Ranger" onChange={(className) => set({ className })} />
-          <Fact label="Subclass" value={pc.subclass} placeholder="Gloom Stalker" onChange={(subclass) => set({ subclass })} />
+          <Fact label="Class" value={multi ? classLine(pc) : pc.className} placeholder="Ranger" onChange={multi ? undefined : (className) => set({ className })} onEdit={editable ? () => setClasses(true) : undefined} />
+          <Fact label="Subclass" value={multi ? subclassLine(pc) : pc.subclass} placeholder="Gloom Stalker" onChange={multi ? undefined : (subclass) => set({ subclass })} />
           <Fact label="Background" value={pc.background} placeholder="Outlander" onChange={(background) => set({ background })} />
         </dl>
       </div>
+      {classes && <ClassesDialog pc={pc} onClose={() => setClasses(false)} />}
     </section>
   );
 }
@@ -124,20 +133,27 @@ function Badge({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** One fact: its name small above, the value its column's full width (wrapping, never cut). */
-function Fact({ label, value, placeholder, onChange }: { label: string; value: string; placeholder: string; onChange: (value: string) => void }) {
+/** One fact: its name small above, the value its column's full width (wrapping, never cut). Without `onChange` it's only read; `onEdit`: a pencil to its dialog. */
+function Fact({ label, value, placeholder, onChange, onEdit }: { label: string; value: string; placeholder: string; onChange?: (value: string) => void; onEdit?: () => void }) {
   const editable = useEditable();
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
-      <dt className="font-mono text-[9.5px] tracking-[0.16em] uppercase opacity-70">{label}</dt>
+      <dt className="flex items-center gap-1 font-mono text-[9.5px] tracking-[0.16em] uppercase">
+        <span className="opacity-70">{label}</span>
+        {onEdit && (
+          <button type="button" aria-label="Edit classes" title="Edit classes" onClick={onEdit} className="rounded p-0.5 opacity-70 hover:bg-background/15 hover:opacity-100 focus-visible:opacity-100">
+            <PencilIcon className="size-2.5" />
+          </button>
+        )}
+      </dt>
       <dd className="min-w-0">
         <textarea
           aria-label={label}
           rows={1}
-          readOnly={!editable}
+          readOnly={!editable || !onChange}
           value={value}
-          placeholder={editable ? placeholder : '—'}
-          onChange={(e) => onChange(e.target.value.replace(/\n/g, ' '))}
+          placeholder={editable && onChange ? placeholder : '—'}
+          onChange={(e) => onChange?.(e.target.value.replace(/\n/g, ' '))}
           className="field-sizing-content w-full resize-none overflow-hidden bg-transparent font-mono text-[13px] leading-snug font-semibold break-words uppercase outline-none placeholder:text-background-solid/40"
         />
       </dd>

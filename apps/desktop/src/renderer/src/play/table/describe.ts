@@ -103,7 +103,7 @@ function token(b: Rec | null, a: Rec | null, ctx: DescribeContext): Described {
   return { gm: [sentence(name, gm)].filter(Boolean), players: !onTable || (secret && !appeared) ? [] : [sentence(name, players)].filter(Boolean) };
 }
 
-const SHEET_PARTS: Record<string, string> = { inventory: 'items', traits: 'features', attacks: 'attacks', spells: 'spells', xp: 'XP', inspiration: 'inspiration', coins: 'coins', notes: 'notes', level: 'level' };
+const SHEET_PARTS: Record<string, string> = { inventory: 'items', traits: 'features', attacks: 'attacks', spells: 'spells', xp: 'XP', inspiration: 'inspiration', coins: 'coins', notes: 'notes', level: 'level', classes: 'classes' };
 
 function sheet(b: Rec | null, a: Rec | null): Described {
   const pc = (a ?? b)!;
@@ -121,6 +121,13 @@ function sheet(b: Rec | null, a: Rec | null): Described {
       const spent = now.findIndex((n, i) => n > (was[i] ?? 0));
       if (spent >= 0) phrases.push(`spends a ${ord(spent + 1)}-level slot`);
       else phrases.push('gets spell slots back');
+    } else if (key === 'pact') {
+      const used = (r: Rec) => (r.pact as { used: number } | undefined)?.used ?? 0;
+      if (used(a!) !== used(b)) phrases.push(used(a!) > used(b) ? 'spends a Pact Magic slot' : 'gets Pact Magic back');
+      else other.add('spell slots');
+    } else if (key === 'hitDiceUsed') {
+      const used = (r: Rec) => Object.values((r.hitDiceUsed as Record<string, number> | undefined) ?? {}).reduce((sum, n) => sum + n, 0);
+      if (used(a!) !== used(b)) phrases.push(used(a!) > used(b) ? 'spends a hit die' : 'gets hit dice back');
     } else if (key === 'conditions') phrases.push(...conditionPhrases(b.conditions, a!.conditions));
     else if (key === 'concentrating') phrases.push(concentrationPhrase(b.concentrating, a!.concentrating));
     else if (key === 'deathSaves') {

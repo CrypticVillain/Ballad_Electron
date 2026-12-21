@@ -85,6 +85,8 @@ const AREAS = [
   // Play (play/) has its own files; Copy Campaign carries its scenes, so Tabletop's file too.
   { when: /src\/renderer\/src\/play\//, files: ['play', 'play-board', 'tabletop'] },
   { when: /screens\/(tabletop|library)\/|components\/tabletop\/|tabletop\/|lib\/(tabletop|dice|encounterMath|compendium|library)/, files: ['tabletop'] },
+  // A character's classes: leveling up, the sheet, Play's sheet and the rules behind them.
+  { when: /lib\/(multiclass|tabletop|compendium)|screens\/tabletop\/(LevelUp|ClassesDialog|HitDiceRow|Character|PlayerSheet|Sheet)|play\/sheet\//, files: ['multiclass'] },
   // Play runs on Tabletop's shared board, music and players.
   { when: /src\/renderer\/src\/tabletop\/(battlemap|music|members|encounters)\/|src\/main\/(table|media)\.ts/, files: ['play', 'play-board'] },
 ];

@@ -51,6 +51,7 @@ import {
   useSpells,
   type Listed,
 } from '@/lib/compendium';
+import { learnedFrom } from '@/lib/compendium/multiclass';
 import { useCharacter } from '@/lib/hooks';
 import { sourceName } from '@/lib/library';
 import { ITEM_CATEGORIES, RARITIES, type Item, type ItemInfo, type PlayerCharacter, type SpellInfo } from '@/lib/model';
@@ -220,7 +221,7 @@ export function SpellsScreen() {
 const blankSpell: SpellInfo = { name: '', level: 1, school: 'Evocation', castingTime: '', range: '', components: '', duration: '', concentration: false, ritual: false, classes: [], text: '', higher: '' };
 
 function learn(pc: PlayerCharacter, spell: Listed<SpellInfo>) {
-  updateRecord('pcs', pc.id, { spells: [...pc.spells, { name: spell.name, level: spell.level, prepared: spell.level === 0 }] });
+  updateRecord('pcs', pc.id, { spells: [...pc.spells, { name: spell.name, level: spell.level, prepared: spell.level === 0, className: learnedFrom(pc, spell) }] });
   toast(`Added To ${whose(pc.name)} Spells`, { description: spell.name });
 }
 

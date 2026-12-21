@@ -5,6 +5,7 @@ import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, C
 import { openSection, openWorld } from '@/lib/actions';
 import { useBooks, useLive, useRole, useSection, useSectionWorlds, useWorld, useWorldRecords } from '@/lib/hooks';
 import { SECTIONS, type EntryKind } from '@/lib/model';
+import { classLine, classNames } from '@/lib/multiclass';
 import { kindInfo, SECTION_INFO } from '@/lib/sections';
 import { formatWords } from '@/lib/text';
 import { usePreferences } from '@/stores/preferences';
@@ -103,11 +104,11 @@ export function SearchDialog() {
           <>
             <CommandGroup heading="Party">
               {pcs.map((pc) => (
-                <CommandItem key={pc.id} value={`pc ${pc.name} ${pc.player} ${pc.className} ${pc.id}`} onSelect={go(() => void navigate({ to: '/party/$pcId', params: { pcId: pc.id } }))}>
+                <CommandItem key={pc.id} value={`pc ${pc.name} ${pc.player} ${classNames(pc)} ${pc.id}`} onSelect={go(() => void navigate({ to: '/party/$pcId', params: { pcId: pc.id } }))}>
                   {pc.image ? <Portrait image={pc.image} name={pc.name} className="size-5 rounded-full" /> : <ShieldIcon />}
                   <span className="truncate">{pc.name || 'Unnamed Character'}</span>
                   <CommandShortcut>
-                    {pc.className} {pc.level}
+                    {classLine(pc)}
                   </CommandShortcut>
                 </CommandItem>
               ))}

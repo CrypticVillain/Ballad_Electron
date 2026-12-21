@@ -9,7 +9,9 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Textarea } from '@/components/ui/textarea';
 import { updateRecord } from '@/lib/actions';
 import { levelLabel, matches, nameRank, sameName, spellLine, useItems, useSpells } from '@/lib/compendium';
-import { ALL_FEATURES, classOf, toFeature } from '@/lib/compendium/classes';
+import { ALL_FEATURES, classOf, featureOwner, toFeature } from '@/lib/compendium/classes';
+import { castingAbility, learnedFrom, spellListOf } from '@/lib/compendium/multiclass';
+import { classesOf, isMulticlass } from '@/lib/multiclass';
 import { modifier, proficiencyBonus, signed } from '@/lib/tabletop';
 import { newId, type Feature, type Item, type PlayerCharacter } from '@/lib/model';
 import { cn } from '@/lib/utils';
@@ -232,15 +234,18 @@ export function ItemDialog({ pc, index, onClose }: { pc: PlayerCharacter; index?
 
 export function SpellDialog({ pc, index, onClose }: { pc: PlayerCharacter; index?: number; onClose: () => void }) {
   const spells = useSpells();
-  const cls = classOf(pc);
+  // The spell lists to filter by: the class's; a multiclass character's casting classes'.
+  const classes = classesOf(pc);
+  const multi = isMulticlass(pc);
+  const lists = classes.filter((c) => (multi ? castingAbility(c) : classOf(c))).map((c) => ({ from: c.className, list: spellListOf(c) }));
   const adding = index === undefined;
-  const [draft, setDraft] = useState(() => (adding ? { name: '', level: 1, prepared: true } : { ...pc.spells[index]! }));
-  const [onlyClass, setOnlyClass] = useState(Boolean(cls));
+  const [draft, setDraft] = useState<PlayerCharacter['spells'][number]>(() => (adding ? { name: '', level: 1, prepared: true } : { ...pc.spells[index]! }));
+  const [only, setOnly] = useState<{ from: string; list: string } | null>(lists[0] ?? null);
   const set = (changes: Partial<typeof draft>) => setDraft((d) => ({ ...d, ...changes }));
   const info = spells.find((s) => !s.hidden && sameName(s.name, draft.name));
   const rows = (query: string) =>
     spells
-      .filter((s) => !s.hidden && (!onlyClass || !cls || s.classes.includes(cls.name)) && matches(query, s.name, s.school))
+      .filter((s) => !s.hidden && (!only || s.classes.includes(only.list)) && matches(query, s.name, s.school))
       .sort((a, b) => nameRank(query, a.name) - nameRank(query, b.name) || a.level - b.level || a.name.localeCompare(b.name))
       .map((s) => ({ id: s.id, name: s.name, meta: `${spellLine(s)} · ${s.castingTime}`, text: [s.text, s.higher && `***At Higher Levels.*** ${s.higher}`].filter(Boolean).join('\n\n') }));
   const save = () => {
@@ -255,12 +260,14 @@ export function SpellDialog({ pc, index, onClose }: { pc: PlayerCharacter; index
       adding={adding}
       rows={rows}
       filters={
-        cls && (
-          <span className="flex gap-1.5">
-            <Toggle on={onlyClass} onClick={() => setOnlyClass(true)}>
-              {cls.name} Spells
-            </Toggle>
-            <Toggle on={!onlyClass} onClick={() => setOnlyClass(false)}>
+        lists.length > 0 && (
+          <span className="flex flex-wrap gap-1.5">
+            {lists.map((l) => (
+              <Toggle key={l.from} on={only?.from === l.from} onClick={() => setOnly(l)}>
+                {multi ? l.from : l.list} Spells
+              </Toggle>
+            ))}
+            <Toggle on={!only} onClick={() => setOnly(null)}>
               Every Spell
             </Toggle>
           </span>
@@ -268,7 +275,7 @@ export function SpellDialog({ pc, index, onClose }: { pc: PlayerCharacter; index
       }
       onPick={(id) => {
         const s = spells.find((x) => x.id === id)!;
-        setDraft((d) => ({ name: s.name, level: s.level, prepared: adding ? true : d.prepared }));
+        setDraft((d) => ({ name: s.name, level: s.level, prepared: adding ? true : d.prepared, className: adding ? (multi && only ? only.from : learnedFrom(pc, s)) : d.className }));
       }}
       preview={info ? [spellLine(info), `${info.castingTime} · ${info.range} · ${info.components} · ${info.duration}`, info.text].join('\n\n') : undefined}
       saveLabel={adding ? 'Add Spell' : 'Save'}
@@ -288,6 +295,18 @@ export function SpellDialog({ pc, index, onClose }: { pc: PlayerCharacter; index
             {draft.prepared ? 'Prepared' : 'Not Prepared'}
           </Toggle>
         </div>
+        {multi && (
+          <Field label="Learned As">
+            <SelectField
+              label="Learned as"
+              variant="inline"
+              value={classes.find((c) => c.className === draft.className)?.className ?? null}
+              onChange={(className) => set({ className: className ?? undefined })}
+              options={[{ value: null as string | null, label: 'Not set' }, ...classes.map((c) => ({ value: c.className as string | null, label: c.className }))]}
+              className="data-[size=default]:h-auto"
+            />
+          </Field>
+        )}
       </div>
     </SheetDialog>
   );
@@ -359,14 +378,15 @@ const RESET_LABEL = { short: 'Short Rest', long: 'Long Rest', none: 'Never' } as
 const SOURCES = ['Species', 'Class', 'Subclass', 'Background', 'Feat', 'Other'];
 
 export function FeatureDialog({ pc, id, onClose }: { pc: PlayerCharacter; id?: string; onClose: () => void }) {
-  const cls = classOf(pc);
+  const classes = classesOf(pc);
+  const own = (source: string) => Number(classes.some((c) => c.className === source));
   const adding = id === undefined;
   const [draft, setDraft] = useState<Feature>(() => (adding ? { id: newId(), name: '', source: 'Other', text: '', action: 'passive', uses: null } : { ...(pc.traits ?? []).find((f) => f.id === id)! }));
   const [group, setGroup] = useState<string | null>(null);
   const set = (changes: Partial<Feature>) => setDraft((d) => ({ ...d, ...changes }));
   const rows = (query: string) =>
     ALL_FEATURES.filter((f) => (!group || f.group === group) && matches(query, f.name, f.source))
-      .sort((a, b) => nameRank(query, a.name) - nameRank(query, b.name) || Number(b.source === pc.className) - Number(a.source === pc.className) || (a.level ?? 0) - (b.level ?? 0) || a.name.localeCompare(b.name))
+      .sort((a, b) => nameRank(query, a.name) - nameRank(query, b.name) || own(b.source) - own(a.source) || (a.level ?? 0) - (b.level ?? 0) || a.name.localeCompare(b.name))
       .map((f, i) => ({ id: String(ALL_FEATURES.indexOf(f)), name: f.name, meta: `${f.source}${f.level ? ` · Level ${f.level}` : ''}`, text: f.text, key: i }));
   const save = () => {
     const feature = { ...draft, name: draft.name.trim() };
@@ -391,7 +411,8 @@ export function FeatureDialog({ pc, id, onClose }: { pc: PlayerCharacter; id?: s
       }
       onPick={(index) => {
         const f = ALL_FEATURES[Number(index)]!;
-        const picked = toFeature(f, f.source, cls, pc.level, pc.abilities);
+        const { cls, level } = featureOwner(classes, f);
+        const picked = toFeature(f, f.source, cls, level, pc.abilities);
         setDraft((d) => ({ ...picked, id: d.id, uses: picked.uses ? { ...picked.uses, used: Math.min(d.uses?.used ?? 0, picked.uses.max) } : picked.uses }));
       }}
       saveLabel={adding ? 'Add Feature' : 'Save'}

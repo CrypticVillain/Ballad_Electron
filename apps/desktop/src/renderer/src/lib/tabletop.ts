@@ -4,6 +4,7 @@
  * System Reference Document (SRD 5.1, CC-BY-4.0); no rules text or
  * creatures ship with the app. Tests beside it.
  */
+import { recoverHitDice, type ClassFields } from './multiclass';
 import type { Abilities, Ability, Book, Coin, TabletopRole, Feature, Item, PlayerCharacter } from './model';
 
 export const ABILITY_NAME: Record<Ability, string> = { str: 'Strength', dex: 'Dexterity', con: 'Constitution', int: 'Intelligence', wis: 'Wisdom', cha: 'Charisma' };
@@ -149,20 +150,23 @@ export function heal(hp: HitPoints, amount: number): HitPoints {
 
 /**
  * A long rest: hit points back to full (temporary ones gone), every spell
- * slot back, death saves cleared, every feature's uses back.
+ * slot back, death saves cleared, every feature's uses back. A multiclass
+ * character's Pact Magic too, and half their hit dice.
  */
-export function longRest(pc: Pick<PlayerCharacter, 'hp' | 'slots'> & { traits?: Feature[] }): Pick<PlayerCharacter, 'hp' | 'slots' | 'deathSaves' | 'traits'> {
+export function longRest(pc: Pick<PlayerCharacter, 'hp' | 'slots' | 'pact' | 'hitDiceUsed'> & Partial<ClassFields> & { traits?: Feature[] }): Pick<PlayerCharacter, 'hp' | 'slots' | 'deathSaves' | 'traits' | 'pact' | 'hitDiceUsed'> {
   return {
     hp: { ...pc.hp, current: pc.hp.max, temp: 0 },
     slots: pc.slots.map(([max]) => [max, 0] as [number, number]),
     deathSaves: { successes: 0, failures: 0 },
     traits: restoreUses(pc.traits, ['short', 'long']),
+    ...(pc.pact ? { pact: { ...pc.pact, used: 0 } } : {}),
+    ...(pc.hitDiceUsed ? { hitDiceUsed: recoverHitDice(pc) } : {}),
   };
 }
 
-/** A short rest: the uses of features that come back on one (hit points are spent from hit dice by hand). */
-export function shortRest(pc: { traits?: Feature[] }): Pick<PlayerCharacter, 'traits'> {
-  return { traits: restoreUses(pc.traits, ['short']) };
+/** A short rest: the uses of features that come back on one, and a multiclass warlock's Pact Magic (hit points are spent from hit dice by hand). */
+export function shortRest(pc: { traits?: Feature[]; pact?: PlayerCharacter['pact'] }): Pick<PlayerCharacter, 'traits' | 'pact'> {
+  return { traits: restoreUses(pc.traits, ['short']), ...(pc.pact ? { pact: { ...pc.pact, used: 0 } } : {}) };
 }
 
 const restoreUses = (traits: Feature[] = [], resets: string[]) => traits.map((f) => (f.uses && resets.includes(f.uses.reset) ? { ...f, uses: { ...f.uses, used: 0 } } : f));
