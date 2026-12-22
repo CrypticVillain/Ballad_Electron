@@ -18,6 +18,7 @@ import { cn } from '@/lib/utils';
 import { featureCard, featureSpellCard, textCard } from '@/play/sheet/cards';
 import { sameName, useSpells } from '@/lib/compendium';
 import { pactRestored } from '@/lib/rulesets/warlock';
+import { applyOrder, ordersOf } from '@/lib/rulesets/building';
 import { rollOptions, usePlayMode } from '@/play/sheet/playMode';
 import { Card, SendToTableButton, useEditable } from './CharacterSheet';
 import { FeatureDialog } from './SheetDialogs';
@@ -258,12 +259,40 @@ function FeatureCard({ pc, feature, onEdit }: { pc: PlayerCharacter; feature: Fe
       ) : (
         <p className="text-[12.5px] text-muted-foreground">No description. Edit to write one.</p>
       )}
+      {ordersOf(feature.name).length > 0 && <OrderPicker pc={pc} feature={feature} />}
       {long && (
         <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-1 self-start font-mono text-[10.5px] tracking-[0.08em] text-muted-foreground uppercase hover:text-foreground">
           <ChevronDownIcon className={cn('size-3.5 transition-transform', open && 'rotate-180')} /> {open ? 'Less' : 'More'}
         </button>
       )}
     </article>
+  );
+}
+
+/**
+ * A 2024 Divine or Primal Order's role, picked (or changed, or taken off) on
+ * the feature: its proficiencies and skill bonus come with it, with Undo.
+ */
+function OrderPicker({ pc, feature }: { pc: PlayerCharacter; feature: Feature }) {
+  const pick = (id: Parameters<typeof applyOrder>[2]) => {
+    const changes = applyOrder(pc, feature.name, id);
+    if (!changes) return;
+    const before = { traits: pc.traits, proficiencies: pc.proficiencies };
+    updateRecord('pcs', pc.id, changes);
+    toast(id ? `${feature.name}: ${ordersOf(feature.name).find((o) => o.id === id)?.name}` : `${feature.name} Cleared`, { action: { label: 'Undo', onClick: () => updateRecord('pcs', pc.id, before) } });
+  };
+  return (
+    <div role="group" aria-label={`${feature.name} role`} className="flex flex-wrap items-center gap-1">
+      <span className="mr-1 font-mono text-[10.5px] tracking-[0.08em] text-muted-foreground uppercase">Role</span>
+      {ordersOf(feature.name).map((o) => {
+        const on = feature.choice === o.name;
+        return (
+          <button key={o.id} type="button" aria-pressed={on} onClick={() => pick(on ? null : o.id)} className={cn('h-6 rounded-full border px-2 text-[11.5px] text-muted-foreground hover:text-foreground', on && 'border-primary bg-primary/10 font-medium text-foreground')}>
+            {o.name}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

@@ -13,6 +13,7 @@ import { updateRecord } from '@/lib/actions';
 import type { Trait } from '@/lib/compendium/classes';
 import { sameName, useItems, useSpells } from '@/lib/compendium';
 import { heldInvocations } from '@/lib/rulesets/warlock';
+import { expertiseOptions, masteryOptions, type OrderId } from '@/lib/rulesets/building';
 import { useCharacterRuleset } from '@/lib/rulesets/hooks';
 import { featsOffered, improvedScores, levelPlan, levelUp, stylesOffered, type FeatPick, type LevelChoices, type LevelTarget } from '@/lib/rulesets/levelUp';
 import { findByRuleset } from '@/lib/rulesets/lookup';
@@ -43,9 +44,13 @@ import { ArcanumStep, InvocationStep, PactBoonStep, TomeChoice, useCantripFacts,
  * the Epic Boon at 19, with feats picked from its feats (or named by hand). A
  * warlock picks Eldritch Invocations (and may swap one), a 2014 Pact Boon at
  * 3 and a Mystic Arcanum at 11, 13, 15 and 17 (LevelUpWarlock.tsx).
+ * A class's Expertise asks for the skills it doubles, a rise in the Weapon
+ * Mastery count for the new weapons, a 2024 Divine or Primal Order for the
+ * role (lib/rulesets/building.ts). Any pick can be left: the sheet takes it
+ * by hand later.
  */
-type Step = 'class' | 'hp' | 'subclass' | 'proficiencies' | 'features' | 'pact' | 'invocations' | 'arcanum' | 'asi' | 'spells' | 'review';
-const STEP_LABEL: Record<Step, string> = { class: 'Class', hp: 'Hit Points', subclass: 'Subclass', proficiencies: 'Proficiencies', features: 'Features', pact: 'Pact Boon', invocations: 'Invocations', arcanum: 'Mystic Arcanum', asi: 'Ability Scores', spells: 'Spells', review: 'Review' };
+type Step = 'class' | 'hp' | 'subclass' | 'proficiencies' | 'features' | 'expertise' | 'mastery' | 'pact' | 'invocations' | 'arcanum' | 'asi' | 'spells' | 'review';
+const STEP_LABEL: Record<Step, string> = { class: 'Class', hp: 'Hit Points', subclass: 'Subclass', proficiencies: 'Proficiencies', features: 'Features', expertise: 'Expertise', mastery: 'Weapon Mastery', pact: 'Pact Boon', invocations: 'Invocations', arcanum: 'Mystic Arcanum', asi: 'Ability Scores', spells: 'Spells', review: 'Review' };
 
 /** The level goes in a class they have, one of the SRD's they take up, or another class they name. */
 type Target = { kind: 'advance'; index: number } | { kind: 'join'; id: string } | { kind: 'other' };
@@ -106,6 +111,12 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
   const skillChoices = gives.skills.filter((k) => !pc.skills.includes(k));
   const proficiencies = joined ? rules.multiclass.addProficiencies(pc.proficiencies ?? '', joined).replace('One Musical Instrument', instrument.trim() || 'One Musical Instrument') : (pc.proficiencies ?? '');
   const addedProficiencies = proficiencies.slice((pc.proficiencies ?? '').trimEnd().length).trim();
+  // The class's picks (building.ts): Expertise, new weapons to master, a 2024 order.
+  const [expertise, setExpertise] = useState<string[]>([]);
+  const [masteries, setMasteries] = useState<string[]>([]);
+  const [order, setOrder] = useState<OrderId | null>(null);
+  const expertiseFrom = plan.expertise ? expertiseOptions({ ...pc, skills: skill ? [...pc.skills, skill] : pc.skills }, plan.expertise) : [];
+  const masteryFrom = plan.newMasteries ? masteryOptions(rules, { proficiencies }).filter((w) => !(pc.masteries ?? []).includes(w)) : [];
   const choices: LevelChoices = {
     hitDie,
     hp: hp.value,
@@ -122,6 +133,9 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
     arcanumSpell,
     skill,
     instrument,
+    expertise,
+    masteries,
+    order,
   };
   const result = levelUp(rules, pc, to, choices, { item: itemNamed, spellLevel });
   const next = target.kind === 'advance' ? classes.map((c, i) => (i === target.index ? { ...c, level: classLevel, hitDie } : c)) : [...classes, { ...entry, level: 1, hitDie }];
@@ -134,6 +148,8 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
     ...(getsSubclass ? (['subclass'] as Step[]) : []),
     ...(joined && (gives.proficiencies.length || skillChoices.length) ? (['proficiencies'] as Step[]) : []),
     'features',
+    ...(plan.expertise ? (['expertise'] as Step[]) : []),
+    ...(plan.newMasteries > 0 ? (['mastery'] as Step[]) : []),
     ...(getsBoon ? (['pact'] as Step[]) : []),
     ...(known > 0 ? (['invocations'] as Step[]) : []),
     ...(arcanum ? (['arcanum'] as Step[]) : []),
@@ -169,6 +185,9 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
     setBoon(null);
     setTome([]);
     setArcanumSpell(null);
+    setExpertise([]);
+    setMasteries([]);
+    setOrder(null);
   };
   const addAnother = () => {
     setChoosing(true);
@@ -394,6 +413,18 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
                   {h.trait.name} isn’t added: they have it from {h.from} already, and the two don’t add up.
                 </p>
               ))}
+              {plan.orders.length > 0 && !plan.orders.every((o) => skip.includes(o.feature)) && (
+                <section aria-label={plan.orders[0]!.feature} className="flex flex-col gap-1.5">
+                  <p className="text-[14px] text-muted-foreground">{plan.orders[0]!.feature}: pick a role (or leave it, and pick it on the feature later).</p>
+                  <div role="group" aria-label={`${plan.orders[0]!.feature} roles`} className="flex flex-wrap gap-1.5">
+                    {plan.orders.map((o) => (
+                      <Pick key={o.id} on={order === o.id} onClick={() => setOrder(order === o.id ? null : o.id)}>
+                        {o.name}
+                      </Pick>
+                    ))}
+                  </div>
+                </section>
+              )}
               {styleOptions.length > 0 && (
                 <section aria-label="Fighting Style feat" className="flex flex-col gap-1.5">
                   <p className="text-[14px] text-muted-foreground">A Fighting Style is a feat of that kind: pick one (or leave it, and add it on the sheet).</p>
@@ -411,6 +442,43 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
                   {gained.map((g) => g.trait.name).filter((n) => /^(Extra Attack|Channel Divinity)/.test(n)).join(', ')} takes the place of {(pc.traits ?? []).filter((f) => settled.replaced.includes(f.id)).map((f) => `the ${f.source}’s ${f.name}`).join(', ')}.
                 </p>
               )}
+            </div>
+          )}
+
+          {step === 'expertise' && plan.expertise && (
+            <div className="flex flex-col gap-4">
+              <p className="text-[14px] text-muted-foreground">
+                {plan.expertise.feature}: pick {plan.expertise.count === 1 ? 'one' : plan.expertise.count} of their proficiencies{plan.expertise.skills ? ` (${plan.expertise.skills.join(', ')})` : ''} to double the Proficiency Bonus for. Or leave it, and set it on the sheet’s skills later.
+              </p>
+              {expertiseFrom.length ? (
+                <div role="group" aria-label="Expertise picks" className="flex flex-wrap gap-1.5">
+                  {expertiseFrom.map((k) => (
+                    <Pick key={k} on={expertise.includes(k)} onClick={() => setExpertise(expertise.includes(k) ? expertise.filter((x) => x !== k) : [...expertise, k].slice(-plan.expertise!.count))}>
+                      {k}
+                    </Pick>
+                  ))}
+                </div>
+              ) : (
+                <p role="note" className="text-[13px] text-muted-foreground">No proficiency to pick from yet: add one on the sheet, then set its Expertise there.</p>
+              )}
+              <p className="font-mono text-[12.5px] text-muted-foreground">
+                {expertise.length} / {plan.expertise.count}
+              </p>
+            </div>
+          )}
+
+          {step === 'mastery' && (
+            <div className="flex flex-col gap-4">
+              <p className="text-[14px] text-muted-foreground">
+                Weapon Mastery: {plan.masteries.before} → {plan.masteries.after} kinds of weapon. Pick {plan.newMasteries === 1 ? 'one more' : `${plan.newMasteries} more`} they’re proficient with, or leave it for the sheet.
+              </p>
+              <div role="group" aria-label="Weapons to master" className="flex flex-wrap gap-1.5">
+                {masteryFrom.map((w) => (
+                  <Pick key={w} on={masteries.includes(w)} onClick={() => setMasteries(masteries.includes(w) ? masteries.filter((x) => x !== w) : [...masteries, w].slice(-plan.newMasteries))}>
+                    {w} · {rules.play.weaponMastery?.masteryOf(w)}
+                  </Pick>
+                ))}
+              </div>
             </div>
           )}
 
@@ -528,6 +596,9 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
               {asi && <Line label={asiMode === 'feat' ? (epic ? 'Epic Boon' : 'Feat') : 'Scores'}>{asiMode === 'feat' ? feat.name || 'Not named yet' : ABILITIES.filter((a) => scores[a] !== pc.abilities[a]).map((a) => `${ABILITY_NAME[a]} ${pc.abilities[a]} → ${scores[a]}`).join(', ') || 'None picked yet'}</Line>}
               {asi && asiMode === 'feat' && ABILITIES.some((a) => (result.changes.abilities ?? pc.abilities)[a] !== pc.abilities[a]) && <Line label="Scores">{ABILITIES.filter((a) => result.changes.abilities![a] !== pc.abilities[a]).map((a) => `${ABILITY_NAME[a]} ${pc.abilities[a]} → ${result.changes.abilities![a]}`).join(', ')}</Line>}
               {style && <Line label="Fighting Style">{featById(style)?.name}</Line>}
+              {order && <Line label={plan.orders[0]?.feature ?? 'Order'}>{plan.orders.find((o) => o.id === order)?.name}</Line>}
+              {plan.expertise && <Line label="Expertise">{expertise.join(', ') || 'None picked (set it on the sheet)'}</Line>}
+              {plan.newMasteries > 0 && <Line label="Weapon Mastery">{masteries.join(', ') || 'None picked (set it on the sheet)'}</Line>}
               {result.changes.ac !== undefined && result.changes.ac !== pc.ac && (
                 <Line label="Armor Class">
                   {pc.ac} → {result.changes.ac}

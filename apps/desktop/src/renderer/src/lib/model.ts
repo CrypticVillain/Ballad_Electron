@@ -402,8 +402,14 @@ export type Feature = {
   action?: 'action' | 'bonus' | 'reaction' | 'passive';
   /** A spell it casts without a slot (Mystic Arcanum's, an invocation's, Favored Enemy's Hunter's Mark), at its own level, spending a use if it has them. */
   spell?: string;
-  /** What was picked for it: the cantrip an invocation improves (Agonizing Blast's Eldritch Blast). */
+  /** What was picked for it: the cantrip an invocation improves (Agonizing Blast's Eldritch Blast), a 2024 cleric's Divine Order (Thaumaturge). */
   choice?: string;
+  /**
+   * A bonus it adds to ability checks with some skills (lib/tabletop skillBonus):
+   * an ability's modifier (at least `min`) and/or a flat number. Thaumaturge:
+   * Wisdom (minimum +1) to Arcana and Religion. Gone with the feature.
+   */
+  skillBonus?: { skills: string[]; ability?: Ability; min?: number; flat?: number };
 };
 
 export const COINS = ['cp', 'sp', 'ep', 'gp', 'pp'] as const;

@@ -70,10 +70,25 @@ export function saveBonus(pc: Pick<PlayerCharacter, 'abilities' | 'saves' | 'lev
   return modifier(pc.abilities[ability]) + (pc.saves.includes(ability) ? proficiencyBonus(pc.level) : 0);
 }
 
-export function skillBonus(pc: Pick<PlayerCharacter, 'abilities' | 'skills' | 'expertise' | 'level'>, skill: string): number {
+export function skillBonus(pc: Pick<PlayerCharacter, 'abilities' | 'skills' | 'expertise' | 'level'> & { traits?: Feature[] }, skill: string): number {
   const ability = SKILLS.find((s) => s.name === skill)?.ability ?? 'str';
-  const prof = pc.expertise.includes(skill) ? 2 : pc.skills.includes(skill) ? 1 : 0;
-  return modifier(pc.abilities[ability]) + prof * proficiencyBonus(pc.level);
+  const prof = (pc.expertise ?? []).includes(skill) ? 2 : (pc.skills ?? []).includes(skill) ? 1 : 0;
+  return modifier(pc.abilities[ability]) + prof * proficiencyBonus(pc.level) + featureSkillBonus(pc, skill).total;
+}
+
+/**
+ * What features add to a skill's checks (Feature.skillBonus: a 2024
+ * Thaumaturge's Wisdom to Arcana and Religion), in all and one by one.
+ */
+export function featureSkillBonus(pc: Pick<PlayerCharacter, 'abilities'> & { traits?: Feature[] }, skill: string): { total: number; from: { name: string; bonus: number }[] } {
+  const from = (pc.traits ?? [])
+    .filter((f) => f.skillBonus?.skills.some((s) => s.toLowerCase() === skill.toLowerCase()))
+    .map((f) => {
+      const b = f.skillBonus!;
+      const mod = b.ability ? Math.max(b.min ?? -99, modifier(pc.abilities[b.ability])) : 0;
+      return { name: f.name, bonus: mod + (b.flat ?? 0) };
+    });
+  return { total: from.reduce((sum, f) => sum + f.bonus, 0), from };
 }
 
 export const initiative = (pc: Pick<PlayerCharacter, 'abilities' | 'initiativeBonus'>) => modifier(pc.abilities.dex) + pc.initiativeBonus;

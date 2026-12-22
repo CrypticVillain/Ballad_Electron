@@ -17,7 +17,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { restore, trash, updateRecord } from '@/lib/actions';
-import { natural, ABILITY_NAME, ATTUNEMENT_SLOTS, carriedWeight, COIN_NAME, coinsInGold, damage, heal, initiative, modifier, passivePerception, saveBonus, signed, SKILLS, skillBonus, spellAttack, spellSaveDc } from '@/lib/tabletop';
+import { natural, ABILITY_NAME, ATTUNEMENT_SLOTS, carriedWeight, COIN_NAME, coinsInGold, damage, featureSkillBonus, heal, initiative, modifier, passivePerception, saveBonus, signed, SKILLS, skillBonus, spellAttack, spellSaveDc } from '@/lib/tabletop';
+import { hasThievesTools, THIEVES_TOOLS } from '@/lib/rulesets/building';
 import { ABILITIES, COINS, type Ability, type Coin, type Item, type PlayerCharacter, type World } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { CharacterPlate } from './CharacterPlate';
@@ -908,9 +909,15 @@ export function SavesCard({ pc }: { pc: PlayerCharacter }) {
   );
 }
 
-/** The eighteen skills: none / proficient / expertise, click a bonus to roll it. */
+/**
+ * The eighteen skills: none / proficient / expertise, click a bonus to roll
+ * it; what a feature adds (Thaumaturge) is in the bonus, and named on hover.
+ * Thieves' tools, when they're proficient, for a 2014 rogue's Expertise.
+ */
 export function SkillsCard({ pc }: { pc: PlayerCharacter }) {
   const set = (changes: Partial<PlayerCharacter>) => updateRecord('pcs', pc.id, changes);
+  const rules = useCharacterRuleset(pc);
+  const tools = hasThievesTools(pc);
   return (
     <Card title="Skills" meta="◉ Proficient · ● Expertise">
       <ul className="flex flex-col">
@@ -929,12 +936,27 @@ export function SkillsCard({ pc }: { pc: PlayerCharacter }) {
                   })
                 }
               />
-              <span className="flex-1 text-[13px]">{skill.name}</span>
+              <span className="flex-1 text-[13px]">
+                {skill.name}
+                {featureSkillBonus(pc, skill.name).from.map((f) => (
+                  <span key={f.name} title={`${signed(f.bonus)} from ${f.name}`} className="ml-1.5 font-mono text-[10px] text-primary">
+                    {signed(f.bonus)} {f.name}
+                  </span>
+                ))}
+              </span>
               <span className="w-7 font-mono text-[10px] text-muted-foreground uppercase">{skill.ability}</span>
               <RollValue bonus={skillBonus(pc, skill.name)} label={skill.name} card={(o) => skillCard(pc, skill.name, o)} />
             </li>
           );
         })}
+        {(tools || pc.expertise.includes(THIEVES_TOOLS)) && (
+          <li className="flex items-center gap-2.5 border-t border-border/60 py-1">
+            <ProfToggle level={pc.expertise.includes(THIEVES_TOOLS) ? 2 : 1} max={2} label="Thieves' Tools expertise" onChange={(l) => set({ expertise: l === 2 ? [...new Set([...pc.expertise, THIEVES_TOOLS])] : pc.expertise.filter((s) => s !== THIEVES_TOOLS) })} />
+            <span className="flex-1 text-[13px]">{THIEVES_TOOLS}</span>
+            <span className="w-7 font-mono text-[10px] text-muted-foreground uppercase">tool</span>
+            <span className="font-mono text-[12px] text-muted-foreground">{signed(rules.proficiencyBonus(pc.level) * (pc.expertise.includes(THIEVES_TOOLS) ? 2 : 1))} + ability</span>
+          </li>
+        )}
       </ul>
     </Card>
   );

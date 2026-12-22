@@ -1,7 +1,9 @@
 import { mergeFeatures, type CharacterClass, type Trait } from '@/lib/compendium/classes';
-import { classesOf, isMulticlass } from '@/lib/multiclass';
+import { classesOf, isMulticlass, withClasses } from '@/lib/multiclass';
 import { newId, type Ability, type ClassEntry, type Feature, type ItemInfo, type PlayerCharacter } from '@/lib/model';
 import { actionKind, averageLevelHp, improve, modifier, usesFromText } from '@/lib/tabletop';
+import { applyOrder, expertiseAt, masteryOptions, ordersOf, withExpertise, withMasteries, type OrderId } from './building';
+import { masteryCount } from './mastery';
 import { featureHp, sheetArmorClass, withFeatureIncreases } from './sheet';
 import { featAllowed, featById, FEATS_2024, originLevelUp, takeFeat, type Feat2024, type FeatChoices } from './srd52/origins';
 import type { Ruleset } from './types';
@@ -20,7 +22,10 @@ import { arcanumGained, arcanumLevel, invocationFeature, invocationsKnown, PACT_
  * the 2024 rules what the character's species brings at the level
  * (originLevelUp: later traits, lineage spells, Alert growing). Scores a
  * feature takes past 20 (Primal Champion) stay, and Armor Class follows the
- * scores and features (Unarmored Defense).
+ * scores and features (Unarmored Defense): by the change they make, so an
+ * Armor Class set by hand keeps its difference. The class's picks
+ * (building.ts): Expertise, new weapons to master when the count rises, a
+ * 2024 Divine or Primal Order; each can be left for the sheet.
  */
 
 /** Ability score improvement levels for a class of the table's own. */
@@ -53,6 +58,12 @@ export type LevelChoices = {
   arcanumSpell?: string | null;
   skill?: string | null;
   instrument?: string;
+  /** Expertise picked (skills, or "Thieves' Tools" where allowed), for the level's Expertise feature. */
+  expertise?: string[];
+  /** 2024: weapons to master, for the Weapon Mastery count's rise. */
+  masteries?: string[];
+  /** 2024: a Divine or Primal Order, for the feature gained. */
+  order?: OrderId | null;
 };
 
 /** Everything that follows from where the level goes (and whether the subclass taken is the SRD's). */
@@ -79,6 +90,10 @@ export function levelPlan(rules: Ruleset, pc: PlayerCharacter, target: LevelTarg
   const warlock = cls?.id === 'warlock';
   // 2024: a Fighting Style feature is a Fighting Style feat to pick.
   const styles = rules.feats.some((f) => f.category === 'Fighting Style') ? settled.gained.filter((g) => /^(Additional )?Fighting Style$/.test(g.trait.name)).length : 0;
+  // The class's picks: Expertise, more weapons to master, an order.
+  const next = target.kind === 'advance' ? classes.map((c, i) => (i === target.index ? { ...c, level: classLevel } : c)) : [...classes, { ...entry, level: 1 }];
+  const masteries = { before: masteryCount(rules, pc), after: masteryCount(rules, withClasses(next)) };
+  const orders = settled.gained.flatMap((g) => ordersOf(g.trait.name));
   return {
     classes,
     multi,
@@ -101,6 +116,10 @@ export function levelPlan(rules: Ruleset, pc: PlayerCharacter, target: LevelTarg
     arcanum: warlock ? arcanumGained(classLevel) : null,
     invocationsKnown: warlock ? invocationsKnown(rules, classLevel) : 0,
     getsBoon: warlock && classLevel === 3 && rules.pactBoons.length > 0 && !(pc.traits ?? []).some((f) => f.source === PACT_BOON_SOURCE),
+    expertise: expertiseAt(rules, cls, classLevel),
+    masteries,
+    newMasteries: masteries.after > masteries.before ? Math.max(0, masteries.after - (pc.masteries ?? []).length) : 0,
+    orders,
   };
 }
 
@@ -228,11 +247,16 @@ export function levelUp(
     if (item && sheet.abilities !== abilities) sheet = { ...sheet, ac: sheet.ac + sheetArmorClass(sheet, item) - sheetArmorClass({ ...sheet, abilities }, item) };
   }
   if (taking.length) sheet = { ...sheet, traits: rules.refreshFeatures(sheet.traits ?? [], next, sheet.abilities) };
+  // The class's picks: Expertise, weapons mastered, an order (each only if picked).
+  if (choices.expertise?.length) sheet = { ...sheet, expertise: withExpertise(sheet, plan.expertise, choices.expertise) };
+  if (choices.masteries?.length) sheet = { ...sheet, masteries: withMasteries(rules, sheet.masteries, choices.masteries.filter((w) => masteryOptions(rules, sheet).includes(w)), plan.masteries.after) };
+  const order = choices.order ? plan.orders.find((o) => o.id === choices.order) : undefined;
+  if (order) sheet = { ...sheet, ...applyOrder(sheet, order.feature, order.id) };
   // Hit points features add (Dwarven Toughness, Draconic Resilience).
   const extra = featureHp(sheet) - featureHp(pc);
   if (extra) sheet = { ...sheet, hp: { ...sheet.hp, max: sheet.hp.max + extra, current: sheet.hp.current + extra } };
 
-  const keys = new Set([...Object.keys(changes), 'ac', ...(sheet.hp !== hp ? ['hp'] : []), ...(sheet.traits !== changes.traits ? ['traits'] : []), ...(sheet.spells !== changes.spells ? ['spells'] : []), ...(sheet.abilities !== scores ? ['abilities'] : []), ...(sheet.initiativeBonus !== pc.initiativeBonus ? ['initiativeBonus'] : []), ...(sheet.skills !== pc.skills ? ['skills'] : []), ...(sheet.proficiencies !== pc.proficiencies ? ['proficiencies'] : []), ...(sheet.attacks !== pc.attacks ? ['attacks'] : []), ...(sheet.spellcasting !== pc.spellcasting ? ['spellcasting'] : [])]);
+  const keys = new Set([...Object.keys(changes), 'ac', ...(sheet.hp !== hp ? ['hp'] : []), ...(sheet.traits !== changes.traits ? ['traits'] : []), ...(sheet.spells !== changes.spells ? ['spells'] : []), ...(sheet.abilities !== scores ? ['abilities'] : []), ...(sheet.initiativeBonus !== pc.initiativeBonus ? ['initiativeBonus'] : []), ...(sheet.skills !== pc.skills ? ['skills'] : []), ...(sheet.proficiencies !== pc.proficiencies ? ['proficiencies'] : []), ...(sheet.attacks !== pc.attacks ? ['attacks'] : []), ...(sheet.spellcasting !== pc.spellcasting ? ['spellcasting'] : []), ...(sheet.expertise !== pc.expertise ? ['expertise'] : []), ...(sheet.masteries !== pc.masteries ? ['masteries'] : [])]);
   const out = Object.fromEntries([...keys].map((k) => [k, sheet[k as keyof PlayerCharacter]])) as Partial<PlayerCharacter>;
   const newTraits = (out.traits ?? pc.traits ?? []).filter((t) => !(pc.traits ?? []).some((x) => x.id === t.id));
   return { changes: out, hpGain: sheet.hp.max - pc.hp.max, added: newTraits };

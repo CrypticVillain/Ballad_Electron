@@ -5,7 +5,7 @@ import { castDice, cardRoll, d20Expression, damageRolls, itemHealing, parseActio
 import { rulesetOf, type D20Test, type Ruleset } from '@/lib/rulesets';
 import { adjustRoll, combineEdges, type Afflicted } from '@/lib/rulesets/conditions';
 import { attackMastery, withoutModifier, type AttackMastery } from '@/lib/rulesets/mastery';
-import { pactRestored, shadowArmorAc, spellBoost } from '@/lib/rulesets/warlock';
+import { mageArmorAc, pactRestored, shadowArmorAc, spellBoost } from '@/lib/rulesets/warlock';
 import { classesOf } from '@/lib/multiclass';
 
 /**
@@ -197,6 +197,12 @@ export function spellCard(sheet: PlayerCharacter, name: string, info: SpellInfo 
   if (info.duration) facts.push({ label: 'Duration', value: `${info.concentration ? 'Concentration, ' : ''}${info.duration}` });
   const subtitle = `${level === 0 ? `${pc.name} · Cantrip` : `${pc.name} · ${ord(level)}-level ${info.school}${cast > level ? ` · cast at ${ord(cast)} level` : ''}`}${how.free ? ` · ${how.free}` : ''}`;
   const dc = spellSaveDc(pc);
+  // Mage Armor cast with a slot (Armor of Shadows' is featureSpellCard's): their Armor Class up to 13 + Dex, unarmored.
+  const armored = !how.free && (slot > 0 || how.pact) && info.name.toLowerCase() === 'mage armor' ? mageArmorAc(pc) : null;
+  if (armored) {
+    facts.push({ label: 'Armor Class', value: `${pc.ac} → ${armored} (on yourself)` });
+    changes.ac = armored;
+  }
   return {
     card: {
       kind: 'spell',

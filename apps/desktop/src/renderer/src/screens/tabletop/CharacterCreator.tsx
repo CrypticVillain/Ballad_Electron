@@ -33,12 +33,15 @@ import {
   type FeatChoices,
   type OriginPicks,
 } from '@/lib/rulesets/srd52/origins';
-import { ABILITY_NAME, modifier, POINT_BUY, POINT_BUY_BUDGET, pointBuyCost, roll, signed, SKILLS, STANDARD_ARRAY } from '@/lib/tabletop';
+import { ABILITY_NAME, averageLevelHp, modifier, POINT_BUY, POINT_BUY_BUDGET, pointBuyCost, roll, signed, SKILLS, STANDARD_ARRAY } from '@/lib/tabletop';
 import { useWorld } from '@/lib/hooks';
 import { useVault } from '@/stores/vault';
 import { bringCharacter } from '@/tabletop/members/actions';
 import { campaignOptions, useCampaigns } from '@/tabletop/members/campaigns';
-import { ABILITIES, type Abilities, type Ability, type ItemInfo } from '@/lib/model';
+import { ABILITIES, type Abilities, type Ability, type ItemInfo, type PlayerCharacter } from '@/lib/model';
+import { buildCharacterAt, buildSteps, expertiseAt, expertiseOptions, masteryOptions, orderCantrips, ordersAt, THIEVES_TOOLS, type BuildPicks, type LevelPicks } from '@/lib/rulesets/building';
+import { featsOffered, improvedScores, levelPlan, stylesOffered } from '@/lib/rulesets/levelUp';
+import { masteryCount } from '@/lib/rulesets/mastery';
 import { cn } from '@/lib/utils';
 import { NameSuggest } from '@/names/NameSuggest';
 
@@ -58,9 +61,17 @@ import { NameSuggest } from '@/names/NameSuggest';
  * (its three ability increases, Origin feat, skills and tool), then the
  * species (lineage, size, languages; a human's Versatile feat), and the
  * equipment step adds the background's package A or its gold.
+ *
+ * Class Choices (after the scores, when the class asks for any): a 2024
+ * cleric's or druid's order, Expertise, Weapon Mastery, and for a character
+ * made past 1st level each level's hit points (the average, or a roll typed
+ * in), subclass, Fighting Style, and ability score improvement or feat (2024:
+ * those they qualify for; an Epic Boon at 19). The sheet is made at level 1
+ * and taken up a level at a time by Level Up's own logic
+ * (lib/rulesets/building.ts). Every pick can be left for the sheet.
  */
-type Step = Ruleset['creation']['steps'][number];
-const STEP_LABEL: Record<Step, string> = { basics: 'Name', species: 'Species', class: 'Class', background: 'Background', abilities: 'Ability Scores', equipment: 'Equipment', spells: 'Spells', review: 'Review' };
+type Step = Ruleset['creation']['steps'][number] | 'choices';
+const STEP_LABEL: Record<Step, string> = { basics: 'Name', species: 'Species', class: 'Class', background: 'Background', abilities: 'Ability Scores', choices: 'Class Choices', equipment: 'Equipment', spells: 'Spells', review: 'Review' };
 
 export function CharacterCreator() {
   const navigate = useNavigate();
@@ -75,14 +86,19 @@ export function CharacterCreator() {
   const set = (changes: Partial<Draft>) => setDraft((d) => ({ ...d, ...changes }));
   const cls = rules.creation.draftClass(draft);
   const casts = rules.spellCounts(cls, draft.level, rules.creation.finalScores(draft)).maxLevel > 0 || rules.spellCounts(cls, draft.level, rules.creation.finalScores(draft)).cantrips > 0;
-  const steps: Step[] = rules.creation.steps.filter((s) => s !== 'spells' || casts);
+  // Class Choices: after the scores, when there's something to pick.
+  const choosing = draft.level > 1 || Boolean(cls && (ordersAt(rules, cls, 1).length || expertiseAt(rules, cls, 1) || masteryCount(rules, { className: cls.name, classId: cls.id, level: draft.level })));
+  const steps: Step[] = rules.creation.steps.filter((s) => s !== 'spells' || casts).flatMap((s): Step[] => (s === 'abilities' && choosing ? ['abilities', 'choices'] : [s]));
   const [step, setStep] = useState<Step>('basics');
   const at = Math.max(0, steps.indexOf(step));
   // Gear by the rules' own version of each item (the SRD 5.2's Shield and Longbow under the 2024 rules).
   const itemNamed = (name: string) => findByRuleset(items, name, rules);
+  const allSpells = useSpells();
+  const spellLevel = (name: string) => allSpells.find((sp) => sameName(sp.name, name))?.level ?? 1;
+  const build = (d: Draft) => buildCharacterAt(rules, d, itemNamed, spellLevel);
 
   const finish = (skipped: boolean) => {
-    const pc = createMyCharacter({ ...rules.creation.buildCharacter(draft, itemNamed), ruleset: rules.id });
+    const pc = createMyCharacter({ ...build(draft), ruleset: rules.id });
     // Made for a campaign another account runs (one you've joined): into its party.
     if (pc.worldId && !useVault.getState().vault.worlds[pc.worldId]) bringCharacter(pc, pc.worldId);
     toast(skipped ? 'Character Made' : `${pc.name || 'Your Character'} Is Ready`, { description: skipped ? 'Fill in the rest on the sheet.' : `Level ${pc.level} ${pc.species} ${pc.className}`.replace(/\s+/g, ' ') });
@@ -128,9 +144,10 @@ export function CharacterCreator() {
               {step === 'class' && <ClassStep draft={draft} set={set} rules={rules} />}
               {step === 'background' && (rules.creation.abilityBonuses === 'background' ? <BackgroundStep2024 draft={draft} set={set} rules={rules} /> : <BackgroundStep draft={draft} set={set} rules={rules} />)}
               {step === 'abilities' && <AbilitiesStep draft={draft} set={set} rules={rules} />}
+              {step === 'choices' && <ChoicesStep draft={draft} set={set} rules={rules} itemNamed={itemNamed} spellLevel={spellLevel} />}
               {step === 'equipment' && <EquipmentStep draft={draft} set={set} rules={rules} itemNamed={itemNamed} />}
               {step === 'spells' && cls && <SpellsStep draft={draft} set={set} rules={rules} cls={cls} />}
-              {step === 'review' && <Review draft={draft} rules={rules} itemNamed={itemNamed} />}
+              {step === 'review' && <Review draft={draft} rules={rules} build={build} />}
             </div>
           </div>
           <footer className="flex items-center gap-2 border-t px-8 py-3">
@@ -151,7 +168,7 @@ export function CharacterCreator() {
             )}
           </footer>
         </div>
-        <Preview draft={draft} rules={rules} itemNamed={itemNamed} />
+        <Preview draft={draft} rules={rules} build={build} />
       </div>
     </main>
   );
@@ -211,7 +228,7 @@ function Basics({ draft, set, rules, own, setOwn }: StepProps & { own: RulesetId
           <SelectField label="Alignment" variant="inline" value={originOf(draft).alignment} onChange={(alignment) => setOrigin(draft, set, { alignment })} options={[{ value: '', label: 'None (Optional)' }, ...ALIGNMENTS.map((a) => ({ value: a, label: a }))]} className="text-[14px] data-[size=default]:h-auto" />
         </Box>
       )}
-      {draft.level > 1 && <p className="text-[13px] text-muted-foreground">Starting past 1st level: hit points are taken as the average for each level after the first, and every feature up to level {draft.level} is added. Ability score improvements are yours to add on the sheet.</p>}
+      {draft.level > 1 && <p className="text-[13px] text-muted-foreground">Starting past 1st level: the character is made at 1st level and leveled up to {draft.level} as Level Up would. Class Choices asks for each level’s hit points, subclass and ability score improvements; anything left is yours to fill in on the sheet.</p>}
     </>
   );
 }
@@ -282,12 +299,12 @@ function ClassStep({ draft, set, rules }: StepProps) {
       <Heading title="Class">What they do best: how much they can take (the hit die), what they’re trained in, and the features they gain as they level.</Heading>
       <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-3">
         {rules.classes.map((c) => (
-          <Choice key={c.id} on={draft.classId === c.id} onClick={() => set({ classId: c.id, classSkills: [], equipment: [], spells: [] })} title={c.name} meta={`d${c.hitDie}`}>
+          <Choice key={c.id} on={draft.classId === c.id} onClick={() => set({ classId: c.id, classSkills: [], equipment: [], spells: [], build: undefined })} title={c.name} meta={`d${c.hitDie}`}>
             {ABILITY_NAME[rules.primaryAbility[c.id] ?? c.saves[0]!]} · saves {c.saves.map((a) => a.toUpperCase()).join(', ')}
             {c.spellcasting && ' · spells'}
           </Choice>
         ))}
-        <Choice on={!draft.classId && Boolean(draft.customClass)} onClick={() => set({ classId: null, classSkills: [], equipment: [], spells: [] })} title="Something Else" meta="Custom">
+        <Choice on={!draft.classId && Boolean(draft.customClass)} onClick={() => set({ classId: null, classSkills: [], equipment: [], spells: [], build: undefined })} title="Something Else" meta="Custom">
           Type it in; set its saves and features on the sheet.
         </Choice>
       </div>
@@ -752,6 +769,178 @@ function AbilitiesStep({ draft, set, rules }: StepProps) {
   );
 }
 
+/**
+ * Class Choices: the picks the class asks for as it's built, each one
+ * optional. A 2024 order; the weapons to master; for each level, its hit
+ * points, subclass, Fighting Style, Expertise and ability score improvement
+ * or feat (lib/rulesets/building.ts makes the sheet from them).
+ */
+function ChoicesStep({ draft, set, rules, itemNamed, spellLevel }: StepProps & { itemNamed: (name: string) => ItemInfo | undefined; spellLevel: (name: string) => number }) {
+  const cls = rules.creation.draftClass(draft);
+  const steps = useMemo(() => buildSteps(rules, draft, itemNamed, spellLevel), [rules, draft, itemNamed, spellLevel]);
+  const last = steps[steps.length - 1]!;
+  const picks: BuildPicks = draft.build ?? {};
+  const setBuild = (changes: Partial<BuildPicks>) => set({ build: { ...picks, ...changes } });
+  const setLevel = (level: number, changes: Partial<LevelPicks>) => setBuild({ levels: { ...picks.levels, [level]: { ...picks.levels?.[level], ...changes } } });
+  const orders = ordersAt(rules, cls, 1);
+  const count = masteryCount(rules, last);
+  const masteryFrom = masteryOptions(rules, last);
+  const masteries = (picks.masteries ?? []).filter((w) => masteryFrom.includes(w));
+  const first = expertiseAt(rules, cls, 1);
+  // Level 1's Expertise picks from the sheet before them (without the picks themselves).
+  const firstFrom = first ? expertiseOptions({ ...steps[0]!, expertise: [] }, first) : [];
+  return (
+    <>
+      <Heading title="Class Choices">What the class asks you to pick as it grows. Every one can be left: the sheet takes it by hand later, or just read the feature’s words.</Heading>
+      {orders.length > 0 && (
+        <section data-slot="card" className="flex flex-col gap-2 rounded-2xl border px-5 py-4">
+          <Row label={orders[0]!.feature}>
+            {orders.map((o) => (
+              <Chip key={o.id} on={picks.order === o.id} onClick={() => setBuild({ order: picks.order === o.id ? null : o.id })}>
+                {o.name}
+              </Chip>
+            ))}
+          </Row>
+          <p className="text-[12.5px] text-muted-foreground">{orders.map((o) => `${o.name}: ${o.proficiencies ? `${o.proficiencies} training` : `one more cantrip, and Wisdom (at least +1) to ${o.skillBonus?.skills.join(' and ')} checks`}.`).join(' ')}</p>
+        </section>
+      )}
+      {count > 0 && (
+        <section data-slot="card" className="flex flex-col gap-2 rounded-2xl border px-5 py-4">
+          <Row label={`Weapon Mastery · ${masteries.length} / ${count}`}>
+            {masteryFrom.map((w) => (
+              <Chip key={w} on={masteries.includes(w)} dim={!masteries.includes(w) && masteries.length >= count} onClick={() => setBuild({ masteries: masteries.includes(w) ? masteries.filter((x) => x !== w) : masteries.length < count ? [...masteries, w] : masteries })}>
+                {w} <span className="text-muted-foreground">{rules.play.weaponMastery?.masteryOf(w)}</span>
+              </Chip>
+            ))}
+          </Row>
+          <p className="text-[12.5px] text-muted-foreground">Weapons they’re proficient with. One can be swapped after each Long Rest, on the sheet.</p>
+        </section>
+      )}
+      {first && (
+        <ExpertisePicks title={`Level 1 · ${first.feature}`} from={firstFrom} count={first.count} picked={picks.levels?.[1]?.expertise ?? []} onChange={(expertise) => setLevel(1, { expertise })} />
+      )}
+      {steps.slice(1).map((_, i) => {
+        const level = i + 2;
+        const pc = steps[i]!;
+        const pick = picks.levels?.[level] ?? {};
+        const plan = levelPlan(rules, pc, { kind: 'advance', index: 0 }, pick.subclass?.srd ?? true);
+        const hitDie = plan.entry.hitDie ?? plan.cls?.hitDie ?? 8;
+        const mode = plan.epic ? 'feat' : (pick.asi?.mode ?? 'two');
+        const feats = plan.asi && mode === 'feat' ? featsOffered(rules, pc, level, plan.epic) : [];
+        const feat = pick.asi?.feat;
+        const featRules = feats.find((f) => f.id === feat?.id);
+        const styles = plan.styles ? stylesOffered(rules, pc) : [];
+        const expFrom = plan.expertise ? expertiseOptions(pc, plan.expertise) : [];
+        const setAsi = (changes: Partial<NonNullable<LevelPicks['asi']>>) => setLevel(level, { asi: { mode, ...pick.asi, ...changes } });
+        return (
+          <section key={level} data-slot="card" aria-label={`Level ${level}`} className="flex flex-col gap-3 rounded-2xl border px-5 py-4">
+            <header className="flex items-baseline justify-between gap-2">
+              <span className="font-display text-[20px] leading-none font-black uppercase">Level {level}</span>
+              <span className="font-mono text-[11px] text-muted-foreground">{plan.settled.gained.map((g) => g.trait.name).join(', ') || 'No new features'}</span>
+            </header>
+            <div className="flex flex-wrap items-center gap-2">
+              <Label>Hit Points</Label>
+              <Chip on={!pick.roll} onClick={() => setLevel(level, { roll: undefined })}>
+                Average {averageLevelHp(hitDie, pc.abilities.con)}
+              </Chip>
+              <label className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
+                Or the d{hitDie} rolled
+                <input aria-label={`Level ${level} hit die roll`} inputMode="numeric" value={pick.roll ?? ''} placeholder="—" onChange={(e) => { const n = Number(e.target.value.replace(/\D/g, '')); setLevel(level, { roll: n ? Math.min(hitDie, n) : undefined }); }} className="w-10 rounded-md border px-1.5 py-0.5 text-center text-[13px] text-foreground outline-none focus:border-primary" />
+                {signed(modifier(pc.abilities.con))}
+              </label>
+            </div>
+            {plan.getsSubclass && plan.cls?.subclass && (
+              <Row label="Subclass">
+                <Chip on={pick.subclass?.srd !== false} onClick={() => setLevel(level, { subclass: { srd: true, name: plan.cls!.subclass!.name } })}>
+                  {plan.cls.subclass.name}
+                </Chip>
+                <Chip on={pick.subclass?.srd === false} onClick={() => setLevel(level, { subclass: { srd: false, name: pick.subclass?.srd === false ? pick.subclass.name : '' } })}>
+                  Another (Add Its Features On The Sheet)
+                </Chip>
+                {pick.subclass?.srd === false && <input aria-label={`Level ${level} subclass`} value={pick.subclass.name} placeholder="Name it" onChange={(e) => setLevel(level, { subclass: { srd: false, name: e.target.value } })} className="rounded-md border px-2 py-0.5 text-[13px] outline-none focus:border-primary" />}
+              </Row>
+            )}
+            {styles.length > 0 && (
+              <Row label="Fighting Style: A Feat">
+                {styles.map((f) => {
+                  const on = pick.styles?.[0]?.id === f.id;
+                  return (
+                    <Chip key={f.id} on={on} onClick={() => setLevel(level, { styles: on ? [] : [{ id: f.id, name: f.name, text: '' }] })}>
+                      {f.name}
+                    </Chip>
+                  );
+                })}
+              </Row>
+            )}
+            {plan.expertise && <ExpertisePicks title={plan.expertise.feature} from={expFrom} count={plan.expertise.count} picked={pick.expertise ?? []} onChange={(expertise) => setLevel(level, { expertise })} />}
+            {plan.asi && (
+              <div className="flex flex-col gap-2">
+                {!plan.epic && (
+                  <Row label="Ability Score Improvement">
+                    <Chip on={mode === 'two'} onClick={() => setAsi({ mode: 'two', picks: [] })}>
+                      +1 And +1
+                    </Chip>
+                    <Chip on={mode === 'one'} onClick={() => setAsi({ mode: 'one', picks: [] })}>
+                      +2 To One
+                    </Chip>
+                    <Chip on={mode === 'feat'} onClick={() => setAsi({ mode: 'feat' })}>
+                      A Feat Instead
+                    </Chip>
+                  </Row>
+                )}
+                {mode === 'feat' ? (
+                  <>
+                    {feats.length > 0 && (
+                      <Row label={plan.epic ? 'Epic Boon Or Feat' : 'Feats They Qualify For'}>
+                        {feats.map((f) => (
+                          <Chip key={f.id} on={feat?.id === f.id} onClick={() => setAsi({ feat: feat?.id === f.id ? undefined : { id: f.id, name: f.name, text: f.text, choices: {} } })}>
+                            {f.name}
+                          </Chip>
+                        ))}
+                      </Row>
+                    )}
+                    {featRules && <FeatPicks feat={featRules} title={plan.epic && featRules.category === 'Epic Boon' ? 'Epic Boon' : 'Feat'} choices={feat?.choices ?? {}} scores={pc.abilities} onChange={(c) => setAsi({ feat: { ...feat!, choices: { ...feat?.choices, ...c } } })} sources={rules.sources} />}
+                    {!feats.length && <input aria-label={`Level ${level} feat`} value={feat?.name ?? ''} placeholder="Name a feat (add what it does on the sheet)" onChange={(e) => setAsi({ feat: { name: e.target.value, text: '' } })} className="rounded-lg border px-3 py-1.5 text-[13.5px] outline-none focus:border-primary" />}
+                  </>
+                ) : (
+                  <Row label={mode === 'one' ? 'Pick One' : 'Pick Two'}>
+                    {ABILITIES.map((a) => {
+                      const on = (pick.asi?.picks ?? []).includes(a);
+                      const after = improvedScores(pc, mode, pick.asi?.picks ?? [])[a];
+                      return (
+                        <Chip key={a} on={on} dim={pc.abilities[a] >= 20} onClick={() => pc.abilities[a] < 20 && setAsi({ picks: on ? (pick.asi?.picks ?? []).filter((x) => x !== a) : [...(pick.asi?.picks ?? []), a].slice(mode === 'one' ? -1 : -2) })}>
+                          {ABILITY_NAME[a]} <span className="text-muted-foreground">{on ? `${pc.abilities[a]} → ${after}` : pc.abilities[a]}</span>
+                        </Chip>
+                      );
+                    })}
+                  </Row>
+                )}
+              </div>
+            )}
+          </section>
+        );
+      })}
+    </>
+  );
+}
+
+/** Expertise: up to `count` of what they're proficient in. */
+function ExpertisePicks({ title, from, count, picked, onChange }: { title: string; from: string[]; count: number; picked: string[]; onChange: (picked: string[]) => void }) {
+  const on = picked.filter((p) => from.includes(p));
+  return (
+    <section aria-label={`${title} picks`} className="flex flex-col gap-1">
+      <Row label={`${title}${title.endsWith('Expertise') ? '' : ': Expertise'} · ${on.length} / ${count}`}>
+        {from.map((k) => (
+          <Chip key={k} on={on.includes(k)} onClick={() => onChange(on.includes(k) ? on.filter((x) => x !== k) : [...on, k].slice(-count))}>
+            {k}
+          </Chip>
+        ))}
+      </Row>
+      {!from.length && <p className="text-[12.5px] text-muted-foreground">No proficiency to pick from yet (pick the class’s and background’s skills first), or set it on the sheet.</p>}
+    </section>
+  );
+}
+
 function EquipmentStep({ draft, set, rules, itemNamed }: StepProps & { itemNamed: (name: string) => { stats: string } | undefined }) {
   const cls = rules.creation.draftClass(draft);
   const background = rules.creation.draftBackground(draft);
@@ -785,7 +974,9 @@ function EquipmentStep({ draft, set, rules, itemNamed }: StepProps & { itemNamed
 }
 
 function SpellsStep({ draft, set, rules, cls }: StepProps & { cls: CharacterClass }) {
-  const counts = rules.spellCounts(cls, draft.level, rules.creation.finalScores(draft));
+  const base = rules.spellCounts(cls, draft.level, rules.creation.finalScores(draft));
+  // Thaumaturge, Magician: one more cantrip.
+  const counts = { ...base, cantrips: base.cantrips + orderCantrips(draft.build?.order) };
   const picked = (level: 'cantrip' | 'spell') => draft.spells.filter((s) => (level === 'cantrip' ? s.level === 0 : s.level > 0));
   return (
     <>
@@ -853,8 +1044,8 @@ export function SpellPicker({ className, maxLevel, cantrips, spells, picked, onC
   );
 }
 
-function Review({ draft, rules, itemNamed }: { draft: Draft; rules: Ruleset; itemNamed: (name: string) => ItemInfo | undefined }) {
-  const pc = rules.creation.buildCharacter(draft, itemNamed);
+function Review({ draft, rules, build }: { draft: Draft; rules: Ruleset; build: (d: Draft) => Partial<PlayerCharacter> }) {
+  const pc = build(draft);
   return (
     <>
       <Heading title={pc.name || 'Unnamed Character'}>
@@ -876,7 +1067,9 @@ function Review({ draft, rules, itemNamed }: { draft: Draft; rules: Ruleset; ite
         <Fact label="Proficiency">{signed(rules.proficiencyBonus(pc.level!))}</Fact>
       </div>
       <ReviewList title="Saves" items={pc.saves!.map((a) => ABILITY_NAME[a])} />
-      <ReviewList title="Skills" items={pc.skills!} />
+      <ReviewList title="Skills" items={pc.skills!.map((k) => ((pc.expertise ?? []).includes(k) ? `${k} (Expertise)` : k))} />
+      {(pc.expertise ?? []).includes(THIEVES_TOOLS) && <ReviewList title="Tool Expertise" items={[THIEVES_TOOLS]} />}
+      {(pc.masteries ?? []).length > 0 && <ReviewList title="Weapon Mastery" items={pc.masteries!} />}
       <ReviewList title="Features & Traits" items={pc.traits!.map((f) => f.name)} />
       <ReviewList title="Attacks" items={pc.attacks!.map((a) => `${a.name} ${signed(a.bonus)} · ${a.damage}`)} />
       <ReviewList title="Inventory" items={pc.inventory!.map((it) => `${it.qty > 1 ? `${it.qty} × ` : ''}${it.name}`)} />
@@ -905,8 +1098,8 @@ function ReviewList({ title, items }: { title: string; items: string[] }) {
 }
 
 /** The sheet as it stands, beside every step. */
-function Preview({ draft, rules, itemNamed }: { draft: Draft; rules: Ruleset; itemNamed: (name: string) => ItemInfo | undefined }) {
-  const pc = rules.creation.buildCharacter(draft, itemNamed);
+function Preview({ draft, rules, build }: { draft: Draft; rules: Ruleset; build: (d: Draft) => Partial<PlayerCharacter> }) {
+  const pc = build(draft);
   const skills = rules.creation.draftSkills(draft);
   return (
     <aside aria-label="Preview" className="hidden w-[260px] shrink-0 flex-col gap-4 overflow-y-auto border-l bg-sidebar/50 px-4 py-5 xl:flex">
