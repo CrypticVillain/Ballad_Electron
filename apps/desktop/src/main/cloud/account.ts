@@ -5,7 +5,7 @@
  *
  * Copied from Libretto (Libretto_Electron, src/main/cloud/account.ts,
  * December 2026) and adapted: Ballad's own schema ('ballad', drafted in
- * cloud/ballad.sql), and the sign-in linked to one of Ballad's local
+ * the suite's supabase/migrations/0038_ballad_shared_table.sql), and the sign-in linked to one of Ballad's local
  * accounts (identity.ts). Libretto's way for accounts from before there
  * were signing keys isn't here: every Ballad account has both key pairs
  * from the start.
