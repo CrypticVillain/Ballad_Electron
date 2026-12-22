@@ -107,6 +107,8 @@ const AREAS = [
   { when: /lib\/rulesets\/(building|levelUp|mastery|warlock)|lib\/compendium\/classes|lib\/tabletop|screens\/tabletop\/(CharacterCreator|LevelUp|WeaponMastery|SheetPanels|CharacterSheet|PlayerSheet)/, files: ['building'] },
   // The rules at the table: surprise, refills as Initiative is rolled, Rage, fighting styles, the pact weapon, Devil's Sight; Table Settings → Apply Rules Automatically.
   { when: /lib\/rulesets\/(fighting|initiative|rest|srd5[12]\/rules)|play\/sheet\/|play\/table\/(actions|TurnOrder|RulesActions|surprise|rules|TableLog|TableSettings)|tabletop\/battlemap\/board\/Board|screens\/tabletop\/CharacterSheet/, files: ['table-rules'] },
+  // Timed effects, pushes and damage defenses: the rules, Play's table, the token panel and what the table holds a player to.
+  { when: /lib\/rulesets\/(effects|offers|defenses|conditions|mastery)|play\/table\/(effects|push|defenses|HitOffers|EffectsList|DefensesField|CardActions|apply|actions|TurnOrder|rules)|play\/sheet\/|tabletop\/battlemap\/tokens\/|src\/main\/table(Access)?\.ts/, files: ['effects'] },
   // Play runs on Tabletop's shared board, music and players.
   { when: /src\/renderer\/src\/tabletop\/(battlemap|music|members|encounters)\/|src\/main\/(table|media)\.ts/, files: ['play', 'play-board'] },
 ];

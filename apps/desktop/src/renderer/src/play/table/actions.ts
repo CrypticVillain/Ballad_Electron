@@ -17,6 +17,7 @@ import { initiativeDie, passTurn, surpriseAnnouncement } from './surprise';
 import { aims } from './combat';
 import { rulesOf } from './rules';
 import { currentTargets } from './targets';
+import { turnChanged } from './effects';
 import type { BoardTemplate, TableEntry, TurnOrder } from './model';
 
 /**
@@ -184,7 +185,11 @@ export function joinCombat(scene: PlayScene, views: TokenView[], speaker?: Speak
 export const setSurprised = (scene: PlayScene, tokenId: string, surprised: boolean) =>
   scene.combat && setCombat(scene, { ...scene.combat, entries: scene.combat.entries.map((e) => (e.tokenId === tokenId ? (surprised ? { ...e, surprised: true } : { tokenId: e.tokenId, initiative: e.initiative }) : e)) });
 
-export const setCombat = (scene: PlayScene, combat: TurnOrder | null) => updatePlayScene(scene.id, { combat });
+export function setCombat(scene: PlayScene, combat: TurnOrder | null) {
+  updatePlayScene(scene.id, { combat });
+  // Timed effects whose turn came end with it (or, the fight over, those that end at a turn): play/table/effects.
+  turnChanged(scene.id, combat);
+}
 
 /** A character's initiative, rolled: in a fight on the scene the table sees (their token in it), into the turn order. */
 export function putInitiative(world: World, pcId: string, total: number) {

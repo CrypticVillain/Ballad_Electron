@@ -18,6 +18,9 @@ import { usePlayUi } from '../scenes/ui';
 import { useState } from 'react';
 import { updateRecord } from '@/lib/actions';
 import { useVault } from '@/stores/vault';
+import { HitOffers } from './HitOffers';
+import { defensesOf } from './defenses';
+import { damageTypeOf, defenseCall } from '@/lib/rulesets/defenses';
 
 /**
  * Play → what a card in the chat lets the table do (Table Settings turns
@@ -78,36 +81,9 @@ export function CardTargets({ card, ctx }: { card: RollCard; ctx: CardContext })
   );
 }
 
-/**
- * A mastered weapon's property on its card (2024), where the table can act
- * on it: Topple knocks Prone each target that failed its save; Vex gives the
- * roller Advantage on their next attack (the Sheet's next roll).
- */
+/** What a hit can do to its targets (Weapon Mastery, Brutal Strike, Repelling Blast): play/table/HitOffers. */
 export function MasteryActions({ card, ctx }: { card: RollCard; ctx: CardContext }) {
-  const m = card.mastery;
-  if (!m) return null;
-  const attack = attackRollOf(card);
-  const hit = (card.targets ?? []).some((t) => attack && hitOrMiss(attack, t.ac) !== 'miss');
-  if (m.property === 'Topple') {
-    const failed = (card.targets ?? []).filter((t) => t.save && !t.save.success).map((t) => viewOf(t.tokenId)).filter((v): v is TokenView => Boolean(v) && (ctx.access.gm || canMove(ctx.access, v!)));
-    if (!failed.length) return null;
-    return (
-      <span className="flex flex-wrap gap-1">
-        {failed.map((v) => (
-          <Button key={v.token.id} variant="outline" size="xs" className="h-5 px-1.5 text-[10.5px]" disabled={v.conditions.includes('Prone')} onClick={() => addCondition(v.token, 'Prone')}>
-            {v.conditions.includes('Prone') ? `${v.name} Is Prone` : `Knock ${v.name} Prone`}
-          </Button>
-        ))}
-      </span>
-    );
-  }
-  if (m.property === 'Vex' && (hit || !card.targets?.length) && ctx.entry.accountId === ctx.access.accountId)
-    return (
-      <Button variant="outline" size="xs" className="h-5 self-start px-1.5 text-[10.5px]" onClick={() => usePlayUi.getState().setNextMode('advantage')}>
-        Vex: Advantage On Your Next Attack
-      </Button>
-    );
-  return null;
+  return <HitOffers card={card} ctx={ctx} />;
 }
 
 /**
@@ -146,13 +122,20 @@ export function ApplyMenu({ card, roll, index, ctx }: { card: RollCard; roll: Ca
   const frozen = useFrozen(ctx.speaker.worldId);
   const to = all.filter((v) => mayApply(ctx.access, v, ctx.speaker.worldId));
   const saved = card.save && card.targets?.some((t) => t.save);
+  // What each target's damage defenses make of this roll's type (resistant: half; vulnerable: double; immune: none), with why.
+  const type = roll.heal ? null : damageTypeOf(roll.type || roll.label);
+  const calls = to.map((v) => ({ v, call: defenseCall(type, defensesOf(v)) }));
+  const sure = calls.filter((c) => c.call && c.call.how !== 'full');
+  const maybe = calls.flatMap((c) => (c.call?.maybe ?? []).map((m) => `${c.v.name}: ${m}`));
   const apply = (how: ApplyHow) => applyRoll(ctx.entry, index, how, to.map((v) => v.token.id), ctx.speaker, ctx.access);
+  const targetOf = (v: TokenView) => card.targets?.find((t) => t.tokenId === v.token.id);
   const item = (how: ApplyHow, label: string) => (
     <DropdownMenuItem onSelect={() => apply(how)} disabled={!to.length}>
       {label}
-      <span className="ml-auto font-mono text-[11px] text-muted-foreground">{to.length === 1 ? amountFor(roll.total, how, card.targets?.find((t) => t.tokenId === to[0]!.token.id)) : ''}</span>
+      <span className="ml-auto font-mono text-[11px] text-muted-foreground">{to.length === 1 ? amountFor(roll.total, how, targetOf(to[0]!)) : ''}</span>
     </DropdownMenuItem>
   );
+  const HOW_WORD = { none: 'No Damage', half: 'Half Damage', double: 'Double Damage', halfDouble: 'Half, Then Double', full: 'Full Damage' } as const;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -169,10 +152,30 @@ export function ApplyMenu({ card, roll, index, ctx }: { card: RollCard; roll: Ca
           item('heal', `Heal ${roll.total}`)
         ) : (
           <>
+            {sure.length > 0 && (
+              <>
+                {/* Suggested first (and so picked, as the menu opens): as their defenses say. Any other option is still there. */}
+                <DropdownMenuItem data-suggested={sure.length === 1 && to.length === 1 ? sure[0]!.call!.how : 'defenses'} onSelect={() => apply('defenses')}>
+                  <span className="flex min-w-0 flex-col">
+                    <span>Suggested: {to.length === 1 ? HOW_WORD[sure[0]!.call!.how] : 'Each As Their Defenses'}</span>
+                    {sure.map(({ v, call }) => (
+                      <span key={v.token.id} className="text-[10.5px] text-muted-foreground">
+                        {to.length > 1 ? `${v.name}: ` : ''}
+                        {call!.reason}
+                      </span>
+                    ))}
+                  </span>
+                  <span className="ml-auto self-start font-mono text-[11px] text-muted-foreground">{to.length === 1 ? amountFor(roll.total, 'defenses', targetOf(to[0]!), sure[0]!.call!.how) : ''}</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            )}
             {saved && item('saves', 'Full, Half To Those That Saved')}
             {item('full', `Full Damage (${roll.total})`)}
             {item('half', `Half Damage (${Math.floor(roll.total / 2)})`)}
             {item('double', `Double Damage (${roll.total * 2})`)}
+            {item('none', 'No Damage')}
+            {maybe.length > 0 && <p className="px-2 py-1 text-[10.5px] text-muted-foreground">Might apply: {maybe.join('; ')}</p>}
           </>
         )}
       </DropdownMenuContent>

@@ -30,6 +30,9 @@ import { TurnOrder } from '../table/TurnOrder';
 import { useTableRules } from '../table/rules';
 import { checkConcentration, concentratorOf, tellFate } from '../table/apply';
 import { useFrozen } from '../table/history';
+import { useEffectsKeeper } from '../table/effects';
+import { EffectsList } from '../table/EffectsList';
+import { DefensesField } from '../table/DefensesField';
 
 /**
  * Play → Scenes: the workspace both places share. The Play module (main
@@ -165,6 +168,8 @@ export function SceneStage({ world, scene, access, panel, session, onDeleted }: 
   const views = useMemo(() => (access.gm || hpBars ? all : all.map((v) => (v.token.kind === 'pc' || canMove(access, v) ? v : { ...v, hp: null }))), [all, access, hpBars]);
   const people = useCampaignPeople(world);
   const speaker = useSpeaker(world, access);
+  // Timed effects: ended ones tidied away as the table plays (the GM's window), and who this window is.
+  useEffectsKeeper(world, scene.id, access);
   const table = useBoardTable(scene, speaker, access, <TurnOrder scene={scene} views={views} gm={access.gm} speaker={speaker} />);
   const selected = useBoardUi((s) => s.selected);
   const setSelected = useBoardUi((s) => s.setSelected);
@@ -190,6 +195,12 @@ export function SceneStage({ world, scene, access, panel, session, onDeleted }: 
             concentration={rules.concentration}
             onDamage={(v, n) => checkConcentration(concentratorOf(v), n, speaker)}
             onFate={session ? (v, fate) => tellFate(v, fate, speaker) : undefined}
+            extra={(v) => (
+              <>
+                <EffectsList tokenId={v.token.id} speaker={speaker} access={access} />
+                <DefensesField view={v} />
+              </>
+            )}
           /> : <ScenePanel world={world} scene={scene} session={session} onDeleted={onDeleted} header={header} />)}
     </>
   );

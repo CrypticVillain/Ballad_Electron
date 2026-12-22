@@ -164,6 +164,7 @@ export function TokenPanel({
   onDamage,
   concentration = false,
   onFate,
+  extra,
 }: {
   views: TokenView[];
   grid: GridSettings;
@@ -176,6 +177,8 @@ export function TokenPanel({
   concentration?: boolean;
   /** Downed and Dead beside AC (Play): the GM tells the table a token's fate. */
   onFate?: (view: TokenView, fate: TokenFate | null) => void;
+  /** More about one token, under its conditions (Play: its timed effects and damage defenses). */
+  extra?: (view: TokenView) => ReactNode;
 }) {
   const hurt = (v: TokenView, n: number, how: 'damage' | 'heal') => {
     changeHp(v.token, n, how);
@@ -341,6 +344,8 @@ export function TokenPanel({
             </Field>
           ))}
       </Section>
+
+      {extra && <Section title="Effects And Defenses">{extra(v)}</Section>}
 
       <Section title="Controlled By">
         <ControlledBy view={v} people={people} />

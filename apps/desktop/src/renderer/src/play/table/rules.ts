@@ -10,6 +10,13 @@ import { useVault } from '@/stores/vault';
  * from Play's Home or Play's window.
  */
 export type TableRules = {
+  /**
+   * Apply Rules Automatically: what the rules say simply happens does
+   * (Weapon Mastery's Sap, Slow and Vex on a hit, a timed effect ending at
+   * its turn, a one-time effect used up by its roll). Off: each is only
+   * offered, as a button and its words, for the table to do by hand.
+   */
+  applyRules: boolean;
   /** A roll's damage or healing can be put on tokens from the chat (Apply). */
   applyFromChat: boolean;
   /** Players can apply damage to anyone (off: only to the tokens they control). */
@@ -41,6 +48,7 @@ export type TableRules = {
 };
 
 export const DEFAULT_TABLE_RULES: TableRules = {
+  applyRules: true,
   applyFromChat: true,
   playersApply: false,
   targeting: true,
@@ -71,6 +79,16 @@ export function setTableRules(world: World, changes: Partial<TableRules>) {
 
 /** What each setting is, for Table Settings: in its group, with a line on what it does. */
 export const TABLE_RULE_INFO: { group: string; rules: { key: keyof TableRules; label: string; note: string; under?: keyof TableRules }[] }[] = [
+  {
+    group: 'Rules',
+    rules: [
+      {
+        key: 'applyRules',
+        label: 'Apply Rules Automatically',
+        note: 'Effects the rules say simply happen are put on and ended by themselves: Sap, Slow and Vex on a hit, an effect ending at its turn, Sap used up by the next attack. Each is shown, with End or Undo. Off: they’re offered as buttons and words for you to do by hand.',
+      },
+    ],
+  },
   {
     group: 'Rolls In The Chat',
     rules: [

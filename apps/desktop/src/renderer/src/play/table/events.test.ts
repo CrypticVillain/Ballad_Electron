@@ -5,7 +5,7 @@ import { diff, eventText, merge, redoable, seesEvent, undoable, withoutSound } f
 import type { GameEvent } from './model';
 import type { TableRules } from './rules';
 
-const DEFAULT_TABLE_RULES: TableRules = { applyFromChat: true, playersApply: false, targeting: true, playersSeeHits: true, concentration: true, creatureHpBars: true, secretDeathSaves: false, playerWhispers: true, playersOpenDoors: true, wallsStopTokens: false };
+const DEFAULT_TABLE_RULES: TableRules = { applyRules: true, applyFromChat: true, playersApply: false, targeting: true, playersSeeHits: true, concentration: true, creatureHpBars: true, secretDeathSaves: false, playerWhispers: true, playersOpenDoors: true, wallsStopTokens: false };
 
 const event = (id: string, extra: Partial<GameEvent> = {}): GameEvent => ({ id, createdAt: id, updatedAt: id, deletedAt: null, worldId: 'w', accountId: 'gm', who: 'GM', text: id, changes: [{ collection: 'tokens', id: 't', before: {}, after: {} }], ...extra });
 
@@ -63,6 +63,18 @@ test('the log’s words: a creature’s damage (its numbers only if the table sh
   assert.equal(describeEvent([{ collection: 'tokens', id: 't', before: sneaky, after: { ...sneaky, hidden: false } }], ctx()).playerText, 'Goblin appears.');
   assert.equal(describeEvent([{ collection: 'tokens', id: 't', before: goblin, after: { ...goblin, fate: 'dead', conditions: ['Prone'] } }], ctx()).text, 'Goblin is Prone, is dead.');
   assert.equal(describeEvent([{ collection: 'tokens', id: 't', before: goblin, after: { ...goblin, x: 70 } }], ctx({ liveSceneId: 'other' })).playerText, null, 'a scene the table can’t see');
+});
+
+test('timed effects in the log: put on, changed, due, ended; a hidden one the GM’s alone', () => {
+  const goblin = { id: 't', worldId: 'w', sceneId: 's', kind: 'monster', name: 'Goblin', hidden: false, effects: [] as unknown[] };
+  const sap = { id: 'e', name: 'Sap', mods: [], end: 'sourceTurnStart' };
+  const hex = { id: 'h', name: 'Hex', mods: [], end: 'concentration', hidden: true };
+  const say = (before: unknown[], after: unknown[]) => describeEvent([{ collection: 'tokens', id: 't', before: { ...goblin, effects: before }, after: { ...goblin, effects: after } }], ctx());
+  assert.deepEqual(say([], [sap]), { text: 'Goblin gets Sap.', playerText: 'Goblin gets Sap.' });
+  assert.deepEqual(say([sap], []), { text: 'Goblin loses Sap.', playerText: 'Goblin loses Sap.' });
+  assert.equal(say([sap], [{ ...sap, due: true }]).text, 'Goblin has Sap due to end.');
+  assert.equal(say([sap], [{ ...sap, rounds: 3 }]).text, 'Goblin has Sap changed.');
+  assert.deepEqual(say([], [hex]), { text: 'Goblin gets Hex.', playerText: null });
 });
 
 test('doors in the log: the GM reads all of it; the players a door one of them opened or closed, and nothing of a secret one', () => {

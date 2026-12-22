@@ -49,7 +49,7 @@ import { accountDir, activeAccountId, getRegistry } from './accounts';
 import { iconImage } from './appIcon';
 import { attachTextMenu } from './contextMenu';
 import { replaceFileSync } from './files';
-import { forPlayer, fromPlayer } from './tableAccess';
+import { forPlayer, fromPlayer, shownEffects } from './tableAccess';
 import { NO_FOCUS, onDisplay, reveal } from './window';
 
 import { windowBackground } from './look';
@@ -224,7 +224,11 @@ export function send(ownerId: string, sent: TableChange[]) {
   const me = activeAccountId();
   // A player's changes: only what a player may change (tableAccess.ts), and on a scene only the turn order and doors (allowed).
   const stored = ownerId === me ? null : readVault(ownerId);
-  const changes = allowed(ownerId, stored ? fromPlayer(sent, me, (collection, id) => ((stored[collection] as Record<string, Record<string, unknown>> | undefined)?.[id] ?? null) as never) : sent);
+  const taken = stored ? fromPlayer(sent, me, (collection, id) => ((stored[collection] as Record<string, Record<string, unknown>> | undefined)?.[id] ?? null) as never) : sent;
+  // A token's timed effects they couldn't change: their window is told, so it shows the token as it is.
+  const back = taken.filter((c) => c.collection === 'tokens' && JSON.stringify(c.record) !== JSON.stringify(sent.find((x) => x.collection === c.collection && x.id === c.id)?.record));
+  if (back.length && playWindow && !playWindow.isDestroyed()) playWindow.webContents.send(IPC.tableChanges, back.map((c) => ({ ...c, record: c.record && shownEffects(c.record as never) })));
+  const changes = allowed(ownerId, taken);
   if (!changes.length) return;
   deliver(ownerId, changes);
   mirrorSheets(ownerId, changes);

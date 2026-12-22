@@ -69,6 +69,10 @@ export type RollCard = {
   mastery?: { property: string; dc?: number };
   /** Mage Armor (or Armor of Shadows'): the Armor Class it gives the caster, offered on the card (Use As Your Armor Class), never set by itself: it may be on someone else, and a player can always type their AC by hand. */
   armor?: { pcId: string; ac: number };
+  /** Who rolled it at the table: their token (on the scene the table sees) and sheet, for what a hit does (play/table/effects). */
+  by?: { tokenId: string | null; pcId: string | null };
+  /** Timed effects it put on its targets (Sap, Slow, Vex…), shown on it with End. */
+  effects?: { tokenId: string; effectId: string; name: string }[];
   /** Concentration put to the test (damage taken): whose, on what, the save's DC and (once rolled) how it went. */
   check?: { tokenId: string | null; pcId: string | null; spell: string; dc: number; result?: SaveResult };
   /**
