@@ -115,5 +115,6 @@ What signing in (and the table) needs before a release build has it. The first i
 
 - **The GM's computer is the table.** If it drops mid-session, play pauses for everyone until it's back (players keep what they see, and what they do waits for it: phase 3). A co-GM or a hand-over would fix that later.
 - **Room and cost** depend on the Supabase plan (decision 5).
+- **A move taken twice across the GM's restart.** The GM's computer takes each player's intent once, by its number, but only remembers that while it runs. If it applied an intent and restarted before the player heard so, the player's computer sends it again (within ten minutes), and it's taken again. Taking the same record twice changes nothing, unless the GM changed that record in between: then the player's older version wins. Rejecting by `updatedAt` alone would refuse players whose clocks run behind; the fix (phase 6) is for the GM's computer to keep the numbers it took, per player, with the campaign.
 - **A player taken out** keeps what was already sent to them, as with any sharing; from then on they're sent nothing, and the table gets a new key.
 - **Two GMs' computers at once** (the same GM on a laptop and a desktop): one is the referee at a time; which one, and handing over, needs a rule (likely: the one that opened Play last, the other read-only).
