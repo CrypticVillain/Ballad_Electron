@@ -471,6 +471,10 @@ export type PlayerCharacter = BaseRecord & {
   masteries?: string[];
   /** The spell they're concentrating on (Play marks it when they cast one), or none. */
   concentrating?: string | null;
+  /** A barbarian in their Rage (the sheet's toggle; using Rage in Play turns it on; a rest ends it). */
+  raging?: boolean;
+  /** Pact of the Blade: the attack (by name) that's their pact weapon, and the ability it uses (unset: the better of Charisma and its own). */
+  pactWeapon?: { name: string; ability?: 'cha' | 'own' } | null;
   attacks: { name: string; bonus: number; damage: string }[];
   /** className: the class that gave it (whose ability casts it, for a multiclass character); unset on older ones. */
   spells: { name: string; level: number; prepared: boolean; className?: string }[];

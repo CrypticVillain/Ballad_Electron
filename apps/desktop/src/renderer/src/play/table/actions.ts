@@ -3,12 +3,17 @@ import { breakdown } from '@/components/tabletop/rolling';
 import { usePreferences } from '@/stores/preferences';
 import { useVault } from '@/stores/vault';
 import type { TokenView } from '@/tabletop/battlemap/tokens/resolve';
+import { updateRecord } from '@/lib/actions';
+import { rulesetOf } from '@/lib/rulesets';
+import { onInitiative } from '@/lib/rulesets/initiative';
 import { stamp } from '../common';
 import { pairDamage } from '../sheet/cards';
+import { refillCard } from '../sheet/tableRules';
 import { updatePlayScene } from '../scenes/actions';
-import type { World } from '@/lib/model';
+import type { PlayerCharacter, World } from '@/lib/model';
 import type { PlayScene } from '../scenes/model';
-import { ordered, PING_MS, stepTurn, withoutTokens } from './logic';
+import { ordered, PING_MS, withoutTokens } from './logic';
+import { initiativeDie, passTurn, surpriseAnnouncement } from './surprise';
 import { aims } from './combat';
 import { rulesOf } from './rules';
 import { currentTargets } from './targets';
@@ -114,12 +119,37 @@ function bonusOf(view: TokenView): number {
   return 0;
 }
 
-/** Rolls initiative for tokens: d20 + their bonus, each. */
-function rollFor(views: TokenView[]): TurnOrder['entries'] {
-  return views.map((v) => {
-    const b = bonusOf(v);
-    return { tokenId: v.token.id, initiative: roll(`d20${b ? signed(b) : ''}`)?.total ?? 10 };
+/**
+ * Rolls initiative for tokens: d20 + their bonus, each (a surprised one's
+ * with Disadvantage under the 2024 rules, when the table applies them). A
+ * party member's features that act as Initiative is rolled do (or are
+ * offered), each in a card the table sees (lib/rulesets/initiative.ts).
+ */
+function rollFor(scene: PlayScene, views: TokenView[], speaker: Speaker | null, surprised: ReadonlySet<string> = new Set()): TurnOrder['entries'] {
+  const v = store().vault;
+  const rules = rulesetOf(v.worlds[scene.worldId] ?? null);
+  const auto = rulesOf(scene.worldId).applyRules;
+  return views.map((view) => {
+    const b = bonusOf(view);
+    const s = surprised.has(view.token.id);
+    const pc = view.token.kind === 'pc' && view.token.refId ? v.pcs[view.token.refId] : undefined;
+    if (pc && speaker) initiativeRolled(pc, speaker);
+    return { tokenId: view.token.id, initiative: roll(`${initiativeDie(rules, s, auto)}${b ? signed(b) : ''}`)?.total ?? 10, ...(s ? { surprised: true } : {}) };
   });
+}
+
+/**
+ * Initiative rolled for a character (Start Combat, a token added to the fight;
+ * their sheet's own roll puts it on its card): what their features give back,
+ * done (Table Settings → Apply Rules Automatically) or offered, in a card
+ * with Undo or the button to do it.
+ */
+export function initiativeRolled(pc: PlayerCharacter, speaker: Speaker) {
+  const v = store().vault;
+  const { refills, traits } = onInitiative(rulesetOf(pc, v.worlds), pc, rulesOf(speaker.worldId).applyRules);
+  if (!refills.length) return;
+  if (traits) updateRecord('pcs', pc.id, { traits });
+  postCard(speaker, refillCard(pc.name || 'Unnamed', pc.id, refills));
 }
 
 const said = (views: TokenView[], entries: TurnOrder['entries']) =>
@@ -127,21 +157,32 @@ const said = (views: TokenView[], entries: TurnOrder['entries']) =>
     .map((e) => `${views.find((v) => v.token.id === e.tokenId)?.name ?? 'Someone'} ${e.initiative ?? '–'}`)
     .join(' · ');
 
-/** Starts a fight on a scene: everyone in it rolls initiative (the hidden too, for the GM), round 1. */
-export function startCombat(scene: PlayScene, views: TokenView[], speaker: Speaker) {
-  const entries = rollFor(views);
+/**
+ * Starts a fight on a scene: everyone in it rolls initiative (the hidden too,
+ * for the GM), round 1. `surprised`: the tokens the GM marked surprised
+ * (play/table/surprise.ts), named to the table.
+ */
+export function startCombat(scene: PlayScene, views: TokenView[], speaker: Speaker, surprised: string[] = []) {
+  const marked = new Set(surprised);
+  const entries = rollFor(scene, views, speaker, marked);
   updatePlayScene(scene.id, { combat: { round: 1, turn: 0, entries } });
   const shown = views.filter((v) => !v.token.hidden);
-  announce(speaker, `Combat starts. ${said(shown, entries.filter((e) => shown.some((v) => v.token.id === e.tokenId)))}`);
+  const rules = rulesetOf(store().vault.worlds[scene.worldId] ?? null);
+  const startled = surpriseAnnouncement(rules, shown.filter((v) => marked.has(v.token.id)).map((v) => v.name), rulesOf(scene.worldId).applyRules);
+  announce(speaker, `Combat starts. ${said(shown, entries.filter((e) => shown.some((v) => v.token.id === e.tokenId)))}${startled ? ` ${startled}` : ''}`);
 }
 
 /** Adds tokens to the fight, rolling their initiative. */
-export function joinCombat(scene: PlayScene, views: TokenView[]) {
+export function joinCombat(scene: PlayScene, views: TokenView[], speaker?: Speaker) {
   const order = scene.combat;
   if (!order) return;
   const fresh = views.filter((v) => !order.entries.some((e) => e.tokenId === v.token.id));
-  if (fresh.length) updatePlayScene(scene.id, { combat: { ...order, entries: [...order.entries, ...rollFor(fresh)] } });
+  if (fresh.length) updatePlayScene(scene.id, { combat: { ...order, entries: [...order.entries, ...rollFor(scene, fresh, speaker ?? null)] } });
 }
+
+/** The GM marks a combatant surprised, or not (the turn order's mark). */
+export const setSurprised = (scene: PlayScene, tokenId: string, surprised: boolean) =>
+  scene.combat && setCombat(scene, { ...scene.combat, entries: scene.combat.entries.map((e) => (e.tokenId === tokenId ? (surprised ? { ...e, surprised: true } : { tokenId: e.tokenId, initiative: e.initiative }) : e)) });
 
 export const setCombat = (scene: PlayScene, combat: TurnOrder | null) => updatePlayScene(scene.id, { combat });
 
@@ -155,12 +196,20 @@ export function putInitiative(world: World, pcId: string, total: number) {
   setCombat(scene, { ...scene.combat, entries: has ? scene.combat.entries.map((e) => (e.tokenId === token.id ? { ...e, initiative: total } : e)) : [...scene.combat.entries, { tokenId: token.id, initiative: total }] });
 }
 
+/** Whether a character's token in the fight on the scene the table sees is marked surprised. */
+export function surprisedNow(world: World, pcId: string): boolean {
+  const v = store().vault;
+  const scene = v.playScenes[world.tabletop?.live?.sceneId ?? ''];
+  const token = Object.values(v.tokens).find((t) => !t.deletedAt && t.sceneId === scene?.id && t.refId === pcId);
+  return Boolean(token && scene?.combat?.entries.some((e) => e.tokenId === token.id && e.surprised));
+}
+
 export const leaveCombat = (scene: PlayScene, ids: string[]) => scene.combat && setCombat(scene, withoutTokens(scene.combat, ids));
 
 /** A player ends their turn (their token's up): the next one's turn, and the table's told. */
 export function endTurn(scene: PlayScene, name: string, speaker: Speaker) {
   if (!scene.combat) return;
-  setCombat(scene, stepTurn(scene.combat, 1));
+  setCombat(scene, passTurn(scene.combat, rulesOf(scene.worldId).applyRules));
   announce(speaker, `${name} ends their turn.`);
 }
 

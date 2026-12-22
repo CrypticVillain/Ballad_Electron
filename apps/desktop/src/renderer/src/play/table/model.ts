@@ -82,5 +82,5 @@ export type GameEvent = BaseRecord & {
 /** One record's part in a GameEvent: its fields before and after (null: it didn't exist, or was purged). */
 export type EventChange = { collection: Collection; id: string; before: Record<string, unknown> | null; after: Record<string, unknown> | null };
 
-/** A scene's initiative order: each token in the fight with its initiative; `turn` indexes the order sorted highest first. */
-export type TurnOrder = { round: number; turn: number; entries: { tokenId: string; initiative: number | null }[] };
+/** A scene's initiative order: each token in the fight with its initiative; `turn` indexes the order sorted highest first. `surprised`: the GM marked them surprised as the fight started (play/table/surprise.ts), until their first turn ends. */
+export type TurnOrder = { round: number; turn: number; entries: { tokenId: string; initiative: number | null; surprised?: boolean }[] };

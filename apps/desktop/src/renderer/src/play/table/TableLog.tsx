@@ -13,6 +13,7 @@ import type { RollCard } from '../sheet/rolls';
 import { logRoll, type Speaker } from './actions';
 import { AppliedLine, ApplyMenu, CardTargets, ConcentrationCheck, MasteryActions, type CardContext } from './CardActions';
 import { CardDice } from './CardDice';
+import { RulesActions } from './RulesActions';
 import { appliable } from './combat';
 import { prepareCommand } from './run';
 import { accountColor, seesEntry } from './logic';
@@ -228,6 +229,7 @@ function Card({ card, ctx }: { card: RollCard; ctx: CardContext }) {
         />
       ))}
       <MasteryActions card={card} ctx={ctx} />
+      <RulesActions card={card} ctx={ctx} />
       <AppliedLine card={card} />
       <ConcentrationCheck card={card} ctx={ctx} />
       {card.text && (

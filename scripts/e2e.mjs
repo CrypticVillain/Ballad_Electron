@@ -103,6 +103,8 @@ const AREAS = [
   { when: /lib\/(rulesets|encounterMath|library)|screens\/library\/|play\/sheet\/|play\/table\/(CardActions|apply)|screens\/tabletop\/(CharacterSheet|WeaponMastery|CompendiumScreen)|tabletop\/battlemap\/tokens\//, files: ['rules2024'] },
   // The 2024 rules' character origins and the creator built on them: a character made end to end under each ruleset.
   { when: /lib\/rulesets\/srd52\/origins|lib\/compendium\/classes|screens\/tabletop\/CharacterCreator/, files: ['origins2024'] },
+  // The rules at the table: surprise, refills as Initiative is rolled, Rage, fighting styles, the pact weapon, Devil's Sight; Table Settings → Apply Rules Automatically.
+  { when: /lib\/rulesets\/(fighting|initiative|rest|srd5[12]\/rules)|play\/sheet\/|play\/table\/(actions|TurnOrder|RulesActions|surprise|rules|TableLog|TableSettings)|tabletop\/battlemap\/board\/Board|screens\/tabletop\/CharacterSheet/, files: ['table-rules'] },
   // Play runs on Tabletop's shared board, music and players.
   { when: /src\/renderer\/src\/tabletop\/(battlemap|music|members|encounters)\/|src\/main\/(table|media)\.ts/, files: ['play', 'play-board'] },
 ];

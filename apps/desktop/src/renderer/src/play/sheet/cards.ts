@@ -355,7 +355,9 @@ export function pairDamage(hit: RollCard | undefined, damage: RollCard, rng: Rng
   const crit = hit.rolls[0]?.natural === 20;
   const { dice, type } = splitDamage(damage.attack.damage ?? '');
   const rolls = crit && dice ? damageRolls([{ dice, type }], true, damage.attack.extra ?? '', rng) : damage.rolls;
-  return { ...hit, subtitle: (hit.subtitle ?? '').replace(/ · To Hit$/, ''), rolls: [...hit.rolls, ...rolls], attack: { part: 'both' } };
+  // Its rules' options (Great Weapon Fighting, Savage Attacker) come with it; a crit's dice, rolled again, are as they fell.
+  const fighting = damage.fighting && (crit ? { ...damage.fighting, gwfDone: false, before: [] } : damage.fighting);
+  return { ...hit, subtitle: (hit.subtitle ?? '').replace(/ · To Hit$/, ''), rolls: [...hit.rolls, ...rolls], attack: { part: 'both' }, ...(fighting ? { fighting } : {}), ...(damage.facts?.length ? { facts: [...(hit.facts ?? []), ...damage.facts.filter((f) => !hit.facts?.some((h) => h.label === f.label))] } : {}) };
 }
 
 /** A weapon (an attack), linked in the chat: its numbers and what the compendium says of it, nothing rolled. */
