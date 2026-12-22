@@ -31,6 +31,7 @@ import { TableLog, useRollsToLog } from '../table/TableLog';
 import { SheetPanel } from '../sheet/SheetPanel';
 import { useSpeaker, useTablePeople } from '../table/hooks';
 import { postCard, putInitiative, type Speaker } from '../table/actions';
+import { afterRoll } from '../table/effects';
 import { startConcentration } from '../table/apply';
 import { thrownOf, type RollCard } from '../sheet/rolls';
 import { PING_MS } from '../table/logic';
@@ -192,6 +193,8 @@ function useTabletopSheets(world: World, speaker: Speaker) {
         if (act.worldId !== world.id) return;
         const card = act.card as RollCard;
         const posted = postCard(speaker, card);
+        // As Play's Sheet does: one-time effects its roll used end, a mastery's Sap, Slow or Vex goes on (Apply Rules Automatically).
+        afterRoll(posted, speaker, card.by?.tokenId ?? null);
         // The chat opens for it only if Settings → Dice says so; else it stays as you left it.
         if (usePreferences.getState().chatOpensOnRoll) usePlayUi.getState().setLog(true);
         // Its dice tumble here too, as if rolled at this table (Settings → Dice). A Dmg joined to its

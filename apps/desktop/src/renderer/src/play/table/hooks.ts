@@ -10,7 +10,9 @@ import { tryDoor } from './apply';
 import { addTemplate, ping, removeTemplates, type Speaker } from './actions';
 import { accountColor, activeToken, PING_MS } from './logic';
 import { useTableRules } from './rules';
-import { useTargets } from './targets';
+import { useTargets, viewOf } from './targets';
+import { effectBadges } from './effects';
+import type { Order } from '@/lib/rulesets/effects';
 import { useFrozen } from './history';
 
 /** Who this window is at the table: the GM is "GM"; a player goes by their characters' names (else their account's). */
@@ -83,5 +85,7 @@ export function useBoardTable(scene: PlayScene, speaker: Speaker, access: BoardA
     frozen,
     ...(playersOpenDoors ? { onDoor: (id: string) => tryDoor(scene.id, id, access) } : {}),
     wallsStop: wallsStopTokens,
+    // Each token's timed effects as a marker (hidden ones the GM's alone).
+    effects: (view) => (view.token.effects?.length ? effectBadges(view.token.effects, { order: (scene.combat ?? null) as Order | null, concentrating: (id) => viewOf(id)?.concentrating ?? null }, access.gm, (id) => (id ? (viewOf(id)?.name ?? '') : '')) : []),
   };
 }

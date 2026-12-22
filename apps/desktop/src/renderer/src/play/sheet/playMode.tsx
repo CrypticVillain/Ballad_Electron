@@ -11,6 +11,7 @@ import { useVault } from '@/stores/vault';
 import { campaignName, useCampaigns } from '@/tabletop/members/campaigns';
 import type { TablePlaying } from '../../../../shared/ipc';
 import { cn } from '@/lib/utils';
+import { rollerToken } from '../table/effects';
 import type { Sent, SheetOptions } from './cards';
 import type { RollMode } from './rolls';
 
@@ -104,7 +105,9 @@ export async function openPlayFor(worldId: string) {
 async function sendToTable(pcId: string, sent: Sent) {
   const pc = useVault.getState().vault.pcs[pcId];
   if (!pc?.worldId) return;
-  const there = await window.api.table.act({ worldId: pc.worldId, pcId, card: sent.card });
+  // Who rolled it: their token on the scene the table sees, for what a hit does (Brutal Strike, a push, a mastery's effect).
+  const card = sent.card.by ? sent.card : { ...sent.card, by: { tokenId: rollerToken(pc.worldId, { pcId }), pcId } };
+  const there = await window.api.table.act({ worldId: pc.worldId, pcId, card });
   if (!there) {
     const worldId = pc.worldId;
     return void toast.error('Play isn’t open on their campaign', { description: 'Open Play to roll at the table, or turn Play Mode off to roll here.', action: { label: 'Open Play', onClick: () => void openPlayFor(worldId) } });

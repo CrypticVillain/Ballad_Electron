@@ -1,7 +1,7 @@
 import { toast } from 'sonner';
 import { useEffect } from 'react';
 import { newId, now, type World } from '@/lib/model';
-import { activeEffects, adjustByEffects, begin, effectConditions, hasEnded, turnBased, withEffect, type ActiveEffect, type EffectContext, type EffectTest, type Order } from '@/lib/rulesets/effects';
+import { activeEffects, adjustByEffects, anchorEffects, begin, effectConditions, hasEnded, turnBased, withEffect, type ActiveEffect, type EffectContext, type EffectTest, type Order } from '@/lib/rulesets/effects';
 import { masteryOffer, type NewEffect, type Offer } from '@/lib/rulesets/offers';
 import type { RollCard } from '../sheet/rolls';
 import { attackRollOf, hitOrMiss } from './combat';
@@ -186,6 +186,27 @@ export function fightEnded(sceneId: string) {
   }
 }
 
+/**
+ * A fight began on a scene (Start Combat), or tokens joined it: effects begun
+ * outside a fight whose ending names a turn get their point in the turn order
+ * now, if whoever's turn they wait for is in it (lib/rulesets/effects
+ * anchorEffects). Applying rules automatically only: otherwise each still
+ * says to end it by hand (or its ending can be set again, in its edit).
+ */
+export function combatBegan(sceneId: string, order: Order, starting: boolean) {
+  const scene = store().vault.playScenes[sceneId];
+  if (!scene || !rulesOf(scene.worldId).applyRules) return;
+  for (const t of Object.values(store().vault.tokens)) {
+    if (t.deletedAt || t.sceneId !== sceneId || !t.effects?.length) continue;
+    const view = viewOf(t.id);
+    if (!view) continue;
+    const next = anchorEffects(t.effects, t.id, order, starting);
+    if (next === t.effects) continue;
+    const mine = next.map((e, i) => (mayHere(view, t.effects![i]) ? e : t.effects![i]!));
+    if (mine.some((e, i) => e !== t.effects![i])) setEffects(t, mine);
+  }
+}
+
 /** After the turn order changed (play/table/actions setCombat): ended effects tidied, or the fight's end seen to. */
 export function turnChanged(sceneId: string, combat: Order | null) {
   if (combat) tidyEffects(sceneId);
@@ -212,6 +233,30 @@ export function useEffectsKeeper(world: World, sceneId: string | undefined, acce
     const timer = setTimeout(() => tidyEffects(sceneId), 400);
     return () => clearTimeout(timer);
   }, [access.gm, auto, frozen, sceneId, scene?.combat, tokens, pcs]);
+}
+
+// ── On the board ──
+
+/** The effects a token's marker shows this viewer: lib/rulesets/effects effectBadges. */
+export { effectBadges, type EffectBadge } from '@/lib/rulesets/effects';
+
+// ── Once a turn ──
+
+/** The mark Savage Attacker leaves on whoever used it, in a fight: it ends with the turn (once a turn, any turn: an opportunity attack's too). */
+export const SAVAGE_USED = 'Savage Attacker Used';
+
+/** Whether a token used Savage Attacker this turn (in a fight; outside one there are no turns to count). */
+export const savageUsed = (tokenId: string | null | undefined) => effectsOn(tokenId).some((e) => e.name === SAVAGE_USED);
+
+/**
+ * Savage Attacker used by a token's character: in a fight, marked on it till
+ * the turn ends (so the card's button waits for the next turn). Outside a
+ * fight, nothing: it's always there to use.
+ */
+export function markSavage(tokenId: string | null | undefined, speaker: Pick<Speaker, 'accountId'>): ActiveEffect | undefined {
+  const token = tokenId ? tokenOf(tokenId) : undefined;
+  if (!token || !contextOf(token.sceneId).order?.entries.some((e) => e.tokenId === token.id)) return undefined;
+  return addEffect(token.id, { name: SAVAGE_USED, text: 'Savage Attacker is used for this turn.', mods: [{ kind: 'note', text: 'Savage Attacker used this turn' }], end: 'turnEnd', replaces: true }, { tokenId: token.id }, speaker);
 }
 
 // ── A hit's effects ──
@@ -320,7 +365,8 @@ export function hitTargets(card: RollCard): { tokenId: string; known: boolean }[
  */
 export function afterRoll(entry: TableEntry, speaker: Speaker, roller: string | null) {
   const card = entry.card;
-  if (!card || !rulesOf(speaker.worldId).applyRules) return;
+  // A Dmg joined to its Hit: the Hit's roll did all this when it was sent.
+  if (!card || card.attack?.part === 'both' || !rulesOf(speaker.worldId).applyRules) return;
   const targets = (card.targets ?? []).map((t) => t.tokenId);
   const test = testOf(card);
   if (test) spendEffects(adjustByEffects(test, undefined, effectsOn(roller), test === 'attack' ? targets.flatMap((id) => effectsOn(id)) : [], roller).used, [roller, ...targets]);

@@ -8,11 +8,13 @@
  * a tiefling, has Apply suggest Half, saying why. Then the same with the
  * rules not applied automatically: Sap only offered (put on by a click), due
  * at Garrick's turn but kept till the GM ends it, and Half picked by hand.
+ * A token's effects show as a marker on the board (hover: each and when it
+ * ends); one the GM hid, to the GM alone (Morgan, Ilsa's player, doesn't see it).
  */
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import type { Locator, Page } from 'playwright-core';
-import { launch, newWindow, section, type Launched } from './app';
+import { launch, newWindow, openWorldMenu, section, type Launched } from './app';
 import { demoGame } from './demo-game';
 
 /** The demo's squares, in map pixels. */
@@ -142,6 +144,10 @@ describe('Timed effects, pushes and damage defenses', () => {
     const card = await attackUntilHit('Longsword', 'Longsword');
     await card.locator('[data-applied-effect="Sap"]').waitFor();
     await until('Sap on the goblin', () => effects(sapped).some((e) => e.name === 'Sap'));
+    // Its marker on the board: one effect, and (hover) when it ends.
+    const marker = play.locator(`[data-token="${sapped}"] [data-effects="1"]`);
+    await marker.waitFor();
+    assert.match((await marker.getAttribute('title')) ?? '', /^Sap: Ends once used or at the start of Garrick Stone’s next turn\.$/);
     // Prone, by hand: until removed.
     await pick(sapped);
     const panel = play.getByRole('complementary', { name: 'Picked token' });
@@ -158,6 +164,7 @@ describe('Timed effects, pushes and damage defenses', () => {
     assert.equal(road().combat.round, 2);
     assert.ok(token(sapped).conditions.includes('Prone'), 'Prone stays till someone ends it');
     await panel.locator('[data-effect="Sap"]').waitFor({ state: 'detached' });
+    await play.locator(`[data-token="${sapped}"] [data-effects]`).waitFor({ state: 'detached' });
     // The game log says so.
     await until('the log has it', () => of('gameLog').some((e) => /loses Sap/.test(e.text)));
   });
@@ -232,6 +239,41 @@ describe('Timed effects, pushes and damage defenses', () => {
     await play.getByRole('menuitem', { name: /^Half Damage/ }).click();
     const total = sent('Fire Brand').sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1).card.rolls.find((r: any) => r.type === 'fire').total;
     await until('half, by hand', () => pc('Ilsa Marrow').hp.current === Math.max(0, hp - Math.floor(total / 2)));
+  });
+
+  test('effect markers: the GM sees a hidden effect, Ilsa’s player only the one she may', async () => {
+    const ilsa = tokenOf('Ilsa Marrow');
+    // Put on by hand (the token panel's Effects): Bless, and Hexed hidden from the players.
+    await pick(ilsa.id);
+    const panel = play.getByRole('complementary', { name: 'Picked token' });
+    const add = async (name: string, hidden = false) => {
+      await panel.getByRole('button', { name: 'Add Effect' }).click();
+      const form = play.getByRole('form', { name: 'Add an effect' });
+      await form.getByRole('textbox', { name: 'Effect name' }).fill(name);
+      if (hidden) await form.getByRole('checkbox', { name: 'Hidden from the players' }).click();
+      await form.getByRole('button', { name: 'Add Effect' }).click();
+      await until(`${name} on`, () => (token(ilsa.id).effects ?? []).some((e: any) => e.name === name));
+    };
+    await add('Bless');
+    await add('Hexed', true);
+    const gm = play.locator(`[data-token="${ilsa.id}"] [data-effects="2"]`);
+    await gm.waitFor();
+    const title = (await gm.getAttribute('title')) ?? '';
+    assert.match(title, /^Bless: Ends /m);
+    assert.match(title, /^Hexed \(hidden\): Ends /m);
+    // Morgan, who plays Ilsa: her marker shows Bless alone.
+    await play.close();
+    await game.switchTo(/Morgan.*Plays Ilsa Marrow/);
+    await openWorldMenu(t.win);
+    await t.win.getByRole('group', { name: 'Section' }).getByRole('menuitem', { name: 'Play', exact: true }).hover();
+    await t.win.locator('[data-slot="dropdown-menu-sub-content"]').getByRole('menuitem', { name: 'Play Demo: The Goblin Road' }).click();
+    const theirs = await newWindow(t);
+    theirs.setDefaultTimeout(15_000);
+    await theirs.getByRole('application').waitFor();
+    const marker = theirs.locator(`[data-token="${ilsa.id}"] [data-effects="1"]`);
+    await marker.waitFor();
+    assert.match((await marker.getAttribute('title')) ?? '', /^Bless: Ends [^\n]*$/);
+    assert.doesNotMatch((await theirs.locator(`[data-token="${ilsa.id}"]`).getAttribute('aria-label')) ?? '', /Hexed/);
   });
 
   test('no errors', () => {

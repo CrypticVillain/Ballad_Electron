@@ -380,10 +380,16 @@ function CastButton({ pc, feature }: { pc: PlayerCharacter; feature: Feature }) 
         disabled={left !== null && left <= 0}
         onClick={(e) => {
           if (play) return play.send(featureSpellCard(pc, feature, spells.find((s) => !s.hidden && sameName(s.name, feature.spell!)), rollOptions(e), undefined, rules));
-          // A use spent, and what it changes on the sheet (Armor of Shadows' Armor Class).
-          const { traits, ac } = featureSpellCard(pc, feature, undefined, rollOptions(e), undefined, rules).changes ?? {};
-          if (traits || ac) updateRecord('pcs', pc.id, { ...(traits ? { traits } : {}), ...(ac ? { ac } : {}) });
-          toast(`${feature.spell} cast`, { description: `${pc.name || 'They'} cast it with ${feature.name}, without a spell slot${ac ? `: Armor Class ${ac}` : ''}.` });
+          // A use spent. Armor of Shadows' Armor Class (Mage Armor on themselves) is offered, never set by itself:
+          // Use As Your Armor Class on the toast, or type it on the sheet.
+          const sent = featureSpellCard(pc, feature, undefined, rollOptions(e), undefined, rules);
+          const traits = sent.changes?.traits;
+          if (traits) updateRecord('pcs', pc.id, { traits });
+          const armor = sent.card.armor;
+          toast(`${feature.spell} cast`, {
+            description: `${pc.name || 'They'} cast it with ${feature.name}, without a spell slot${armor ? `: Armor Class ${pc.ac} → ${armor.ac} while it lasts (13 + Dex, unarmored).` : '.'}`,
+            ...(armor ? { duration: 10_000, action: { label: `Use As Your Armor Class (${armor.ac})`, onClick: () => updateRecord('pcs', pc.id, { ac: armor.ac }) } } : {}),
+          });
         }}
       >
         <ZapIcon /> {feature.spell}

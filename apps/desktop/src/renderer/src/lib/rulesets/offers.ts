@@ -26,6 +26,12 @@ export type Offer = {
   maxSize?: 'large';
   /** It simply happens on a hit (no choice): put on by itself when the table applies rules automatically. */
   automatic?: boolean;
+  /**
+   * Extra damage that comes with it, once an attack (Brutal Strike's 1d10, 2d10
+   * from level 17, of the weapon's type): rolled on the card the first time one
+   * of its group is used. `group` names the roll ("Brutal Strike Damage").
+   */
+  extra?: { dice: string; group: string };
 };
 
 /** Sizes, smallest first, for an offer's size limit. */
@@ -60,9 +66,22 @@ export function masteryOffer(property: string | undefined): Offer | null {
   return property === 'Sap' ? SAP : property === 'Slow' ? SLOW : property === 'Vex' ? VEX : property === 'Push' ? PUSH : null;
 }
 
-/** A barbarian's Brutal Strike (2024): the effects their level gives (Forceful and Hamstring Blow from 9, Staggering and Sundering Blow from 13). */
+/** Brutal Strike's extra damage at a barbarian level (2024): 1d10, 2d10 from 17 (Improved Brutal Strike). */
+export const brutalStrikeDice = (barbarianLevel: number) => (barbarianLevel >= 17 ? '2d10' : '1d10');
+
+/**
+ * A barbarian's Brutal Strike (2024): the effects their level gives (Forceful
+ * and Hamstring Blow from 9, Staggering and Sundering Blow from 13), each
+ * with its extra damage (rolled once an attack, whichever is used first; from
+ * 17 two different effects can go with one hit).
+ */
 export function brutalStrikeOffers(barbarianLevel: number): Offer[] {
   if (barbarianLevel < 9) return [];
+  const extra = { dice: brutalStrikeDice(barbarianLevel), group: 'Brutal Strike' };
+  return brutalStrikeEffects(barbarianLevel).map((o) => ({ ...o, extra }));
+}
+
+function brutalStrikeEffects(barbarianLevel: number): Offer[] {
   const out: Offer[] = [
     { name: 'Forceful Blow', text: 'Pushed 15 feet straight away from the barbarian.', effects: [], push: 15 },
     {

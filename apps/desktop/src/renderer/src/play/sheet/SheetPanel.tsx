@@ -1,5 +1,5 @@
 import { DicesIcon, HeartIcon, MessageSquareShareIcon, MoonIcon, SkullIcon, SunIcon, SwordIcon, XIcon } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { PillTabs } from '@/components/shared/bits';
 import { SelectField } from '@/components/shared/SelectField';
 import { Button } from '@/components/ui/button';
@@ -12,7 +12,7 @@ import { classLine, hitDice, isMulticlass } from '@/lib/multiclass';
 import { ABILITY_NAME, damage, heal, modifier, saveBonus, signed, skillBonus, SKILLS, spellAttack, spellSaveDc } from '@/lib/tabletop';
 import { canAct, diedOfExhaustion, effectiveSpeed, exhaustionLevel, withExhaustion } from '@/lib/rulesets/conditions';
 import { attackMastery, withoutModifier } from '@/lib/rulesets/mastery';
-import { attackRules, attacksPerAction, hasPactBlade, keepsOffHandModifier, rageFeature, rageNote, weaponAbility, weaponTraits } from '@/lib/rulesets/fighting';
+import { attacksPerAction, hasPactBlade, keepsOffHandModifier, rageFeature, rageNote, weaponAbility, weaponTraits } from '@/lib/rulesets/fighting';
 import { onInitiative } from '@/lib/rulesets/initiative';
 import { combineEdges } from '@/lib/rulesets/conditions';
 import { Switch } from '@/components/ui/switch';
@@ -23,7 +23,7 @@ import { cn } from '@/lib/utils';
 import { usePreferences } from '@/stores/preferences';
 import type { BoardAccess } from '@/tabletop/battlemap/tokens/resolve';
 import { postCard, putInitiative, surprisedNow, type Speaker } from '../table/actions';
-import { withAttackRules, withRefills } from './tableRules';
+import { sheetAttack, withRefills } from './tableRules';
 import { checkConcentration, endConcentration, startConcentration } from '../table/apply';
 import { useTableRules } from '../table/rules';
 import { usePlayUi } from '../scenes/ui';
@@ -81,13 +81,6 @@ export function SheetPanel({ world, access, speaker, onClose }: { world: World; 
   const monsterOptions: SheetOptions = { ...options, affected: { rules: rulesetOf(world), who: { conditions: rollerToken_?.conditions ?? [], exhaustion: rollerToken_?.exhaustion, ...fx } } };
   const [secret, setSecret] = useState(false);
   const [extras, setExtras] = useState(false);
-  // Vex, from the chat: Advantage on the next attack.
-  const nextMode = usePlayUi((s) => s.nextMode);
-  useEffect(() => {
-    if (!nextMode) return;
-    setOptions((o) => ({ ...o, mode: nextMode }));
-    usePlayUi.getState().setNextMode(null);
-  }, [nextMode]);
 
   /** Sends a card to the chat (the GM only, if asked) and puts what it spent on the sheet. */
   const send = ({ card, changes }: Sent) => {
@@ -190,15 +183,15 @@ function PcSheet({ pc, world, options: picked, send, speaker, fx, tokenId, acces
   const rollInitiative = () => {
     const surprised = auto && rules.play.surprise.edge === 'disadvantage' && surprisedNow(world, pc.id);
     const o = surprised ? { ...options, mode: combineEdges([options.mode === 'normal' ? null : options.mode, 'disadvantage']) } : options;
-    const { refills, traits } = onInitiative(rules, pc, auto);
+    const { refills, changes } = onInitiative(rules, pc, auto);
     const rolled = initiativeCard(`${pc.name}${surprised ? ' · Surprised' : ''}`, pcInitiative(pc), o);
-    const sent = withRefills(traits ? { ...rolled, changes: { traits } } : rolled, pc.id, refills);
+    const sent = withRefills(changes ? { ...rolled, changes } : rolled, pc.id, refills);
     send(sent);
     putInitiative(world, pc.id, sent.card.rolls[0]!.total);
   };
 
   /** An attack with the rules at the table on it (lib/rulesets/fighting.ts): what they add, or (automation off) say to add. */
-  const rulesFor = (a: PlayerCharacter['attacks'][number]) => attackRules(a, { rules, pc, info: itemInfo(a.name), item: itemInfo, auto });
+  const rulesFor = (a: PlayerCharacter['attacks'][number]) => sheetAttack(a, { rules, pc, info: itemInfo(a.name), item: itemInfo, auto });
 
   const dc = spellSaveDc(pc);
   const atk = spellAttack(pc);
@@ -344,9 +337,7 @@ function PcSheet({ pc, world, options: picked, send, speaker, fx, tokenId, acces
               pc.attacks.map((sheet, i) => {
                 const mastery = attackMastery(rules, pc, sheet);
                 // The rules at the table on it (Rage, a fighting style, the pact weapon): its numbers as rolled, and its card's facts and options.
-                const ar = rulesFor(sheet);
-                const a = { name: sheet.name, bonus: ar.bonus, damage: ar.damage };
-                const decorate = (s: Sent, damage = true) => withAttackRules(s, damage ? ar : { ...ar, gwf: undefined, savage: undefined }, auto);
+                const { attack: a, decorate } = rulesFor(sheet);
                 const info = itemInfo(a.name);
                 const w = weaponTraits(info);
                 const mod = modifier(pc.abilities[weaponAbility(info, pc.abilities)]);

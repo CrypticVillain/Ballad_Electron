@@ -36,9 +36,6 @@ type PlayUi = {
   /** The game log beside the board (Play's window): everything that happened, the GM's Undo and Redo. */
   events: boolean;
   setEvents: (open: boolean) => void;
-  /** The Sheet's next roll's mode, set from the chat (Vex: Advantage on the next attack); the Sheet takes it and clears it. */
-  nextMode: 'advantage' | 'disadvantage' | null;
-  setNextMode: (mode: 'advantage' | 'disadvantage' | null) => void;
 };
 
 export const usePlayUi = create<PlayUi>((set) => ({
@@ -62,6 +59,4 @@ export const usePlayUi = create<PlayUi>((set) => ({
   setSheet: (sheet) => set({ sheet }),
   events: false,
   setEvents: (events) => set({ events }),
-  nextMode: null,
-  setNextMode: (nextMode) => set({ nextMode }),
 }));

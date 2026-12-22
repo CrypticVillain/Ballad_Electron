@@ -10,6 +10,7 @@ import type { D20Test, RollEdge } from './types';
  *
  *   sourceTurnStart / sourceTurnEnd   the start or end of the next turn of whoever caused it (Sap, Slow; Vex)
  *   targetTurnStart / targetTurnEnd   the start or end of the next turn of whoever has it
+ *   turnEnd       the end of this turn, whoever's it is (Savage Attacker's once a turn)
  *   rounds        so many rounds: at the start of its causer's turn that many rounds on (else the round's start)
  *   concentration while its causer concentrates on the spell they were concentrating on when it began
  *   used          when it's used (`once`: its next attack, save or check); nothing else ends it
@@ -29,7 +30,7 @@ import type { D20Test, RollEdge } from './types';
  */
 
 /** When an effect ends (see above). */
-export const END_KINDS = ['sourceTurnStart', 'sourceTurnEnd', 'targetTurnStart', 'targetTurnEnd', 'rounds', 'concentration', 'used', 'removed'] as const;
+export const END_KINDS = ['sourceTurnStart', 'sourceTurnEnd', 'targetTurnStart', 'targetTurnEnd', 'turnEnd', 'rounds', 'concentration', 'used', 'removed'] as const;
 export type EndKind = (typeof END_KINDS)[number];
 
 export const END_LABEL: Record<EndKind, string> = {
@@ -37,6 +38,7 @@ export const END_LABEL: Record<EndKind, string> = {
   sourceTurnEnd: 'End Of Its Causer’s Next Turn',
   targetTurnStart: 'Start Of Its Next Turn',
   targetTurnEnd: 'End Of Its Next Turn',
+  turnEnd: 'End Of This Turn',
   rounds: 'After Some Rounds',
   concentration: 'While Its Causer Concentrates',
   used: 'When It’s Used',
@@ -128,6 +130,10 @@ export function endPoint(end: EndKind, order: Order | null | undefined, ids: { s
     if (at < 0) return { round: order.round + n, tokenId: null, phase: 'start' };
     return { round: order.round + n - (at > cur ? 1 : 0), tokenId: who!, phase: 'start' };
   }
+  if (end === 'turnEnd') {
+    const id = ids_[Math.max(0, cur)];
+    return id ? { round: order.round, tokenId: id, phase: 'end' } : null;
+  }
   if (at < 0) return null;
   return { round: at > cur ? order.round : order.round + 1, tokenId: who!, phase: end.endsWith('End') ? 'end' : 'start' };
 }
@@ -165,6 +171,27 @@ export function begin(e: Omit<ActiveEffect, 'at'>, target: string, ctx: EffectCo
   const at = endPoint(e.end, ctx.order, { source: e.sourceTokenId, target }, e.rounds);
   const spell = e.end === 'concentration' && e.sourceTokenId ? (ctx.concentrating(e.sourceTokenId) ?? null) : undefined;
   return { ...e, ...(turnBased(e.end) ? { at } : {}), ...(spell !== undefined ? { spell } : {}) };
+}
+
+/**
+ * A fight began (or the token joined one): effects begun outside a fight,
+ * whose ending names a turn, get their point in the turn order now (a fight
+ * just started: before its first turn, so the first combatant's start of
+ * turn is still to come). Those whose turn-taker isn't in it stay as they
+ * were (someone ends them). Unchanged: the same array.
+ */
+export function anchorEffects(effects: readonly ActiveEffect[] | undefined, target: string, order: Order, starting = false): ActiveEffect[] {
+  const list = effects ?? [];
+  const from: Order = starting ? { ...order, turn: -1 } : order;
+  let changed = false;
+  const out = list.map((e) => {
+    if (!turnBased(e.end) || e.at || e.due || e.end === 'turnEnd') return e;
+    const at = endPoint(e.end, from, { source: e.sourceTokenId, target }, e.rounds);
+    if (!at) return e;
+    changed = true;
+    return { ...e, at };
+  });
+  return changed ? out : (list as ActiveEffect[]);
 }
 
 /** A token's effects with one more: one that `replaces` takes the place of any by its name. */
@@ -240,6 +267,7 @@ export function endWords(e: ActiveEffect, name: (tokenId: string | null | undefi
     sourceTurnEnd: `at the end of ${source}’s next turn`,
     targetTurnStart: 'at the start of its next turn',
     targetTurnEnd: 'at the end of its next turn',
+    turnEnd: 'at the end of this turn',
     rounds: `after ${e.rounds ?? 1} ${(e.rounds ?? 1) === 1 ? 'round' : 'rounds'}`,
   };
   let when: string;
@@ -249,4 +277,18 @@ export function endWords(e: ActiveEffect, name: (tokenId: string | null | undefi
   else when = [once, turn[e.end]].filter(Boolean).join(' or ');
   const due = ctx && hasEnded(e, ctx) ? ' (due now)' : turnBased(e.end) && !e.at ? ' (outside a fight: end it by hand)' : '';
   return `Ends ${when}${due}.`;
+}
+
+/** A timed effect as a token's marker on the board lists it: its name and when it ends. */
+export type EffectBadge = { id: string; name: string; ends: string };
+
+/**
+ * The effects a token's marker shows a viewer: those that still count, none
+ * the GM hid unless the viewer is the GM (a player never gets them anyway:
+ * main/tableAccess), each with its ending in words.
+ */
+export function effectBadges(effects: readonly ActiveEffect[] | undefined, ctx: EffectContext, gm: boolean, name: (tokenId: string | null | undefined) => string): EffectBadge[] {
+  return activeEffects(effects, ctx)
+    .filter((e) => gm || !e.hidden)
+    .map((e) => ({ id: e.id, name: `${e.name}${e.hidden ? ' (hidden)' : ''}`, ends: endWords(e, name, ctx) }));
 }

@@ -86,6 +86,8 @@ export type BoardTable = {
   onDoor?: (id: string) => DoorAnswer;
   /** Walls, closed doors and windows stop the players' tokens (Play's Table Settings). */
   wallsStop?: boolean;
+  /** A token's timed effects this viewer sees, for its marker (play/table/effects effectBadges). */
+  effects?: (view: TokenView) => { id: string; name: string; ends: string }[];
 };
 
 type Camera = { x: number; y: number; zoom: number; rotation: number };
@@ -651,6 +653,7 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
         active={table?.activeTokenId}
         targeted={targeted}
         onTarget={table?.targets?.onToggle}
+        effects={table?.effects}
       />
     );
   /** A line template's width: one square of the grid's (5 ft). */
