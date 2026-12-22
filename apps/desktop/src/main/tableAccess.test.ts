@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { forPlayer, fromPlayer } from './tableAccess';
+import { forPlayer, fromPlayer, playerEffects } from './tableAccess';
 
 const campaign = {
   version: 5,
@@ -60,4 +60,49 @@ test('a player changes their own macros, never a table, the GM’s macros or a s
   );
   assert.deepEqual(out[2]!.record, { id: 's', combat: { round: 2 }, nowPlaying: { trackId: 'm' }, ambiencePlaying: { rain: 't' } }, 'the turn moves on; the music, ambience and sounds stay the GM’s');
   assert.deepEqual(out[4]!.record, { id: 'card', accountId: 'gm', to: [], card: { kind: 'attack', targets: [] } }, 'still the GM’s, still for the GM');
+});
+
+test('timed effects: a player sees none the GM hid, and none of a hidden token’s', () => {
+  const tokens = {
+    goblin: { id: 'goblin', hidden: false, effects: [{ id: 'sap', name: 'Sap' }, { id: 'curse', name: 'Hex', hidden: true }] },
+    lurker: { id: 'lurker', hidden: true, effects: [{ id: 'mark', name: 'Hunter’s Mark' }] },
+    plain: { id: 'plain', hidden: false },
+  };
+  const seen = forPlayer({ tokens }, 'sam') as { tokens: Record<string, { effects?: { id: string }[] }> };
+  assert.deepEqual(seen.tokens.goblin!.effects!.map((e) => e.id), ['sap']);
+  assert.deepEqual(seen.tokens.lurker!.effects, []);
+  assert.equal('effects' in seen.tokens.plain!, false);
+});
+
+test('timed effects from a player: theirs on their own tokens; elsewhere only what they caused, and what their roll used up', () => {
+  const gms = { id: 'gms', by: 'gm', name: 'Sap' };
+  const once = { id: 'once', by: 'gm', name: 'Sundering Blow', once: true };
+  const mine = { id: 'mine', by: 'sam', name: 'Vex' };
+  const hidden = { id: 'hidden', by: 'gm', name: 'Hex', hidden: true };
+  // On the goblin (not theirs): they end their own Vex and use up the Sundering Blow; the GM's Sap they can't end; the hidden Hex they never saw stays.
+  assert.deepEqual(playerEffects([gms, once, mine, hidden], [], 'sam', false).map((e) => e.id), ['gms', 'hidden']);
+  // They can't change the GM's, or put one on as someone else.
+  assert.deepEqual(playerEffects([gms], [{ ...gms, name: 'Nothing' }, { id: 'new', by: 'gm', name: 'Faked' }], 'sam', false), [gms]);
+  // Their own effect on the goblin: put on, changed.
+  assert.deepEqual(playerEffects([], [mine], 'sam', false), [mine]);
+  assert.deepEqual(playerEffects([mine], [{ ...mine, name: 'Vexed' }], 'sam', false)[0]!.name, 'Vexed');
+  // On a token they control: anything, but never one the GM hid, and never hiding one.
+  const own = playerEffects([gms, hidden], [{ ...gms, name: 'Sapped' }, { id: 'new', by: 'sam', name: 'Bless', hidden: true }], 'sam', true);
+  assert.deepEqual(own.map((e) => [e.id, (e as { name?: string }).name, e.hidden]), [['gms', 'Sapped', undefined], ['hidden', 'Hex', true], ['new', 'Bless', undefined]]);
+  // A hidden token: nothing they send changes its effects.
+  assert.deepEqual(playerEffects([gms], [], 'sam', true, true), [gms]);
+});
+
+test('fromPlayer holds a token’s effects to that: by who controls it (its own list, else its sheet’s player)', () => {
+  const stored = {
+    tokens: {
+      goblin: { id: 'goblin', kind: 'monster', effects: [{ id: 'sap', by: 'gm' }] },
+      brin: { id: 'brin', kind: 'pc', refId: 'pc1', effects: [{ id: 'sap', by: 'gm' }] },
+    },
+    pcs: { pc1: { id: 'pc1', ownerAccountId: 'sam' } },
+  } as Record<string, Record<string, Record<string, unknown>>>;
+  const get = (collection: string, id: string) => (stored[collection]?.[id] ?? null) as never;
+  const sent = (id: string) => [{ collection: 'tokens', id, record: { ...stored.tokens![id], effects: [] } }];
+  assert.deepEqual((fromPlayer(sent('goblin'), 'sam', get)[0]!.record as { effects: unknown[] }).effects, [{ id: 'sap', by: 'gm' }], 'not theirs: kept');
+  assert.deepEqual((fromPlayer(sent('brin'), 'sam', get)[0]!.record as { effects: unknown[] }).effects, [], 'their character’s token: ended');
 });

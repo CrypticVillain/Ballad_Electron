@@ -29,6 +29,7 @@ import type { Macro } from '@/play/macros/model';
 import type { RandomTable } from '@/tabletop/tables/model';
 import type { Loot } from '@/tabletop/encounters/rewards';
 import type { RulesetId } from '@/lib/rulesets/ids';
+import type { DefenseText } from '@/lib/rulesets/defenses';
 import type { Arc } from '@/writing/arcs/model';
 import type { Board } from '@/writing/boards/model';
 import type { WorldCalendar } from '@/writing/calendar/model';
@@ -471,6 +472,8 @@ export type PlayerCharacter = BaseRecord & {
   masteries?: string[];
   /** The spell they're concentrating on (Play marks it when they cast one), or none. */
   concentrating?: string | null;
+  /** Damage resistances, immunities and vulnerabilities added by hand, beside their species' (lib/rulesets/defenses.ts). */
+  defenses?: DefenseText;
   attacks: { name: string; bonus: number; damage: string }[];
   /** className: the class that gave it (whose ability casts it, for a multiclass character); unset on older ones. */
   spells: { name: string; level: number; prepared: boolean; className?: string }[];

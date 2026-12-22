@@ -33,7 +33,9 @@ const modeNote = (o: SheetOptions) => (o.mode === 'advantage' ? ' (Advantage)' :
 function d20(label: string, bonus: number, o: SheetOptions, rng: Rng, test?: D20Test, ability?: Ability): CardRoll {
   const adj = test && o.affected ? adjustRoll(o.affected.rules, o.affected.who, test, ability) : null;
   const mode: RollMode = adj?.edges.length ? combineEdges([o.mode === 'normal' ? null : o.mode, ...adj.edges]) : o.mode;
-  const extra = adj?.penalty ? `${tidy(o.d20Extra)}-${adj.penalty}` : o.d20Extra;
+  // Exhaustion's penalty off, an effect's bonus on (Sundering Blow's +5).
+  const net = (adj?.bonus ?? 0) - (adj?.penalty ?? 0);
+  const extra = net ? `${tidy(o.d20Extra)}${net > 0 ? '+' : ''}${net}` : o.d20Extra;
   return cardRoll(`${label}${modeNote({ ...o, mode })}`, d20Expression(bonus, mode, extra), {}, rng)!;
 }
 

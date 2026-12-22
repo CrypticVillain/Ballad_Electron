@@ -8,7 +8,12 @@
  *           log only as they may read it (what it changed: their own events')
  *   changes their own macros only; no random table; a scene, never its music,
  *           ambience or sound effects (the GM's); the chat as themselves (no
- *           roll on the GM's tables), never whom an entry is for
+ *           roll on the GM's tables), never whom an entry is for; a token's
+ *           timed effects only on tokens they control or that they caused
+ *           (and one-time ones their roll used up), never a hidden one
+ *
+ * A token's timed effects (play/table/effects): a player sees none of a
+ * hidden token's, and none the GM hid.
  */
 
 type Rec = Record<string, unknown> & { accountId?: string; to?: string[]; playerText?: string | null; shown?: boolean; text?: string; card?: { kind?: string } };
@@ -25,6 +30,39 @@ const seesEntry = (e: Rec, me: string) => !e.to || e.accountId === me || e.to.in
 /** Whether a player sees a game log event (play/table/events seesEvent, for a player). */
 const seesEvent = (e: Rec, me: string) => (e.accountId === me ? true : e.to ? e.to.includes(me) : e.playerText !== null || Boolean(e.shown));
 
+/** A timed effect, as far as who may change it goes. */
+type Fx = { id: string; by?: string; once?: boolean; hidden?: boolean };
+type Tok = Rec & { hidden?: boolean; effects?: Fx[]; assignees?: string[]; kind?: string; refId?: string | null };
+
+/** A token's effects as a player sees them: none of a hidden token's, none the GM hid. */
+export const shownEffects = (t: Tok): Tok => (t.effects ? { ...t, effects: t.hidden ? [] : t.effects.filter((e) => !e.hidden) } : t);
+
+/**
+ * A token's effects as the campaign takes them from a player (`owns`: a
+ * token they control): theirs to add, change and end on it; elsewhere only
+ * the ones they caused, and a one-time one their roll used up. What the GM
+ * hid, or any on a hidden token, stays as it was.
+ */
+export function playerEffects<T extends Fx>(stored: T[] | undefined, sent: T[] | undefined, me: string, owns: boolean, hiddenToken = false): T[] {
+  const now = stored ?? [];
+  if (hiddenToken) return now;
+  const theirs = sent ?? [];
+  const out: T[] = [];
+  for (const s of now) {
+    const e = theirs.find((x) => x.id === s.id);
+    if (s.hidden) out.push(s);
+    else if (owns || s.by === me) {
+      if (e) out.push({ ...e, hidden: undefined });
+    } else if (e || !s.once) out.push(s);
+  }
+  for (const e of theirs) if (!now.some((s) => s.id === e.id) && (owns || e.by === me)) out.push({ ...e, by: e.by ?? me, hidden: undefined });
+  return out.map((e) => {
+    if (e.hidden !== undefined) return e;
+    const { hidden: _hidden, ...rest } = e;
+    return rest as T;
+  });
+}
+
 /** A campaign's records (by collection, then id) as a player (`me`) sees them. */
 export function forPlayer(records: Record<string, unknown>, me: string): Record<string, unknown> {
   const out: Record<string, unknown> = { ...records };
@@ -38,6 +76,7 @@ export function forPlayer(records: Record<string, unknown>, me: string): Record<
   };
   if (records.randomTables) out.randomTables = {};
   each('macros', (r) => (mine(r, me) ? r : null));
+  each('tokens', (r) => shownEffects(r as Tok));
   each('tableLog', (r) => (seesEntry(r, me) ? r : null));
   each('gameLog', (r) => {
     if (!seesEvent(r, me)) return null;
@@ -67,6 +106,14 @@ export function fromPlayer(changes: Change[], me: string, stored: (collection: s
         else delete kept[k];
       }
       return [{ ...c, record: kept }];
+    }
+    if (c.collection === 'tokens' && record && now && ((record as Tok).effects || (now as Tok).effects)) {
+      // Timed effects: on their own tokens, or the ones they caused (playerEffects).
+      const t = now as Tok;
+      const pc = t.kind === 'pc' && t.refId ? stored('pcs', t.refId) : null;
+      const owns = t.assignees ? t.assignees.includes(me) : Boolean(pc && (pc as { ownerAccountId?: string }).ownerAccountId === me);
+      const effects = playerEffects(t.effects, (record as Tok).effects, me, owns, Boolean(t.hidden));
+      return [{ ...c, record: { ...record, effects } }];
     }
     if (c.collection === 'tableLog' || c.collection === 'gameLog') {
       // New: theirs, and (the chat) no roll on the GM's tables. Changed (a target's save on a card): who wrote it, and whom it's for, stay.

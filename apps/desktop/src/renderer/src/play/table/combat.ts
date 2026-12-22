@@ -1,3 +1,4 @@
+import { afterDefense, type DefenseCall } from '@/lib/rulesets/defenses';
 import type { CardRoll, CardTarget, RollCard } from '../sheet/rolls';
 
 /**
@@ -18,12 +19,19 @@ export function hitOrMiss(attack: CardRoll, ac: number | null): 'crit' | 'hit' |
   return attack.total >= ac ? 'hit' : 'miss';
 }
 
-/** How Apply puts a roll on its targets: all of it, half, double, half to those that made the save, or as healing. */
-export type ApplyHow = 'full' | 'half' | 'double' | 'saves' | 'heal';
+/**
+ * How Apply puts a roll on its targets: all of it, half, double, none, half
+ * to those that made the save, as healing, or as each one's defenses say
+ * (lib/rulesets/defenses: resistant half, vulnerable double, immune none;
+ * after halving for a save made).
+ */
+export type ApplyHow = 'full' | 'half' | 'double' | 'none' | 'saves' | 'defenses' | 'heal';
 
-/** What one target takes from a roll's total (rounded down, as 5e rounds). */
-export function amountFor(total: number, how: ApplyHow, target?: Pick<CardTarget, 'save'>): number {
+/** What one target takes from a roll's total (rounded down, as 5e rounds). `defense`: how its defenses take the roll's damage type ('defenses'). */
+export function amountFor(total: number, how: ApplyHow, target?: Pick<CardTarget, 'save'>, defense?: DefenseCall['how'] | null): number {
   const n = Math.max(0, total);
+  if (how === 'none') return 0;
+  if (how === 'defenses') return afterDefense(target?.save?.success ? Math.floor(n / 2) : n, defense ?? 'full');
   if (how === 'half' || (how === 'saves' && target?.save?.success)) return Math.floor(n / 2);
   if (how === 'double') return n * 2;
   return n;

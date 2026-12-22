@@ -64,6 +64,23 @@ function conditionPhrases(b: unknown, a: unknown): string[] {
   return [...after.filter((c) => !before.includes(c)).map((c) => `is ${c}`), ...before.filter((c) => !after.includes(c)).map((c) => `is no longer ${c}`)];
 }
 
+type Fx = { id: string; name: string; hidden?: boolean; due?: boolean };
+
+/** Timed effects coming, going and changing (play/table/effects): the players don't read of a hidden one. */
+function effectPhrases(b: unknown, a: unknown): { gm: string[]; players: string[] } {
+  const before = (b as Fx[] | undefined) ?? [];
+  const after = (a as Fx[] | undefined) ?? [];
+  const out = { gm: [] as string[], players: [] as string[] };
+  const say = (s: string, hidden?: boolean) => (out.gm.push(s), hidden ? undefined : out.players.push(s));
+  for (const e of after.filter((x) => !before.some((y) => y.id === x.id))) say(`gets ${e.name}`, e.hidden);
+  for (const e of before.filter((x) => !after.some((y) => y.id === x.id))) say(`loses ${e.name}`, e.hidden);
+  for (const e of after) {
+    const was = before.find((y) => y.id === e.id);
+    if (was && JSON.stringify(was) !== JSON.stringify(e)) say(e.due && !was.due ? `has ${e.name} due to end` : `has ${e.name} changed`, e.hidden && was.hidden);
+  }
+  return out;
+}
+
 function concentrationPhrase(b: unknown, a: unknown): string {
   return a ? `concentrates on ${a as string}` : `stops concentrating on ${b as string}`;
 }
@@ -95,6 +112,11 @@ function token(b: Rec | null, a: Rec | null, ctx: DescribeContext): Described {
       players.push(...p.players);
     } else if (key === 'conditions') conditionPhrases(b.conditions, a!.conditions).forEach(both);
     else if (key === 'concentrating') both(concentrationPhrase(b.concentrating, a!.concentrating));
+    else if (key === 'effects') {
+      const p = effectPhrases(b.effects, a!.effects);
+      gm.push(...p.gm);
+      players.push(...p.players);
+    } else if (key === 'defenses') gm.push('has its damage defenses changed');
     else if (key === 'fate') both(a!.fate === 'dead' ? 'is dead' : a!.fate === 'downed' ? 'is down' : b.fate === 'dead' ? 'isn’t dead after all' : 'is up again');
     else if (key === 'hidden') {
       if (a!.hidden) gm.push('is hidden from the players');
@@ -108,7 +130,7 @@ function token(b: Rec | null, a: Rec | null, ctx: DescribeContext): Described {
   return { gm: [sentence(name, gm)].filter(Boolean), players: !onTable || (secret && !appeared) ? [] : [sentence(name, players)].filter(Boolean) };
 }
 
-const SHEET_PARTS: Record<string, string> = { inventory: 'items', traits: 'features', attacks: 'attacks', spells: 'spells', xp: 'XP', inspiration: 'inspiration', coins: 'coins', notes: 'notes', level: 'level', classes: 'classes' };
+const SHEET_PARTS: Record<string, string> = { inventory: 'items', traits: 'features', attacks: 'attacks', spells: 'spells', xp: 'XP', inspiration: 'inspiration', coins: 'coins', notes: 'notes', level: 'level', classes: 'classes', defenses: 'damage defenses' };
 
 function sheet(b: Rec | null, a: Rec | null): Described {
   const pc = (a ?? b)!;

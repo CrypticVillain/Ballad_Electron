@@ -1,6 +1,8 @@
 import type { BaseRecord, InkStroke } from '@/lib/model';
 import { TOKEN_CELLS } from '../../../../shared/walls';
 import type { TokenLight, VisionSettings, Wall } from './geometry/vision';
+import type { ActiveEffect } from '@/lib/rulesets/effects';
+import type { DefenseText } from '@/lib/rulesets/defenses';
 
 /**
  * Tabletop → Battle maps: the map board both Tabletop and Play use (Play draws
@@ -173,6 +175,10 @@ export type Token = BaseRecord & {
   darkvision?: number;
   /** A light it carries (a torch, a lantern): what the scene's darkness shows around it. */
   light?: TokenLight | null;
+  /** Timed effects on it (Sap, Slow, a spell's), each with who caused it and when it ends (lib/rulesets/effects.ts). A party member's are on their token too. */
+  effects?: ActiveEffect[];
+  /** Damage resistances, immunities and vulnerabilities set by hand, in place of its stat block's (not a party member's: theirs are on their sheet). */
+  defenses?: DefenseText | null;
 };
 
 /**

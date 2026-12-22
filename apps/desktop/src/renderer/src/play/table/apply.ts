@@ -5,7 +5,7 @@ import { ABILITY_NAME, modifier, saveBonus } from '@/lib/tabletop';
 import { rulesetOf } from '@/lib/rulesets';
 import { adjustRoll, combineEdges } from '@/lib/rulesets/conditions';
 import { useVault } from '@/stores/vault';
-import { changeHp } from '@/tabletop/battlemap/tokens/actions';
+import { addCondition, changeHp } from '@/tabletop/battlemap/tokens/actions';
 import type { TokenFate } from '@/tabletop/battlemap/model';
 import { canMove, type BoardAccess, type TokenView } from '@/tabletop/battlemap/tokens/resolve';
 import { cardRoll, d20Expression, type CardTarget, type RollCard, type SaveResult } from '../sheet/rolls';
@@ -15,6 +15,9 @@ import { amountFor, concentrationDc, type ApplyHow } from './combat';
 import type { TableEntry } from './model';
 import { rulesOf } from './rules';
 import { viewOf } from './targets';
+import { defensesOf } from './defenses';
+import { damageTypeOf, defenseCall } from '@/lib/rulesets/defenses';
+import { hitTargets, rollEffects, spendEffects } from './effects';
 
 /**
  * Play → what the chat's cards do at the table (Table Settings turns each
@@ -48,9 +51,13 @@ function saveBonusOf(view: TokenView, ability: Ability): number {
  * Dexterity fail outright).
  */
 function rollSave(view: TokenView, ability: Ability, dc: number): SaveResult | null {
-  const adj = adjustRoll(rulesetOf(store().vault.worlds[view.token.worldId]), { conditions: view.conditions, exhaustion: view.exhaustion }, 'save', ability);
-  const r = cardRoll(`${ABILITY_NAME[ability]} Save`, d20Expression(saveBonusOf(view, ability), combineEdges(adj.edges), adj.penalty ? `-${adj.penalty}` : ''));
+  // Its timed effects too (Staggering Blow's Disadvantage), used up by the roll when the table applies rules automatically.
+  const fx = rollEffects(view.token.worldId, view.token.id, []);
+  const adj = adjustRoll(rulesetOf(store().vault.worlds[view.token.worldId]), { conditions: view.conditions, exhaustion: view.exhaustion, effects: fx.effects, remind: fx.remind }, 'save', ability);
+  const net = adj.bonus - adj.penalty;
+  const r = cardRoll(`${ABILITY_NAME[ability]} Save`, d20Expression(saveBonusOf(view, ability), combineEdges(adj.edges), net ? `${net > 0 ? '+' : ''}${net}` : ''));
   const notes = adj.notes.length ? ` (${adj.notes.join(', ')})` : '';
+  if (r) spendEffects(adj.used, [view.token.id]);
   return r ? { total: r.total, detail: `${r.expression} → ${r.detail}${notes}`, natural: r.natural ?? null, success: !adj.autoFail && r.total >= dc } : null;
 }
 
@@ -62,6 +69,8 @@ export function rollTargetSave(entry: TableEntry, tokenId: string) {
   const result = rollSave(view, card.save.ability, card.save.dc);
   if (!result) return;
   patchCard(entry, { targets: card.targets.map((t) => (t.tokenId === tokenId ? { ...t, save: result } : t)) });
+  // Topple, on a target it surely hit that fails the save: Prone (Apply Rules Automatically; else Knock Prone is offered).
+  if (card.mastery?.property === 'Topple' && !result.success && rulesOf(view.token.worldId).applyRules && hitTargets(card).some((h) => h.known && h.tokenId === tokenId)) addCondition(view.token, 'Prone');
 }
 
 /**
@@ -78,11 +87,14 @@ export function applyRoll(entry: TableEntry, rollIndex: number, how: ApplyHow, t
     const view = viewOf(id);
     if (!view || !mayApply(access, view, speaker.worldId)) continue;
     const target: CardTarget | undefined = card.targets?.find((t) => t.tokenId === id);
-    const amount = amountFor(roll.total, how, target);
-    if (!amount) continue;
-    changeHp(view.token, amount, how === 'heal' ? 'heal' : 'damage');
+    // As its defenses take the roll's damage type (resistant, vulnerable, immune), if that's what was picked.
+    const call = how === 'defenses' ? defenseCall(damageTypeOf(roll.type || roll.label), defensesOf(view)) : null;
+    const amount = amountFor(roll.total, how, target, call?.how);
+    // None at all (an immune target, picked as such) is still said on the card.
+    if (!amount && how !== 'none' && how !== 'defenses') continue;
+    if (amount) changeHp(view.token, amount, how === 'heal' ? 'heal' : 'damage');
     applied.push({ name: view.name, amount, ...(how === 'heal' ? { heal: true } : {}) });
-    if (how !== 'heal') checkConcentration(concentratorOf(view), amount, speaker);
+    if (how !== 'heal' && amount) checkConcentration(concentratorOf(view), amount, speaker);
   }
   if (!applied.length) return void toast('Nothing to apply it to', { description: 'Target tokens (right-click) or pick them on the board first.' });
   patchCard(entry, { applied: [...(card.applied ?? []), ...applied] });

@@ -1,4 +1,5 @@
 import type { Ability } from '@/lib/model';
+import { adjustByEffects, speedChange, type ActiveEffect } from './effects';
 import type { ConditionEffect, D20Test, RollEdge, Ruleset } from './types';
 
 /**
@@ -15,8 +16,14 @@ import type { ConditionEffect, D20Test, RollEdge, Ruleset } from './types';
  * the condition is at level 1.
  */
 
-/** Whoever has conditions: a character's sheet, a token, a combatant. */
-export type Afflicted = { conditions?: readonly string[]; exhaustion?: number | null };
+/**
+ * Whoever has conditions: a character's sheet, a token, a combatant. With
+ * timed effects (lib/rulesets/effects.ts) too, when Play knows them: their
+ * own that still count (`effects`), and on an attack, its targets' that
+ * count against it (`against`, `attacker`: the roller's token). `remind`:
+ * the table doesn't apply rules automatically, so effects are only said.
+ */
+export type Afflicted = { conditions?: readonly string[]; exhaustion?: number | null; effects?: readonly ActiveEffect[]; against?: readonly ActiveEffect[]; attacker?: string | null; remind?: boolean };
 
 /** Their exhaustion level, 0-6 (0: none). */
 export function exhaustionLevel(who: Afflicted | null | undefined, max = 6): number {
@@ -56,6 +63,10 @@ export type RollAdjustment = {
   edges: RollEdge[];
   /** Taken off the roll (2024 exhaustion: 2 a level). */
   penalty: number;
+  /** Added to the roll (an effect's: Sundering Blow's +5). */
+  bonus: number;
+  /** One-time effects the roll uses up (Sap, Vex), by id: Play ends them once it's sent. */
+  used: string[];
   /** A save they fail without rolling (Paralyzed, Stunned…: Strength and Dexterity). */
   autoFail: boolean;
   /** "Poisoned: Disadvantage", "Exhaustion 2: −4". */
@@ -66,7 +77,7 @@ const EDGE_WORD: Record<RollEdge, string> = { advantage: 'Advantage', disadvanta
 
 /** What their conditions and exhaustion do to one d20 test (a save's ability, for the saves that depend on it). */
 export function adjustRoll(rules: Ruleset, who: Afflicted | null | undefined, test: D20Test, ability?: Ability): RollAdjustment {
-  const out: RollAdjustment = { edges: [], penalty: 0, autoFail: false, notes: [] };
+  const out: RollAdjustment = { edges: [], penalty: 0, bonus: 0, autoFail: false, notes: [], used: [] };
   if (!who) return out;
   const effect = (c: string): ConditionEffect => rules.conditionEffects[c] ?? {};
   for (const c of conditionsInEffect(rules, who.conditions)) {
@@ -98,6 +109,16 @@ export function adjustRoll(rules: Ruleset, who: Afflicted | null | undefined, te
     const parts = [edge ? EDGE_WORD[edge] : '', penalty ? `−${penalty}` : ''].filter(Boolean);
     if (parts.length) out.notes.push(`Exhaustion ${level}: ${parts.join(', ')}`);
   }
+  if (who.effects?.length || who.against?.length) {
+    const fx = adjustByEffects(test, ability, who.effects, who.against, who.attacker);
+    if (who.remind) out.notes.push(...fx.notes.map((n) => `${n} (not applied)`));
+    else {
+      out.edges.push(...fx.edges);
+      out.bonus += fx.bonus;
+      out.notes.push(...fx.notes);
+      out.used.push(...fx.used);
+    }
+  }
   return out;
 }
 
@@ -106,7 +127,9 @@ export function effectiveSpeed(rules: Ruleset, who: Afflicted | null | undefined
   if (!who) return base;
   if (conditionsInEffect(rules, who.conditions).some((c) => rules.conditionEffects[c]?.speedZero)) return 0;
   const level = exhaustionLevel(who, rules.exhaustion.max);
-  return level ? Math.max(0, rules.exhaustion.speed(level, base)) : base;
+  const speed = level ? Math.max(0, rules.exhaustion.speed(level, base)) : base;
+  // Effects (Slow, Hamstring Blow) on top, unless the table only says them.
+  return who.remind ? speed : Math.max(0, speed + speedChange(who.effects));
 }
 
 /** Whether they can take actions (and reactions): not while Incapacitated, or anything that brings it. */

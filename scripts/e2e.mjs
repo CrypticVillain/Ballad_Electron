@@ -103,6 +103,8 @@ const AREAS = [
   { when: /lib\/(rulesets|encounterMath|library)|screens\/library\/|play\/sheet\/|play\/table\/(CardActions|apply)|screens\/tabletop\/(CharacterSheet|WeaponMastery|CompendiumScreen)|tabletop\/battlemap\/tokens\//, files: ['rules2024'] },
   // The 2024 rules' character origins and the creator built on them: a character made end to end under each ruleset.
   { when: /lib\/rulesets\/srd52\/origins|lib\/compendium\/classes|screens\/tabletop\/CharacterCreator/, files: ['origins2024'] },
+  // Timed effects, pushes and damage defenses: the rules, Play's table, the token panel and what the table holds a player to.
+  { when: /lib\/rulesets\/(effects|offers|defenses|conditions|mastery)|play\/table\/(effects|push|defenses|HitOffers|EffectsList|DefensesField|CardActions|apply|actions|TurnOrder|rules)|play\/sheet\/|tabletop\/battlemap\/tokens\/|src\/main\/table(Access)?\.ts/, files: ['effects'] },
   // Play runs on Tabletop's shared board, music and players.
   { when: /src\/renderer\/src\/tabletop\/(battlemap|music|members|encounters)\/|src\/main\/(table|media)\.ts/, files: ['play', 'play-board'] },
 ];

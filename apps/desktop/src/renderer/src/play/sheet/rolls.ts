@@ -65,6 +65,10 @@ export type RollCard = {
   concentration?: string;
   /** A 2024 attack with a mastered weapon: its property (Topple's DC), for the chat's buttons (play/table/CardActions). */
   mastery?: { property: string; dc?: number };
+  /** Who rolled it at the table: their token (on the scene the table sees) and sheet, for what a hit does (play/table/effects). */
+  by?: { tokenId: string | null; pcId: string | null };
+  /** Timed effects it put on its targets (Sap, Slow, Vex…), shown on it with End. */
+  effects?: { tokenId: string; effectId: string; name: string }[];
   /** Concentration put to the test (damage taken): whose, on what, the save's DC and (once rolled) how it went. */
   check?: { tokenId: string | null; pcId: string | null; spell: string; dc: number; result?: SaveResult };
 };

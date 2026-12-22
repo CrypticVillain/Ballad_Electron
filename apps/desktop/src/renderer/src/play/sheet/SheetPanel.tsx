@@ -25,6 +25,12 @@ import { usePlayUi } from '../scenes/ui';
 import { attackCard, damageCard, extraAttackCard, hitCard, spellInfoCard, weaponCard, checkCard, deathSaveCard, featureCard, hitDieCard, initiativeCard, itemCard, monsterActionCard, monsterSaveCard, pcInitiative, saveCard, skillCard, spellCard, textCard, type Sent, type SheetOptions, featureSpellCard } from './cards';
 import { splitDamage, type RollMode } from './rolls';
 import { useCharacterRuleset } from '@/lib/rulesets/hooks';
+import { rulesetOf } from '@/lib/rulesets';
+import { useVault } from '@/stores/vault';
+import { useBoardUi } from '@/tabletop/battlemap/ui';
+import { afterRoll, rollEffects, rollerToken, type RollEffects } from '../table/effects';
+import { useTargets } from '../table/targets';
+import { EffectsList } from '../table/EffectsList';
 
 const ABILITIES: Ability[] = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
 const MODES: { value: RollMode; label: string }[] = [
@@ -59,6 +65,15 @@ export function SheetPanel({ world, access, speaker, onClose }: { world: World; 
   const pc = party.find((p) => p.id === who);
   const monster = who?.startsWith('m:') ? creatures.find((m) => `m:${m.id}` === who) : undefined;
   const [options, setOptions] = useState<SheetOptions>({ mode: 'normal', d20Extra: '', damageExtra: '' });
+  // Timed effects on whoever rolls (their token on the scene the table sees) and on their targets: play/table/effects.
+  const picked = useBoardUi((s) => s.selected);
+  const targetIds = useTargets((s) => s.ids);
+  useVault((s) => (liveId ? s.vault.playScenes[liveId]?.combat : null));
+  useTableRules(world.id);
+  const rollerId = pc ? rollerToken(world.id, { pcId: pc.id }) : monster ? rollerToken(world.id, { monsterId: monster.id }, picked) : null;
+  const fx = rollEffects(world.id, rollerId, targetIds);
+  const rollerToken_ = rollerId ? tokens.find((t) => t.id === rollerId) : undefined;
+  const monsterOptions: SheetOptions = { ...options, affected: { rules: rulesetOf(world), who: { conditions: rollerToken_?.conditions ?? [], exhaustion: rollerToken_?.exhaustion, ...fx } } };
   const [secret, setSecret] = useState(false);
   const [extras, setExtras] = useState(false);
   // Vex, from the chat: Advantage on the next attack.
@@ -72,7 +87,9 @@ export function SheetPanel({ world, access, speaker, onClose }: { world: World; 
   /** Sends a card to the chat (the GM only, if asked) and puts what it spent on the sheet. */
   const send = ({ card, changes }: Sent) => {
     if (pc && changes) updateRecord('pcs', pc.id, changes);
-    postCard(speaker, card, secret ? [] : undefined);
+    const entry = postCard(speaker, { ...card, by: { tokenId: rollerId, pcId: pc?.id ?? null } }, secret ? [] : undefined);
+    // One-time effects its roll used end; a mastered weapon's Sap, Slow or Vex goes on what it hit (Apply Rules Automatically).
+    afterRoll(entry, speaker, rollerId);
     // A spell that needs concentration: they concentrate on it now (Table Settings).
     if (pc && card.concentration) startConcentration(pc.id, card.concentration, speaker);
     // The chat opens for it only if Settings → Dice says so; else it stays as you left it (its button shows what's new).
@@ -116,7 +133,7 @@ export function SheetPanel({ world, access, speaker, onClose }: { world: World; 
             )}
           </div>
           <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
-            {pc ? <PcSheet pc={pc} world={world} options={options} send={send} speaker={speaker} /> : monster ? <MonsterSheet m={monster} options={options} send={send} /> : null}
+            {pc ? <PcSheet pc={pc} world={world} options={options} send={send} speaker={speaker} fx={fx} tokenId={rollerId} access={access} /> : monster ? <MonsterSheet m={monster} options={monsterOptions} send={send} /> : null}
           </div>
         </>
       )}
@@ -135,12 +152,13 @@ function Extra({ label, value, placeholder, onChange }: { label: string; value: 
 
 type Tab = 'checks' | 'actions' | 'spells' | 'features' | 'items';
 
-function PcSheet({ pc, world, options: picked, send, speaker }: { pc: PlayerCharacter; world: World; options: SheetOptions; send: (s: Sent) => void; speaker: Speaker }) {
+function PcSheet({ pc, world, options: picked, send, speaker, fx, tokenId, access }: { pc: PlayerCharacter; world: World; options: SheetOptions; send: (s: Sent) => void; speaker: Speaker; fx: RollEffects; tokenId: string | null; access: BoardAccess }) {
   const rules = useCharacterRuleset(pc);
-  // Their conditions and exhaustion count on every roll, by their rules.
-  const options: SheetOptions = { ...picked, affected: { rules, who: pc } };
+  // Their conditions, exhaustion and timed effects count on every roll, by their rules.
+  const who = { conditions: pc.conditions, exhaustion: pc.exhaustion, ...fx };
+  const options: SheetOptions = { ...picked, affected: { rules, who } };
   const exhaustion = exhaustionLevel(pc, rules.exhaustion.max);
-  const speed = effectiveSpeed(rules, pc, pc.speed);
+  const speed = effectiveSpeed(rules, who, pc.speed);
   const concentration = useTableRules(world.id).concentration;
   const [tab, setTab] = useState<Tab>('actions');
   const spells = useSpells();
@@ -185,7 +203,7 @@ function PcSheet({ pc, world, options: picked, send, speaker }: { pc: PlayerChar
             <span className="text-muted-foreground">HP</span> <b>{pc.hp.current}</b>/{pc.hp.max}
             {pc.hp.temp > 0 && <span className="text-muted-foreground"> +{pc.hp.temp}</span>}
           </span>
-          <span aria-label="Speed" title={speed !== pc.speed ? `${pc.speed} ft, less for their conditions` : undefined}>
+          <span aria-label="Speed" title={speed !== pc.speed ? `${pc.speed} ft, less for their conditions and effects` : undefined}>
             <span className="text-muted-foreground">Speed</span> {speed}
             {speed !== pc.speed && <span className="text-destructive"> (of {pc.speed})</span>}
           </span>
@@ -239,6 +257,8 @@ function PcSheet({ pc, world, options: picked, send, speaker }: { pc: PlayerChar
             </Button>
           </div>
         )}
+        {/* Timed effects on their token, and those they caused: added, changed and ended by hand too. */}
+        {tokenId && <EffectsList tokenId={tokenId} speaker={speaker} access={access} compact />}
         {pc.hp.current === 0 && (
           <div className="flex items-center gap-2 text-[12px]">
             <Button variant="outline" size="xs" onClick={() => send(deathSaveCard(pc))}>
