@@ -14,7 +14,9 @@ import { classesOf, isMulticlass } from '@/lib/multiclass';
 import { COMBAT_ACTIONS, shortRest } from '@/lib/tabletop';
 import type { Feature, PlayerCharacter } from '@/lib/model';
 import { cn } from '@/lib/utils';
-import { featureCard, textCard } from '@/play/sheet/cards';
+import { featureCard, featureSpellCard, textCard } from '@/play/sheet/cards';
+import { sameName, useSpells } from '@/lib/compendium';
+import { pactRestored } from '@/lib/rulesets/warlock';
 import { rollOptions, usePlayMode } from '@/play/sheet/playMode';
 import { Card, SendToTableButton, useEditable } from './CharacterSheet';
 import { FeatureDialog } from './SheetDialogs';
@@ -220,6 +222,8 @@ function FeatureCard({ pc, feature, onEdit }: { pc: PlayerCharacter; feature: Fe
         {feature.action && feature.action !== 'passive' && <span className="rounded-full bg-primary/12 px-2 py-0.5 font-mono text-[10px] text-primary uppercase">{KIND_LABEL[feature.action]}</span>}
         {feature.uses && <Uses pc={pc} feature={feature} />}
         {feature.roll && <RollButton feature={feature} pc={pc} />}
+        {feature.spell && <CastButton pc={pc} feature={feature} />}
+        {!feature.spell && feature.uses && pactRestored({ ...pc, pact: pc.pact ? { ...pc.pact, used: pc.pact.max } : undefined }, feature) && <PactButton pc={pc} feature={feature} />}
         {play && <SendToTableButton label={feature.name || 'it'} onClick={() => play.send(featureCard(pc, feature, false, rollOptions()))} />}
         <span className="flex gap-0.5 opacity-0 group-hover/row:opacity-100 focus-within:opacity-100">
           <Hint label="Edit">
@@ -293,6 +297,52 @@ export function Uses({ pc, feature }: { pc: PlayerCharacter; feature: Feature })
         <span className="ml-0.5 font-mono text-[10px] text-muted-foreground uppercase">{uses.reset === 'short' ? 'SR' : uses.reset === 'long' ? 'LR' : ''}</span>
       </span>
     </Hint>
+  );
+}
+
+/** Casts the spell a feature casts without a slot (Mystic Arcanum, an invocation): at the table, its card; else a use spent. */
+function CastButton({ pc, feature }: { pc: PlayerCharacter; feature: Feature }) {
+  const play = usePlayMode();
+  const spells = useSpells();
+  const rules = useCharacterRuleset(pc);
+  const left = feature.uses ? feature.uses.max - feature.uses.used : null;
+  return (
+    <Hint label={`Cast ${feature.spell} without a spell slot${feature.uses ? ', spending a use' : ', at will'}${play ? ' at the table' : ''}`}>
+      <Button
+        variant="outline"
+        size="xs"
+        aria-label={`Cast ${feature.spell} (${feature.name})`}
+        disabled={left !== null && left <= 0}
+        onClick={(e) => {
+          if (play) return play.send(featureSpellCard(pc, feature, spells.find((s) => !s.hidden && sameName(s.name, feature.spell!)), rollOptions(e), undefined, rules));
+          if (feature.uses) changeTrait(pc, feature.id, { uses: { ...feature.uses, used: feature.uses.used + 1 } });
+          toast(`${feature.spell} cast`, { description: `${pc.name || 'They'} cast it with ${feature.name}, without a spell slot.` });
+        }}
+      >
+        <ZapIcon /> {feature.spell}
+      </Button>
+    </Hint>
+  );
+}
+
+/** Magical Cunning, Eldritch Master: a use spent, Pact Magic slots back. */
+function PactButton({ pc, feature }: { pc: PlayerCharacter; feature: Feature }) {
+  const play = usePlayMode();
+  const left = feature.uses!.max - feature.uses!.used;
+  return (
+    <Button
+      variant="outline"
+      size="xs"
+      aria-label={`Use ${feature.name}`}
+      disabled={left <= 0 || !pc.pact?.used}
+      onClick={(e) => {
+        const sent = featureCard(pc, feature, true, rollOptions(e));
+        if (play) return play.send(sent);
+        if (sent.changes) updateRecord('pcs', pc.id, sent.changes);
+      }}
+    >
+      <RefreshCwIcon /> Slots Back
+    </Button>
   );
 }
 

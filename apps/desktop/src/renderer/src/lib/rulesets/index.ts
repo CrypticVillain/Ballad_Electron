@@ -13,8 +13,10 @@ import type { Ruleset } from './types';
  * difficulty, the character creator's steps and where ability bonuses come
  * from). Pure; tests in rulesets.test.ts.
  *
- *   'srd-5.2'  5e 2024 Rules (SRD 5.2), the default for anything new.
- *              A PLACEHOLDER for now (srd52.ts): every hook borrows srd-5.1's.
+ *   'srd-5.2'  5e 2024 Rules (SRD 5.2), the default for anything new
+ *              (srd52.ts): its classes, features, spellcasting, multiclassing
+ *              and proficiency are its own (srd52/); the hooks on its
+ *              FALLBACKS still borrow srd-5.1's.
  *   'srd-5.1'  5e 2014 Rules (SRD 5.1), what Ballad has always played (srd51.ts,
  *              wrapping lib/compendium). Everything made before rulesets is under it.
  *
@@ -47,7 +49,7 @@ import type { Ruleset } from './types';
  */
 
 export { asRulesetId, DEFAULT_RULESET, isRulesetId, LEGACY_RULESET, RULESET_IDS, type RulesetId } from './ids';
-export type { CasterKind, CreationRules, CreationStep, EncounterRules, Feat, FeatureEntry, MulticlassRules, Ruleset, RulesetHook } from './types';
+export type { CasterKind, CreationRules, CreationStep, EncounterRules, Feat, FeatureEntry, Invocation, MulticlassRules, PactBoon, Ruleset, RulesetHook } from './types';
 
 export const RULESETS: Readonly<Record<RulesetId, Ruleset>> = { 'srd-5.2': SRD_52, 'srd-5.1': SRD_51 };
 

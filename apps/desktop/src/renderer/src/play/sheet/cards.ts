@@ -1,8 +1,10 @@
 import { hitDice, setHitDiceUsed } from '@/lib/multiclass';
 import type { Ability, Feature, Item, ItemInfo, Monster, PlayerCharacter, SpellInfo } from '@/lib/model';
 import { ABILITY_NAME, modifier, saveBonus, signed, skillBonus, spellAttack, spellSaveDc, initiative as initiativeBonus } from '@/lib/tabletop';
-import { castDice, cardRoll, d20Expression, damageRolls, itemHealing, parseAction, parseSpell, splitDamage, tidy, type CardRoll, type RollCard, type RollMode } from './rolls';
+import { attackCount, castDice, cardRoll, d20Expression, damageRolls, itemHealing, parseAction, parseSpell, splitDamage, tidy, type CardRoll, type RollCard, type RollMode } from './rolls';
 import { rulesetOf, type Ruleset } from '@/lib/rulesets';
+import { pactRestored, spellBoost } from '@/lib/rulesets/warlock';
+import { classesOf } from '@/lib/multiclass';
 
 /**
  * Play → what each thing on a sheet sends to the chat (pure: the random
@@ -56,46 +58,65 @@ export function attackCard(who: string, attack: { name: string; bonus: number; d
 
 /**
  * A spell cast (at `slot`; a cantrip at 0): its attack roll or save DC, its
- * damage or healing as cast, the slot spent, and its text. A spell the
- * compendium doesn't know is sent by name. `how`: the class it was learned
- * from (a multiclass character casts it with that class's ability), and
- * whether the slot is a multiclass warlock's Pact Magic; `rules`, the
- * ruleset the character plays by (lib/rulesets: useCharacterRuleset; else
+ * damage or healing as cast, the slot spent, and its text. A spell that makes
+ * several attacks (Eldritch Blast's beams, Scorching Ray's rays) rolls each
+ * one, to hit and damage, so each can go at its own target. Their invocations
+ * count (Agonizing Blast's Charisma on each beam, Eldritch Spear's range). A
+ * spell the compendium doesn't know is sent by name. `how`: the class it was
+ * learned from (a multiclass character casts it with that class's ability),
+ * whether the slot is a multiclass warlock's Pact Magic, and `free`: cast
+ * without a slot by a feature (Mystic Arcanum), named in the subtitle; `rules`,
+ * the ruleset the character plays by (lib/rulesets: useCharacterRuleset; else
  * their own).
  */
-export function spellCard(sheet: PlayerCharacter, name: string, info: SpellInfo | undefined, slot: number, o: SheetOptions, rng: Rng = Math.random, how: { className?: string; pact?: boolean; rules?: Ruleset } = {}): Sent {
-  const pc = { ...sheet, spellcasting: (how.rules ?? rulesetOf(sheet)).multiclass.spellAbility(sheet, how, info) };
+export function spellCard(sheet: PlayerCharacter, name: string, info: SpellInfo | undefined, slot: number, o: SheetOptions, rng: Rng = Math.random, how: { className?: string; pact?: boolean; rules?: Ruleset; free?: string } = {}): Sent {
+  const rules = how.rules ?? rulesetOf(sheet);
+  const pc = { ...sheet, spellcasting: rules.multiclass.spellAbility(sheet, how, info) };
   const level = info?.level ?? 0;
   const facts: { label: string; value: string }[] = [];
   const rolls: CardRoll[] = [];
   const changes: Partial<PlayerCharacter> = {};
-  if (how.pact && pc.pact && level > 0) {
+  if (how.free) {
+    // Cast by a feature: no slot.
+  } else if (how.pact && pc.pact && level > 0) {
     if (pc.pact.used < pc.pact.max) changes.pact = { ...pc.pact, used: pc.pact.used + 1 };
   } else if (slot > 0 && level > 0) {
     const [max, used] = pc.slots[slot - 1] ?? [0, 0];
     if (used < max) changes.slots = pc.slots.map((s, i) => (i === slot - 1 ? [s[0], s[1] + 1] : s));
   }
-  if (!info) return { card: { kind: 'spell', title: name, subtitle: `${pc.name} casts it`, rolls }, changes };
+  if (!info) return { card: { kind: 'spell', title: name, subtitle: `${pc.name} casts it${how.free ? ` · ${how.free}` : ''}`, rolls }, changes };
   const fx = parseSpell(info);
+  const boost = spellBoost(pc, info, rules);
   const mod = pc.spellcasting ? modifier(pc.abilities[pc.spellcasting]) : 0;
-  let crit = false;
-  if (fx.attack) {
+  const cast = level === 0 ? 0 : Math.max(slot, level);
+  const damageOf = () => fx.damage.map((d, i) => ({ dice: `${castDice(d.dice, info, fx, cast, pc.level)}${i === 0 && boost.damage ? signed(boost.damage) : ''}`, type: d.type }));
+  const attacks = fx.attack ? attackCount(fx, cast, pc.level) : 1;
+  if (fx.attack && attacks > 1) {
     const bonus = spellAttack(pc) ?? 0;
-    const hit = d20(`${fx.attack === 'melee' ? 'Melee' : 'Ranged'} Spell Attack`, bonus, o, rng);
-    crit = hit.natural === 20;
-    rolls.push(hit);
+    const noun = fx.attacks?.noun ?? 'Attack';
+    for (let n = 1; n <= attacks; n++) {
+      const hit = d20(`${noun} ${n}: ${fx.attack === 'melee' ? 'Melee' : 'Ranged'} Spell Attack`, bonus, o, rng);
+      rolls.push(hit, ...damageRolls(damageOf(), hit.natural === 20, o.damageExtra, rng).map((r) => ({ ...r, label: `${noun} ${n}: ${r.label}` })));
+    }
+  } else {
+    let crit = false;
+    if (fx.attack) {
+      const bonus = spellAttack(pc) ?? 0;
+      const hit = d20(`${fx.attack === 'melee' ? 'Melee' : 'Ranged'} Spell Attack`, bonus, o, rng);
+      crit = hit.natural === 20;
+      rolls.push(hit);
+    }
+    rolls.push(...damageRolls(damageOf(), crit, o.damageExtra, rng));
   }
   if (fx.save) facts.push({ label: 'Save', value: `DC ${spellSaveDc(pc) ?? '?'} ${ABILITY_NAME[fx.save]}` });
-  const cast = level === 0 ? 0 : Math.max(slot, level);
-  rolls.push(...damageRolls(fx.damage.map((d) => ({ dice: castDice(d.dice, info, fx, cast, pc.level), type: d.type })), crit, o.damageExtra, rng));
   if (fx.healing) {
     const dice = castDice(fx.healing.dice, info, fx, cast, pc.level);
     const r = cardRoll('Healing', `${dice}${fx.healing.addModifier && mod ? signed(mod) : ''}`, { heal: true }, rng);
     if (r) rolls.push(r);
   }
-  facts.push({ label: 'Casting', value: info.castingTime }, { label: 'Range', value: info.range });
+  facts.push({ label: 'Casting', value: info.castingTime }, { label: 'Range', value: boost.range });
   if (info.duration) facts.push({ label: 'Duration', value: `${info.concentration ? 'Concentration, ' : ''}${info.duration}` });
-  const subtitle = level === 0 ? `${pc.name} · Cantrip` : `${pc.name} · ${ord(level)}-level ${info.school}${cast > level ? ` · cast at ${ord(cast)} level` : ''}`;
+  const subtitle = `${level === 0 ? `${pc.name} · Cantrip` : `${pc.name} · ${ord(level)}-level ${info.school}${cast > level ? ` · cast at ${ord(cast)} level` : ''}`}${how.free ? ` · ${how.free}` : ''}`;
   const dc = spellSaveDc(pc);
   return {
     card: {
@@ -112,7 +133,20 @@ export function spellCard(sheet: PlayerCharacter, name: string, info: SpellInfo 
   };
 }
 
-/** A feature: its text; used (`use`), a use ticked and its roll (Second Wind's 1d10 + level). */
+/**
+ * A feature that casts a spell without a slot (Mystic Arcanum, an invocation,
+ * Favored Enemy's Hunter's Mark), used: the spell cast at its own level by the
+ * class the feature is from, and a use spent if it has them (none left: not cast).
+ */
+export function featureSpellCard(pc: PlayerCharacter, feature: Feature, info: SpellInfo | undefined, o: SheetOptions, rng: Rng = Math.random, rules: Ruleset = rulesetOf(pc)): Sent {
+  if (feature.uses && feature.uses.used >= feature.uses.max) return textCard(feature.name, pc.name, `No uses of ${feature.name} left: it comes back after a ${feature.uses.reset === 'short' ? 'short or long' : 'long'} rest.`);
+  const owner = rules.featureOwner(classesOf(pc), feature).cls?.name;
+  const sent = spellCard(pc, feature.spell ?? '', info, 0, o, rng, { rules, free: feature.name, ...(owner ? { className: owner } : {}) });
+  const traits = feature.uses ? (pc.traits ?? []).map((t) => (t.id === feature.id ? { ...t, uses: { ...feature.uses!, used: feature.uses!.used + 1 } } : t)) : undefined;
+  return { card: sent.card, changes: { ...sent.changes, ...(traits ? { traits } : {}) } };
+}
+
+/** A feature: its text; used (`use`), a use ticked and its roll (Second Wind's 1d10 + level), and what it gives back (Magical Cunning's Pact Magic slots). */
 export function featureCard(pc: PlayerCharacter, feature: Feature, use: boolean, o: SheetOptions, rng: Rng = Math.random): Sent {
   const rolls: CardRoll[] = [];
   let changes: Partial<PlayerCharacter> | undefined;
@@ -120,7 +154,12 @@ export function featureCard(pc: PlayerCharacter, feature: Feature, use: boolean,
     const r = cardRoll(feature.name, tidy(feature.roll), {}, rng);
     if (r) rolls.push(r);
   }
-  if (use && feature.uses && feature.uses.used < feature.uses.max) changes = { traits: (pc.traits ?? []).map((t) => (t.id === feature.id ? { ...t, uses: { ...feature.uses!, used: feature.uses!.used + 1 } } : t)) };
+  if (use && feature.uses && feature.uses.used < feature.uses.max) {
+    changes = { traits: (pc.traits ?? []).map((t) => (t.id === feature.id ? { ...t, uses: { ...feature.uses!, used: feature.uses!.used + 1 } } : t)) };
+    // Magical Cunning, Eldritch Master: Pact Magic slots back.
+    const pact = pactRestored(pc, feature);
+    if (pact) changes.pact = pact;
+  }
   const left = feature.uses ? feature.uses.max - feature.uses.used - (changes ? 1 : 0) : null;
   const facts = [...(feature.action && feature.action !== 'passive' ? [{ label: 'Use', value: { action: 'Action', bonus: 'Bonus Action', reaction: 'Reaction' }[feature.action] }] : []), ...(left !== null ? [{ label: 'Uses Left', value: `${left} of ${feature.uses!.max}` }] : [])];
   void o;

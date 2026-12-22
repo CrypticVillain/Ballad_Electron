@@ -395,6 +395,10 @@ export type Feature = {
   roll?: string;
   /** How it's used in a turn (listed in Actions too), or passive. */
   action?: 'action' | 'bonus' | 'reaction' | 'passive';
+  /** A spell it casts without a slot (Mystic Arcanum's, an invocation's, Favored Enemy's Hunter's Mark), at its own level, spending a use if it has them. */
+  spell?: string;
+  /** What was picked for it: the cantrip an invocation improves (Agonizing Blast's Eldritch Blast). */
+  choice?: string;
 };
 
 export const COINS = ['cp', 'sp', 'ep', 'gp', 'pp'] as const;

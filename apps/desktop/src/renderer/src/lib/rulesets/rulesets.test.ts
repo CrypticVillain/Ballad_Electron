@@ -109,8 +109,10 @@ test('the 2024 rules: registered, and what each hook still borrows from the 2014
   assert.equal(r.id, 'srd-5.2');
   assert.match(r.credit, /SRD 5\.2/);
   assert.deepEqual(r.fallbacks, FALLBACKS);
+  for (const filled of ['classes', 'features', 'proficiency', 'spellcasting', 'multiclass'] as const) assert.ok(!FALLBACKS.includes(filled), `${filled}: the 2024 rules' own`);
   for (const [hook, members] of Object.entries(HOOKS) as [RulesetHook, (r: Ruleset) => unknown[]][]) {
     const borrowed = members(r).every((m, i) => m === members(RULESETS['srd-5.1'])[i]);
     if (FALLBACKS.includes(hook)) assert.ok(borrowed, `${hook} is listed as borrowed but has 2024 members: take it off FALLBACKS`);
+    else assert.ok(!members(r).some((m, i) => m === members(RULESETS['srd-5.1'])[i] && typeof m !== 'number'), `${hook} is off FALLBACKS but still borrows a 2014 member`);
   }
 });

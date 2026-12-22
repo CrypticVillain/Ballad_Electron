@@ -3,6 +3,7 @@ import * as classes from '@/lib/compendium/classes';
 import * as multiclass from '@/lib/compendium/multiclass';
 import * as encounters from '@/lib/encounterMath';
 import { CONDITION_TEXT, CONDITIONS, proficiencyBonus } from '@/lib/tabletop';
+import { INVOCATIONS_2014, PACT_BOONS_2014 } from './srd51/warlock';
 import type { Ruleset } from './types';
 
 /**
@@ -29,6 +30,8 @@ export const SRD_51: Ruleset = {
   // The SRD 5.1's one feat (Grappler) is in the Library (srd-2014); the creator offers none.
   feats: [],
   features: classes.ALL_FEATURES,
+  invocations: INVOCATIONS_2014,
+  pactBoons: PACT_BOONS_2014,
   primaryAbility: classes.PRIMARY,
   conditions: CONDITIONS,
   conditionText: CONDITION_TEXT,

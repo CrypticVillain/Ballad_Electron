@@ -95,6 +95,8 @@ const AREAS = [
   { when: /src\/shared\/walls|tabletop\/battlemap\/(board|geometry)\/|play\/table\/(apply|rules|describe|history|hooks)/, files: ['doors'] },
   // A character's classes: leveling up, the sheet, Play's sheet and the rules behind them.
   { when: /lib\/(multiclass|tabletop|compendium)|screens\/tabletop\/(LevelUp|ClassesDialog|HitDiceRow|Character|PlayerSheet|Sheet)|play\/sheet\//, files: ['multiclass'] },
+  // Each ruleset's classes, level by level, and the warlock's choices (invocations, Pact Boon, Mystic Arcanum, Eldritch Blast's beams).
+  { when: /lib\/(rulesets|multiclass|compendium)|screens\/tabletop\/(LevelUp|Character|Sheet)|play\/sheet\//, files: ['classes2024'] },
   // Rulesets: which rules a campaign or character plays by, the dropdowns that pick them, and everything that reads the rules through them.
   { when: /lib\/(rulesets|compendium|multiclass|encounterMath)|components\/shared\/RulesetField|components\/dialogs\/WorldDialogs|components\/shell\/WorldMenu|screens\/tabletop\/(CampaignHome|CharacterCreator)|tabletop\/members\/campaigns/, files: ['rulesets', 'tabletop', 'multiclass'] },
   // Play runs on Tabletop's shared board, music and players.

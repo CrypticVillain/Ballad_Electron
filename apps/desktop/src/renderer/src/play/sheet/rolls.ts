@@ -102,7 +102,38 @@ export type SpellEffect = {
   healing?: { dice: string; addModifier: boolean };
   /** At Higher Levels: these dice more for each slot above `from`. */
   perSlot?: { dice: string; from: number };
+  /**
+   * A spell that makes several attacks, each with its own roll and damage
+   * (Eldritch Blast's beams, Scorching Ray's rays): how many, what each is
+   * called, and how the number grows: a cantrip's with the caster's level
+   * (one more at 5, 11 and 17, in place of more dice), a spell's by one
+   * for each slot above `from`.
+   */
+  attacks?: { count: number; noun: string; grows: 'level' | 'slot' | null; from?: number };
 };
+
+const COUNT: Record<string, number> = { two: 2, three: 3, four: 4, five: 5 };
+
+/** A spell's several attacks, read from its words (see SpellEffect.attacks). */
+function attacksOf(spell: Pick<SpellInfo, 'text' | 'higher' | 'level'>): SpellEffect['attacks'] {
+  const all = `${spell.text} ${spell.higher}`;
+  const beams = /\btwo (beams|rays|bolts) at (?:level 5|5th level)/i.exec(all);
+  if (spell.level === 0 && beams) return { count: 1, noun: cap(beams[1]!.slice(0, -1)), grows: 'level' };
+  const many = /\b(two|three|four|five) (?:[a-z]+ )*?(rays|beams|bolts)\b/i.exec(spell.text);
+  if (!many || !/attack (?:roll )?for each (ray|beam|bolt)/i.test(spell.text)) return undefined;
+  const more = /additional (?:ray|beam|bolt) for each (?:spell )?(?:slot )?level above (\d)/i.exec(spell.higher);
+  return { count: COUNT[many[1]!.toLowerCase()]!, noun: cap(many[2]!.slice(0, -1)), grows: more ? 'slot' : null, ...(more ? { from: Number(more[1]) } : {}) };
+}
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+
+/** How many attacks a spell makes as cast (at `slot`; a cantrip, by the caster's level): 1 if it makes one. */
+export function attackCount(effect: SpellEffect, slot: number, casterLevel: number): number {
+  const a = effect.attacks;
+  if (!a) return 1;
+  if (a.grows === 'level') return cantripTimes(casterLevel);
+  if (a.grows === 'slot' && a.from !== undefined && slot > a.from) return a.count + slot - a.from;
+  return a.count;
+}
 
 export function parseSpell(spell: Pick<SpellInfo, 'text' | 'higher' | 'level'>): SpellEffect {
   const text = spell.text;
@@ -115,20 +146,23 @@ export function parseSpell(spell: Pick<SpellInfo, 'text' | 'higher' | 'level'>):
   }
   const heal = /regains?\s+(?:a number of\s+)?hit points equal to\s+(\d+d\d+)(\s*\+\s*your spellcasting ability modifier)?/i.exec(text) ?? /regains?\s+(\d+d\d+(?:\s*\+\s*\d+)?)\s+hit points/i.exec(text);
   const up = /increases by (\d+d\d+) for each (?:slot )?level above (\d)/i.exec(spell.higher);
+  const attacks = attacksOf(spell);
   return {
     ...(save ? { save: ABILITIES[save.toLowerCase()]! } : {}),
     ...(attack ? { attack: attack.toLowerCase() as 'melee' | 'ranged' } : {}),
     damage,
     ...(heal ? { healing: { dice: tidy(heal[1]!), addModifier: Boolean(heal[2]) } } : {}),
     ...(up ? { perSlot: { dice: up[1]!, from: Number(up[2]) } } : {}),
+    ...(attacks ? { attacks } : {}),
   };
 }
 
 /** A cantrip's dice at a character's level: twice at 5th, three times at 11th, four at 17th. */
 export const cantripTimes = (level: number) => (level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1);
 
-/** A spell's damage (or healing) dice as cast: grown by the slot (or, a cantrip, by the caster's level). */
+/** A spell's damage (or healing) dice as cast: grown by the slot (or, a cantrip, by the caster's level; one that makes more attacks instead keeps its dice). */
 export function castDice(dice: string, spell: Pick<SpellInfo, 'level'>, effect: SpellEffect, slot: number, casterLevel: number): string {
+  if (effect.attacks?.grows === 'level') return tidy(dice);
   if (spell.level === 0) {
     const m = /^(\d*)d(\d+)(.*)$/.exec(tidy(dice));
     if (!m) return tidy(dice);
