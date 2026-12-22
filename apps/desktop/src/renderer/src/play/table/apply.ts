@@ -2,6 +2,8 @@ import { toast } from 'sonner';
 import { isOpen, playerDoor, withOpen, type DoorAnswer } from '../../../../shared/walls';
 import type { Ability } from '@/lib/model';
 import { ABILITY_NAME, modifier, saveBonus } from '@/lib/tabletop';
+import { rulesetOf } from '@/lib/rulesets';
+import { adjustRoll, combineEdges } from '@/lib/rulesets/conditions';
 import { useVault } from '@/stores/vault';
 import { changeHp } from '@/tabletop/battlemap/tokens/actions';
 import type { TokenFate } from '@/tabletop/battlemap/model';
@@ -39,10 +41,17 @@ function saveBonusOf(view: TokenView, ability: Ability): number {
   return 0;
 }
 
-/** Rolls a save for a creature against a DC. */
+/**
+ * Rolls a save for a creature against a DC, as its conditions and exhaustion
+ * leave it under the campaign's rules (Restrained: Dexterity with
+ * disadvantage; 2024 exhaustion: 2 off a level; Stunned: Strength and
+ * Dexterity fail outright).
+ */
 function rollSave(view: TokenView, ability: Ability, dc: number): SaveResult | null {
-  const r = cardRoll(`${ABILITY_NAME[ability]} Save`, d20Expression(saveBonusOf(view, ability), 'normal'));
-  return r ? { total: r.total, detail: `${r.expression} → ${r.detail}`, natural: r.natural ?? null, success: r.total >= dc } : null;
+  const adj = adjustRoll(rulesetOf(store().vault.worlds[view.token.worldId]), { conditions: view.conditions, exhaustion: view.exhaustion }, 'save', ability);
+  const r = cardRoll(`${ABILITY_NAME[ability]} Save`, d20Expression(saveBonusOf(view, ability), combineEdges(adj.edges), adj.penalty ? `-${adj.penalty}` : ''));
+  const notes = adj.notes.length ? ` (${adj.notes.join(', ')})` : '';
+  return r ? { total: r.total, detail: `${r.expression} → ${r.detail}${notes}`, natural: r.natural ?? null, success: !adj.autoFail && r.total >= dc } : null;
 }
 
 /** A target's save against the card's DC, rolled and kept on the card. */

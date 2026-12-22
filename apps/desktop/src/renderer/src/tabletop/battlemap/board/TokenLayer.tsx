@@ -68,7 +68,7 @@ export function TokenLayer({
         const on = selected.has(t.id);
         const ring = KIND_TONE[t.kind];
         const aimed = targeted?.has(t.id) ?? false;
-        const label = `${v.name}${v.hp ? `, ${v.hp.current} of ${v.hp.max} hit points` : ''}${v.conditions.length ? `, ${v.conditions.join(', ')}` : ''}${v.concentrating ? `, concentrating on ${v.concentrating}` : ''}${t.fate ? `, ${t.fate === 'dead' ? 'dead' : 'down'}` : ''}${t.hidden ? ', hidden' : ''}${aimed ? ', targeted' : ''}`;
+        const label = `${v.name}${v.hp ? `, ${v.hp.current} of ${v.hp.max} hit points` : ''}${v.conditions.length ? `, ${v.conditions.map((c) => (c === 'Exhaustion' ? `Exhaustion ${v.exhaustion}` : c)).join(', ')}` : ''}${v.concentrating ? `, concentrating on ${v.concentrating}` : ''}${t.fate ? `, ${t.fate === 'dead' ? 'dead' : 'down'}` : ''}${t.hidden ? ', hidden' : ''}${aimed ? ', targeted' : ''}`;
         return (
           <div
             key={t.id}
@@ -119,8 +119,8 @@ export function TokenLayer({
             {v.conditions.length > 0 && (
               <div className="absolute flex flex-wrap justify-end" style={{ right: -4 * k, bottom: -4 * k, gap: 2 * k, maxWidth: w }}>
                 {v.conditions.slice(0, 4).map((c) => (
-                  <span key={c} title={`${c}: ${conditionText[c] ?? ''}`} className="flex items-center justify-center rounded-full bg-amber-400 font-bold text-black shadow" style={{ width: 16 * k, height: 16 * k, fontSize: 9 * k }}>
-                    {c.slice(0, 2)}
+                  <span key={c} title={`${c}${c === 'Exhaustion' ? ` ${v.exhaustion}` : ''}: ${conditionText[c] ?? ''}`} className="flex items-center justify-center rounded-full bg-amber-400 font-bold text-black shadow" style={{ width: 16 * k, height: 16 * k, fontSize: 9 * k }}>
+                    {c === 'Exhaustion' ? `E${v.exhaustion}` : c.slice(0, 2)}
                   </span>
                 ))}
                 {v.conditions.length > 4 && (

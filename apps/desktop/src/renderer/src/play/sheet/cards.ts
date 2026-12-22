@@ -2,7 +2,9 @@ import { hitDice, setHitDiceUsed } from '@/lib/multiclass';
 import type { Ability, Feature, Item, ItemInfo, Monster, PlayerCharacter, SpellInfo } from '@/lib/model';
 import { ABILITY_NAME, modifier, saveBonus, signed, skillBonus, spellAttack, spellSaveDc, initiative as initiativeBonus } from '@/lib/tabletop';
 import { castDice, cardRoll, d20Expression, damageRolls, itemHealing, parseAction, parseSpell, splitDamage, tidy, type CardRoll, type RollCard, type RollMode } from './rolls';
-import { rulesetOf, type Ruleset } from '@/lib/rulesets';
+import { rulesetOf, type D20Test, type Ruleset } from '@/lib/rulesets';
+import { adjustRoll, combineEdges, type Afflicted } from '@/lib/rulesets/conditions';
+import { attackMastery, withoutModifier, type AttackMastery } from '@/lib/rulesets/mastery';
 
 /**
  * Play → what each thing on a sheet sends to the chat (pure: the random
@@ -10,49 +12,125 @@ import { rulesetOf, type Ruleset } from '@/lib/rulesets';
  * sheet (a slot spent, a use ticked, a death save marked, hit points back).
  * Every roll can be with advantage or disadvantage and an extra (Bless's
  * 1d4 on d20s, Hunter's Mark's 1d6 on damage); a natural 20 on an attack
- * doubles its damage dice.
+ * doubles its damage dice. What the roller's conditions and exhaustion do
+ * (lib/rulesets/conditions.ts: Poisoned's disadvantage, 2024 exhaustion's
+ * −2 a level, a Stunned creature's failed save) comes in with `affected`,
+ * and the card says why. A 2024 attack with a mastered weapon carries its
+ * mastery (lib/rulesets/mastery.ts): its words, Topple's save, Graze's damage.
  */
 
-export type SheetOptions = { mode: RollMode; d20Extra: string; damageExtra: string };
+/** Whose conditions count on a roll, under which rules. */
+export type Affected = { rules: Ruleset; who: Afflicted };
+export type SheetOptions = { mode: RollMode; d20Extra: string; damageExtra: string; affected?: Affected };
 export type Sent = { card: RollCard; changes?: Partial<PlayerCharacter> };
 type Rng = () => number;
 
 const ord = (n: number) => `${n}${n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th'}`;
 const modeNote = (o: SheetOptions) => (o.mode === 'advantage' ? ' (Advantage)' : o.mode === 'disadvantage' ? ' (Disadvantage)' : '');
-const d20 = (label: string, bonus: number, o: SheetOptions, rng: Rng) => cardRoll(`${label}${modeNote(o)}`, d20Expression(bonus, o.mode, o.d20Extra), {}, rng)!;
+/** A d20 test: in the mode picked, with what the roller's conditions add (their edge cancels or joins the pick; exhaustion's penalty comes off). */
+function d20(label: string, bonus: number, o: SheetOptions, rng: Rng, test?: D20Test, ability?: Ability): CardRoll {
+  const adj = test && o.affected ? adjustRoll(o.affected.rules, o.affected.who, test, ability) : null;
+  const mode: RollMode = adj?.edges.length ? combineEdges([o.mode === 'normal' ? null : o.mode, ...adj.edges]) : o.mode;
+  const extra = adj?.penalty ? `${tidy(o.d20Extra)}-${adj.penalty}` : o.d20Extra;
+  return cardRoll(`${label}${modeNote({ ...o, mode })}`, d20Expression(bonus, mode, extra), {}, rng)!;
+}
+
+/** What the roller's conditions did to a test, as the card's facts ("Poisoned: Disadvantage · Exhaustion 2: −4"). */
+function conditionFacts(o: SheetOptions, test: D20Test, ability?: Ability): { label: string; value: string }[] {
+  const notes = o.affected ? adjustRoll(o.affected.rules, o.affected.who, test, ability).notes : [];
+  return notes.length ? [{ label: 'Conditions', value: notes.join(' · ') }] : [];
+}
+
+/** A character's own conditions on a roll, if the options don't say whose (under the rules they were given, else their own). */
+export const forPc = (pc: PlayerCharacter, o: SheetOptions, rules?: Ruleset): SheetOptions => own(pc, o, rules);
+const own = (pc: PlayerCharacter, o: SheetOptions, rules?: Ruleset): SheetOptions => (o.affected ? o : { ...o, affected: { rules: rules ?? rulesetOf(pc), who: pc } });
 const ABILITY_OF: Record<string, Ability> = { Strength: 'str', Dexterity: 'dex', Constitution: 'con', Intelligence: 'int', Wisdom: 'wis', Charisma: 'cha' };
 
 export const checkCard = (who: string, ability: Ability, score: number, o: SheetOptions, rng: Rng = Math.random): Sent => ({
-  card: { kind: 'check', title: `${ABILITY_NAME[ability]} Check`, subtitle: who, rolls: [d20('Check', modifier(score), o, rng)] },
+  card: { kind: 'check', title: `${ABILITY_NAME[ability]} Check`, subtitle: who, rolls: [d20('Check', modifier(score), o, rng, 'check')], ...withFacts(conditionFacts(o, 'check')) },
 });
 
-export const saveCard = (pc: PlayerCharacter, ability: Ability, o: SheetOptions, rng: Rng = Math.random): Sent => ({
-  card: { kind: 'save', title: `${ABILITY_NAME[ability]} Save`, subtitle: pc.name, rolls: [d20('Save', saveBonus(pc, ability), o, rng)] },
-});
+/** A save; one their conditions fail outright (Paralyzed, Stunned: Strength and Dexterity) is still rolled, and the card says it fails. */
+export function saveCard(pc: PlayerCharacter, ability: Ability, opts: SheetOptions, rng: Rng = Math.random): Sent {
+  const o = own(pc, opts);
+  const failed = adjustRoll(o.affected!.rules, o.affected!.who, 'save', ability).autoFail;
+  return { card: { kind: 'save', title: `${ABILITY_NAME[ability]} Save`, subtitle: `${pc.name}${failed ? ' · Fails Automatically' : ''}`, rolls: [d20('Save', saveBonus(pc, ability), o, rng, 'save', ability)], ...withFacts(conditionFacts(o, 'save', ability)) } };
+}
 
-export const skillCard = (pc: PlayerCharacter, skill: string, o: SheetOptions, rng: Rng = Math.random): Sent => ({
-  card: { kind: 'skill', title: skill, subtitle: pc.name, rolls: [d20('Check', skillBonus(pc, skill), o, rng)] },
-});
+export function skillCard(pc: PlayerCharacter, skill: string, opts: SheetOptions, rng: Rng = Math.random): Sent {
+  const o = own(pc, opts);
+  return { card: { kind: 'skill', title: skill, subtitle: pc.name, rolls: [d20('Check', skillBonus(pc, skill), o, rng, 'check')], ...withFacts(conditionFacts(o, 'check')) } };
+}
 
 export const initiativeCard = (who: string, bonus: number, o: SheetOptions, rng: Rng = Math.random): Sent => ({
-  card: { kind: 'initiative', title: 'Initiative', subtitle: who, rolls: [d20('Initiative', bonus, o, rng)] },
+  card: { kind: 'initiative', title: 'Initiative', subtitle: who, rolls: [d20('Initiative', bonus, o, rng, 'initiative')], ...withFacts(conditionFacts(o, 'initiative')) },
 });
+
+const withFacts = (facts: { label: string; value: string }[]) => (facts.length ? { facts } : {});
 
 export const pcInitiative = (pc: PlayerCharacter) => initiativeBonus(pc);
 
-/** An attack: to hit (unless it has no bonus: damage only, like Sneak Attack) and its damage, doubled on a natural 20. */
-export function attackCard(who: string, attack: { name: string; bonus: number; damage: string }, o: SheetOptions, rng: Rng = Math.random, text?: string): Sent {
+/**
+ * An attack: to hit (unless it has no bonus: damage only, like Sneak Attack)
+ * and its damage, doubled on a natural 20. `mastery`: a mastered weapon's
+ * (2024): its words and facts, Topple's save against its targets, Graze's
+ * damage for a miss.
+ */
+export function attackCard(who: string, attack: { name: string; bonus: number; damage: string }, o: SheetOptions, rng: Rng = Math.random, text?: string, mastery?: AttackMastery | null): Sent {
   const rolls: CardRoll[] = [];
   let crit = false;
   if (attack.bonus !== 0) {
-    const hit = d20('To Hit', attack.bonus, o, rng);
+    const hit = d20('To Hit', attack.bonus, o, rng, 'attack');
     crit = hit.natural === 20;
     rolls.push(hit);
   }
   const { dice, type } = splitDamage(attack.damage);
   if (dice) rolls.push(...damageRolls([{ dice, type }], crit, o.damageExtra, rng));
-  return { card: { kind: 'attack', title: attack.name || 'Attack', subtitle: who, rolls, ...(text ? { text } : {}) } };
+  if (mastery?.graze) rolls.push(grazeRoll(mastery.graze, type));
+  const facts = [...conditionFacts(o, 'attack'), ...(mastery ? masteryFacts(mastery) : [])];
+  const words = [mastery && `${mastery.property} (Weapon Mastery). ${mastery.text}`, text].filter(Boolean).join('\n\n');
+  return {
+    card: {
+      kind: 'attack',
+      title: attack.name || 'Attack',
+      subtitle: who,
+      rolls,
+      ...withFacts(facts),
+      ...(words ? { text: words } : {}),
+      ...(mastery ? { mastery: { property: mastery.property, ...(mastery.dc ? { dc: mastery.dc } : {}) } } : {}),
+      ...(mastery?.property === 'Topple' && mastery.dc ? { save: { ability: 'con' as const, dc: mastery.dc } } : {}),
+    },
+  };
 }
+
+/** Graze: a miss still deals the ability modifier in the weapon's damage type (no dice: nothing to double). */
+const grazeRoll = (amount: number, type: string): CardRoll => ({ label: 'Graze Damage (On A Miss)', expression: String(amount), total: amount, detail: String(amount), type });
+
+/** A mastery's facts on its card: the property, and its numbers. */
+function masteryFacts(m: AttackMastery): { label: string; value: string }[] {
+  const value =
+    m.property === 'Topple' ? `Topple · DC ${m.dc} Constitution or Prone`
+    : m.property === 'Graze' ? `Graze · ${m.graze ?? 0} on a miss`
+    : m.property === 'Push' ? 'Push · 10 ft away'
+    : m.property === 'Slow' ? 'Slow · Speed −10 ft'
+    : m.property === 'Sap' ? 'Sap · Disadvantage on its next attack'
+    : m.property === 'Vex' ? 'Vex · Advantage on your next attack'
+    : m.property === 'Cleave' ? 'Cleave · one more attack, once a turn'
+    : 'Nick · the Light extra attack in your Attack action';
+  return [{ label: 'Mastery', value }];
+}
+
+/**
+ * Cleave's (or Nick's) extra attack with a mastered weapon: to hit, and its
+ * damage without the ability modifier (unless it's negative).
+ */
+export function extraAttackCard(who: string, attack: { name: string; bonus: number; damage: string }, mastery: AttackMastery, o: SheetOptions, rng: Rng = Math.random): Sent {
+  const sent = attackCard(who, { ...attack, damage: withoutModifier(attack.damage, mastery.mod) }, o, rng);
+  return { card: { ...sent.card, subtitle: `${who} · ${mastery.property}`, text: `${mastery.property} (Weapon Mastery). ${mastery.text}` } };
+}
+
+/** A character's attack with a sheet's weapon: its mastery, if they've mastered it under their rules (2024). */
+export const pcAttackMastery = (rules: Ruleset, pc: PlayerCharacter, attack: { name: string }) => attackMastery(rules, pc, attack);
 
 /**
  * A spell cast (at `slot`; a cantrip at 0): its attack roll or save DC, its
@@ -81,7 +159,7 @@ export function spellCard(sheet: PlayerCharacter, name: string, info: SpellInfo 
   let crit = false;
   if (fx.attack) {
     const bonus = spellAttack(pc) ?? 0;
-    const hit = d20(`${fx.attack === 'melee' ? 'Melee' : 'Ranged'} Spell Attack`, bonus, o, rng);
+    const hit = d20(`${fx.attack === 'melee' ? 'Melee' : 'Ranged'} Spell Attack`, bonus, o, rng, 'attack');
     crit = hit.natural === 20;
     rolls.push(hit);
   }
@@ -93,6 +171,7 @@ export function spellCard(sheet: PlayerCharacter, name: string, info: SpellInfo 
     const r = cardRoll('Healing', `${dice}${fx.healing.addModifier && mod ? signed(mod) : ''}`, { heal: true }, rng);
     if (r) rolls.push(r);
   }
+  if (fx.attack) facts.push(...conditionFacts(o, 'attack'));
   facts.push({ label: 'Casting', value: info.castingTime }, { label: 'Range', value: info.range });
   if (info.duration) facts.push({ label: 'Duration', value: `${info.concentration ? 'Concentration, ' : ''}${info.duration}` });
   const subtitle = level === 0 ? `${pc.name} · Cantrip` : `${pc.name} · ${ord(level)}-level ${info.school}${cast > level ? ` · cast at ${ord(cast)} level` : ''}`;
@@ -172,7 +251,7 @@ export function hitDieCard(pc: PlayerCharacter, rng: Rng = Math.random, die?: nu
   const con = modifier(pc.abilities.con);
   const pools = hitDice(pc);
   const pool = pools.find((p) => (die === undefined ? p.used < p.max : p.die === die));
-  if (!pool || pool.used >= pool.max) return textCard('Hit Die', pc.name, `No ${die ? `d${die} ` : ''}hit dice left. A long rest gives back half of them.`);
+  if (!pool || pool.used >= pool.max) return textCard('Hit Die', pc.name, `No ${die ? `d${die} ` : ''}hit dice left. A long rest gives them back (half of them under the 2014 rules).`);
   const r = cardRoll('Hit Die', `1d${pool.die}${con ? signed(con) : ''}`, { heal: true }, rng)!;
   const gained = Math.max(0, r.total);
   return { card: { kind: 'hitdie', title: 'Hit Die', subtitle: `${pc.name} · ${gained} hit points back`, rolls: [r] }, changes: { hp: { ...pc.hp, current: Math.min(pc.hp.max, pc.hp.current + gained) }, hitDiceUsed: setHitDiceUsed(pc, pool.die, pool.used + 1) } };
@@ -184,7 +263,7 @@ export const textCard = (title: string, subtitle: string, text: string, kind: Ro
 // ── Creatures (the GM's) ──
 
 export const monsterSaveCard = (m: Monster, ability: Ability, o: SheetOptions, rng: Rng = Math.random): Sent => ({
-  card: { kind: 'save', title: `${ABILITY_NAME[ability]} Save`, subtitle: m.name, rolls: [d20('Save', modifier(m.abilities[ability]), o, rng)] },
+  card: { kind: 'save', title: `${ABILITY_NAME[ability]} Save`, subtitle: m.name, rolls: [d20('Save', modifier(m.abilities[ability]), o, rng, 'save', ability)], ...withFacts(conditionFacts(o, 'save', ability)) },
 });
 
 /** A creature's action: its attack roll and damage (doubled on a natural 20), its save DC, its text. */
@@ -193,12 +272,12 @@ export function monsterActionCard(m: Monster, action: { name: string; text: stri
   const rolls: CardRoll[] = [];
   let crit = false;
   if (fx.toHit !== undefined) {
-    const hit = d20('To Hit', fx.toHit, o, rng);
+    const hit = d20('To Hit', fx.toHit, o, rng, 'attack');
     crit = hit.natural === 20;
     rolls.push(hit);
   }
   rolls.push(...damageRolls(fx.damage, crit, o.damageExtra, rng));
-  const facts = fx.save ? [{ label: 'Save', value: `DC ${fx.save.dc} ${fx.save.ability}` }] : [];
+  const facts = [...(fx.save ? [{ label: 'Save', value: `DC ${fx.save.dc} ${fx.save.ability}` }] : []), ...(fx.toHit !== undefined ? conditionFacts(o, 'attack') : [])];
   const ability = fx.save ? ABILITY_OF[fx.save.ability] : undefined;
   return { card: { kind: 'action', title: action.name, subtitle: m.name, rolls, facts, text: action.text, ...(fx.save && ability ? { save: { ability, dc: fx.save.dc } } : {}) } };
 }
@@ -214,7 +293,7 @@ export const bonusCard = (title: string, who: string, bonus: number, o: SheetOpt
 
 /** An attack's roll to hit alone (damage rolled after, if it hits). */
 export const hitCard = (who: string, attack: { name: string; bonus: number }, o: SheetOptions, rng: Rng = Math.random): Sent => ({
-  card: { kind: 'attack', title: attack.name || 'Attack', subtitle: `${who} · To Hit`, rolls: [d20('To Hit', attack.bonus, o, rng)], attack: { part: 'hit' } },
+  card: { kind: 'attack', title: attack.name || 'Attack', subtitle: `${who} · To Hit`, rolls: [d20('To Hit', attack.bonus, o, rng, 'attack')], attack: { part: 'hit' }, ...withFacts(conditionFacts(o, 'attack')) },
 });
 
 /** An attack's damage alone (it hit): its dice and type, the extra (Hunter's Mark), doubled on a `crit`. */

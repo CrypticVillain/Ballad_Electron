@@ -76,7 +76,10 @@ test('the 2014 rules are the compendium’s, unchanged', () => {
   assert.equal(r.creation.buildCharacter, classes.buildCharacter);
   assert.equal(r.creation.abilityBonuses, 'species');
   assert.deepEqual(r.creation.steps, ['basics', 'species', 'class', 'background', 'abilities', 'equipment', 'spells', 'review']);
-  assert.equal(r.encounters.partyBudget, encounters.partyBudget);
+  assert.notEqual(r.encounters.partyBudget, encounters.partyBudget, 'the 2014 thresholds, not the 2024 budgets');
+  assert.deepEqual(r.encounters.difficulties, ['easy', 'medium', 'hard', 'deadly']);
+  assert.equal(r.play.weaponMastery, null);
+  assert.equal(r.play.inspiration.label, 'Inspiration');
   assert.deepEqual(r.fallbacks, []);
 
   // A few answers, as they've always been.
@@ -96,12 +99,13 @@ const HOOKS: Record<RulesetHook, (r: Ruleset) => unknown[]> = {
   backgrounds: (r) => [r.backgrounds],
   feats: (r) => [r.feats],
   features: (r) => [r.features],
-  conditions: (r) => [r.conditions, r.conditionText],
+  conditions: (r) => [r.conditions, r.conditionText, r.conditionEffects, r.exhaustion],
   proficiency: (r) => [r.proficiencyBonus],
   spellcasting: (r) => [r.isPactCaster, r.slotsAt, r.pactAt, r.spellCounts],
   multiclass: (r) => [r.multiclass],
   creation: (r) => [r.creation],
   encounters: (r) => [r.encounters],
+  play: (r) => [r.play],
 };
 
 test('the 2024 rules: registered, and what each hook still borrows from the 2014 rules is listed (take a hook off FALLBACKS when it is filled)', () => {
@@ -113,4 +117,6 @@ test('the 2024 rules: registered, and what each hook still borrows from the 2014
     const borrowed = members(r).every((m, i) => m === members(RULESETS['srd-5.1'])[i]);
     if (FALLBACKS.includes(hook)) assert.ok(borrowed, `${hook} is listed as borrowed but has 2024 members: take it off FALLBACKS`);
   }
+  // Filled: the conditions, encounters and the rules of play are the 2024 rules' own.
+  for (const hook of ['conditions', 'encounters', 'play'] as RulesetHook[]) assert.ok(!FALLBACKS.includes(hook) && HOOKS[hook](r).every((m, i) => m !== HOOKS[hook](RULESETS['srd-5.1'])[i]), `${hook} is 2024's own`);
 });

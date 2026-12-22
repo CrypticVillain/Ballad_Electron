@@ -19,10 +19,12 @@ test('XP by challenge rating', () => {
 });
 
 test('party budgets add up each character’s, and rate a fight against them', () => {
-  assert.deepEqual(partyBudget([1, 1, 1, 1]), { low: 200, moderate: 300, high: 400 });
-  assert.deepEqual(partyBudget([5, 5, 4]), { low: 1250, moderate: 1875, high: 2700 });
+  const three = (b: ReturnType<typeof partyBudget>) => ({ low: b.low, moderate: b.moderate, high: b.high });
+  assert.deepEqual(three(partyBudget([1, 1, 1, 1])), { low: 200, moderate: 300, high: 400 });
+  assert.deepEqual(three(partyBudget([5, 5, 4])), { low: 1250, moderate: 1875, high: 2700 });
   // Out-of-range levels clamp to 1–20.
-  assert.deepEqual(partyBudget([0, 25]), { low: 50 + 6400, moderate: 75 + 13200, high: 100 + 22000 });
+  assert.deepEqual(three(partyBudget([0, 25])), { low: 50 + 6400, moderate: 75 + 13200, high: 100 + 22000 });
+  assert.equal(partyBudget([5]).deadly, 0, 'the 2014 difficulties aren’t this edition’s');
   const budget = partyBudget([3, 3, 3, 3]);
   assert.equal(rate(200, budget), 'trivial');
   assert.equal(rate(600, budget), 'low');

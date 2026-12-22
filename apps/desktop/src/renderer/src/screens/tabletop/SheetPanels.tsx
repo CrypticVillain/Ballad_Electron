@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { updateRecord } from '@/lib/actions';
 import { classesOf, isMulticlass } from '@/lib/multiclass';
-import { COMBAT_ACTIONS, shortRest } from '@/lib/tabletop';
+import { shortRest } from '@/lib/tabletop';
 import type { Feature, PlayerCharacter } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { featureCard, textCard } from '@/play/sheet/cards';
@@ -47,6 +47,8 @@ const changeTrait = (pc: PlayerCharacter, id: string, changes: Partial<Feature>)
 export function CombatActions({ pc }: { pc: PlayerCharacter }) {
   const traits = pc.traits ?? [];
   const play = usePlayMode();
+  // What anyone can do, by their rules (2024: Unarmed Strike's Grapple and Shove, Influence, Study…).
+  const actions = useCharacterRuleset(pc).play.combatActions;
   const groups: { kind: Kind | 'free'; title: string; icon: LucideIcon; hint: string }[] = [
     { kind: 'action', title: 'Actions', icon: SwordsIcon, hint: 'One each turn.' },
     { kind: 'bonus', title: 'Bonus Actions', icon: ZapIcon, hint: 'One, only when something gives you one.' },
@@ -79,7 +81,7 @@ export function CombatActions({ pc }: { pc: PlayerCharacter }) {
                     )}
                   </ActionChip>
                 ))}
-              {COMBAT_ACTIONS.filter((a) => a.kind === kind).map((a) => (
+              {actions.filter((a) => a.kind === kind).map((a) => (
                 <ActionChip key={a.name} name={a.name}>
                   <p className="text-[12.5px] leading-normal">{a.text}</p>
                   {play && (
@@ -145,7 +147,7 @@ export function FeaturesPanel({ pc }: { pc: PlayerCharacter }) {
   const rest = () => {
     const before = { traits: pc.traits, ...(pc.pact ? { pact: pc.pact } : {}) };
     updateRecord('pcs', pc.id, shortRest(pc));
-    toast('Short Rest', { description: 'Uses that come back on a short rest are back.', action: { label: 'Undo', onClick: () => updateRecord('pcs', pc.id, before) } });
+    toast('Short Rest', { description: rules.play.shortRest, action: { label: 'Undo', onClick: () => updateRecord('pcs', pc.id, before) } });
   };
 
   return (

@@ -18,8 +18,9 @@ import { useCampaignRuleset } from '@/lib/rulesets/hooks';
 /**
  * The Library's Encounters: Ballad's own ready-made fights (lib/library/
  * ballad-encounters) and a builder that makes one to order from the Library's
- * creatures, both rated for your party by the SRD 5.2's XP budgets
- * (lib/encounterMath). Add To Encounters copies the creatures to the Bestiary
+ * creatures, both rated for your party by the campaign's ruleset (the 2024
+ * rules' XP budgets, or the 2014 rules' thresholds and multipliers:
+ * lib/encounterMath, lib/rulesets/srd51/encounters). Add To Encounters copies the creatures to the Bestiary
  * (or reuses ones already there) and opens the fight in Encounters.
  */
 export function EncountersPage({ library }: { library: Library }) {
@@ -100,7 +101,6 @@ function ReadyMade({ library, levels }: { library: Library; levels: number[] }) 
   const [tier, setTier] = useState<string | null>(null);
   const [habitat, setHabitat] = useState<string | null>(null);
   const crOf = useCrOf(library);
-  const budget = rules.encounters.partyBudget(levels);
   const habitats = [...new Set(BALLAD_ENCOUNTERS.flatMap((e) => e.environments))].sort();
   const list = BALLAD_ENCOUNTERS.filter((e) => !tier || TIERS.find((t) => t.label === tier)!.test(e.level))
     .filter((e) => !habitat || e.environments.includes(habitat))
@@ -129,7 +129,7 @@ function ReadyMade({ library, levels }: { library: Library; levels: number[] }) 
           </select>
         </div>
         {list.map((e) => (
-          <Row key={e.id} id={e.id} selected={e.id === selected?.id} onSelect={select} trail={<RatingBadge rating={rules.encounters.rate(rules.encounters.xpOf(e.creatures, crOf), budget)} />}>
+          <Row key={e.id} id={e.id} selected={e.id === selected?.id} onSelect={select} trail={<RatingBadge rating={rules.encounters.rateFight(e.creatures, crOf, levels).rating} />}>
             <span className="truncate text-[13.5px] font-medium">{e.name}</span>
             <span className="truncate text-[11.5px] text-muted-foreground">
               Level {e.level} · {e.environments.join(', ')}
@@ -180,13 +180,15 @@ const ANY = 'Any';
 function Builder({ library, levels }: { library: Library; levels: number[] }) {
   const rules = useCampaignRuleset();
   const [habitat, setHabitat] = useState(ANY);
-  const [difficulty, setDifficulty] = useState<Difficulty>('moderate');
+  const [picked, setDifficulty] = useState<Difficulty>('moderate');
+  // The middle difficulty to start (Moderate in 2024, Medium in 2014), and the same again if the campaign changes rules.
+  const difficulty = rules.encounters.difficulties.includes(picked) ? picked : rules.encounters.difficulties[1]!;
   const [srdOnly, setSrdOnly] = useState(true);
   const [built, setBuilt] = useState<Built | null | undefined>(undefined);
   const pool = useMemo(() => library.monsters.filter((m) => (!srdOnly || rules.sources.includes(m.src)) && (habitat === ANY || m.environments.includes(habitat))), [library, srdOnly, habitat, rules.sources]);
   const habitats = useMemo(() => [...new Set(library.monsters.flatMap((m) => m.environments))].sort(), [library]);
   const build = () => setBuilt(rules.encounters.buildEncounter(pool, levels, difficulty));
-  const name = `${habitat === ANY ? '' : `${habitat} `}${DIFFICULTY_NAME[difficulty]} Encounter`;
+  const name = `${habitat === ANY ? '' : `${habitat} `}${rules.encounters.ratingLabel[difficulty]} Encounter`;
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
@@ -213,7 +215,7 @@ function Builder({ library, levels }: { library: Library; levels: number[] }) {
             <Label>Difficulty</Label>
             {rules.encounters.difficulties.map((d) => (
               <Chip key={d} on={difficulty === d} onClick={() => setDifficulty(d)}>
-                {DIFFICULTY_NAME[d]} · {rules.encounters.partyBudget(levels)[d].toLocaleString('en-US')} XP
+                {rules.encounters.ratingLabel[d]} · {rules.encounters.partyBudget(levels)[d].toLocaleString('en-US')} XP
               </Chip>
             ))}
           </div>
@@ -248,8 +250,6 @@ function Builder({ library, levels }: { library: Library; levels: number[] }) {
   );
 }
 
-const DIFFICULTY_NAME: Record<Difficulty, string> = { low: 'Low', moderate: 'Moderate', high: 'High' };
-
 // ── Shared ───────────────────────────────────────────────────────────────
 
 function useCrOf(library: Library) {
@@ -265,11 +265,15 @@ const RATING_TONE: Record<Rating, string> = {
   moderate: 'text-foreground',
   high: 'text-primary',
   beyond: 'text-destructive',
+  easy: 'text-online',
+  medium: 'text-foreground',
+  hard: 'text-primary',
+  deadly: 'text-destructive',
 };
 
 function RatingBadge({ rating }: { rating: Rating }) {
   const rules = useCampaignRuleset();
-  return <span className={cn('shrink-0 font-mono text-[10.5px] tracking-[0.06em] uppercase', RATING_TONE[rating])}>{rules.encounters.ratingLabel[rating]}</span>;
+  return <span data-rating={rating} className={cn('shrink-0 font-mono text-[10.5px] tracking-[0.06em] uppercase', RATING_TONE[rating])}>{rules.encounters.ratingLabel[rating]}</span>;
 }
 
 /** The creatures, their XP, and how hard they are for this party. Each name opens its stat block. */
@@ -277,7 +281,7 @@ function Creatures({ picks, library, levels }: { picks: Pick[]; library: Library
   const rules = useCampaignRuleset();
   const navigate = useNavigate();
   const crOf = useCrOf(library);
-  const xp = rules.encounters.xpOf(picks, crOf);
+  const fight = rules.encounters.rateFight(picks, crOf, levels);
   const budget = rules.encounters.partyBudget(levels);
   return (
     <div className="flex flex-col overflow-hidden rounded-2xl border">
@@ -298,11 +302,13 @@ function Creatures({ picks, library, levels }: { picks: Pick[]; library: Library
       })}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 bg-muted/50 px-4 py-2.5 text-[12.5px]">
         <span className="flex items-center gap-1.5">
-          <SwordsIcon className="size-3.5" /> <RatingBadge rating={rules.encounters.rate(xp, budget)} /> for {levels.length} at level{new Set(levels).size > 1 ? 's' : ''} {[...new Set(levels)].join(', ')}
+          <SwordsIcon className="size-3.5" /> <RatingBadge rating={fight.rating} /> for {levels.length} at level{new Set(levels).size > 1 ? 's' : ''} {[...new Set(levels)].join(', ')}
         </span>
-        <span className="ml-auto font-mono tabular-nums">{xp.toLocaleString('en-US')} XP</span>
+        <span className="ml-auto font-mono tabular-nums">
+          {fight.xp.toLocaleString('en-US')} XP{fight.multiplier !== 1 && ` × ${fight.multiplier} = ${fight.adjusted.toLocaleString('en-US')} Adjusted XP`}
+        </span>
         <span className="w-full font-mono text-[11px] text-muted-foreground tabular-nums">
-          Budget · Low {budget.low.toLocaleString('en-US')} · Moderate {budget.moderate.toLocaleString('en-US')} · High {budget.high.toLocaleString('en-US')}
+          {rules.short} · {rules.encounters.difficulties.map((d) => `${rules.encounters.ratingLabel[d]} ${budget[d].toLocaleString('en-US')}`).join(' · ')}
         </span>
       </div>
     </div>

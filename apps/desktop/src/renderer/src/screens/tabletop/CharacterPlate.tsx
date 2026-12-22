@@ -8,6 +8,7 @@ import { ClassesDialog } from './ClassesDialog';
 import { useEditable } from './CharacterSheet';
 import { Portrait, PortraitPicker } from '@/components/shared/Portrait';
 import { RollModeToggle } from '@/play/sheet/playMode';
+import { useCharacterRuleset } from '@/lib/rulesets/hooks';
 
 /**
  * CharacterPlate — who a character is, across the top of their sheet: the
@@ -41,6 +42,7 @@ export function CharacterPlate({
   /** Inspiration on the plate (the party sheet has it in its toolbar). */
   inspiration?: boolean;
 }) {
+  const rules = useCharacterRuleset(pc);
   const editable = useEditable();
   const multi = isMulticlass(pc);
   const [classes, setClasses] = useState(false);
@@ -103,8 +105,8 @@ export function CharacterPlate({
             </span>
           </Badge>
           {inspiration && (
-            <button type="button" aria-pressed={pc.inspiration} onClick={() => set({ inspiration: !pc.inspiration })} className={cn('rounded-xl hover:bg-background/10', !pc.inspiration && 'opacity-60')}>
-              <Badge label="Inspiration">
+            <button type="button" aria-pressed={pc.inspiration} title={rules.play.inspiration.text} onClick={() => set({ inspiration: !pc.inspiration })} className={cn('rounded-xl hover:bg-background/10', !pc.inspiration && 'opacity-60')}>
+              <Badge label={rules.play.inspiration.label}>
                 <SparklesIcon className={cn('size-7 @xl/plate:size-8', pc.inspiration && 'fill-current')} strokeWidth={1.5} />
               </Badge>
             </button>

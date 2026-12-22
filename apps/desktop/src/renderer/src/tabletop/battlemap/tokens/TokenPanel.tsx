@@ -14,7 +14,7 @@ import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { TOKEN_SIZES, type GridSettings, type TokenFate, type TokenSize } from '../model';
 import { useBoardUi } from '../ui';
-import { bringToFront, changeHp, removeTokens, setHp, toggleCondition, updateToken } from './actions';
+import { bringToFront, changeHp, removeTokens, setExhaustion, setHp, toggleCondition, updateToken } from './actions';
 import type { TokenView } from './resolve';
 import { useCampaignRuleset } from '@/lib/rulesets/hooks';
 
@@ -87,6 +87,27 @@ function Conditions({ has, onToggle }: { has: (c: string) => boolean | 'some'; o
           </button>
         );
       })}
+    </div>
+  );
+}
+
+/** Exhaustion's level (0-6), up and down: its levels' words on hover. */
+function Exhaustion({ level, onChange }: { level: number; onChange: (level: number) => void }) {
+  const rules = useCampaignRuleset();
+  const max = rules.exhaustion.max;
+  return (
+    <div className="flex items-center gap-1.5 text-[12px]" title={rules.exhaustion.levels.map((l, i) => `${i + 1}: ${l}`).join('\n')}>
+      <span className="text-muted-foreground">Exhaustion</span>
+      <Button variant="outline" size="icon-xs" aria-label="Less exhaustion" disabled={level <= 0} onClick={() => onChange(level - 1)}>
+        −
+      </Button>
+      <span aria-label="Exhaustion level" className={cn('w-4 text-center font-mono', level > 0 && 'font-bold text-amber-600')}>
+        {level}
+      </span>
+      <Button variant="outline" size="icon-xs" aria-label="More exhaustion" disabled={level >= max} onClick={() => onChange(level + 1)}>
+        +
+      </Button>
+      {level > 0 && <span className="truncate text-muted-foreground">{level >= max ? 'Dead' : rules.exhaustion.levels[level - 1]}</span>}
     </div>
   );
 }
@@ -310,6 +331,7 @@ export function TokenPanel({
 
       <Section title={pc ? 'Conditions (Their Sheet)' : 'Conditions'}>
         <Conditions has={(c) => v.conditions.includes(c)} onToggle={(c) => toggleCondition(t, c)} />
+        <Exhaustion level={v.exhaustion} onChange={(n) => setExhaustion(t, n)} />
         {concentration &&
           (pc ? (
             <span className="text-[12px] text-muted-foreground">{v.concentrating ? `Concentrating on ${v.concentrating} (their sheet).` : 'Not concentrating.'}</span>

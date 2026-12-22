@@ -35,19 +35,25 @@ import type { Ruleset } from './types';
  *   backgrounds   backgrounds (ability choices, Origin feat, skills, tool, gear)
  *   feats         feats, by category
  *   features      every feature and trait, for Add Feature (rebuilt from the above)
- *   conditions    conditions and conditionText (2024 Exhaustion)
+ *   conditions    conditions, conditionText, conditionEffects and exhaustion
+ *                 (done: srd52/rules.ts; what they do: conditions.ts)
  *   proficiency   proficiencyBonus (unchanged in 2024: keep it)
  *   spellcasting  isPactCaster, slotsAt, pactAt, spellCounts (2024's prepared-spell tables)
  *   multiclass    the multiclass rules (multiclass.*)
  *   creation      the creator (creation.*): steps in 2024's order, abilityBonuses:
  *                 'background', buildCharacter and srdBuild with the 2024 data
- *   encounters    encounter difficulty (already the SRD 5.2's: keep it)
+ *   encounters    encounter difficulty (done: the SRD 5.2's budgets; the 2014
+ *                 rules' thresholds and multipliers are srd51/encounters.ts)
+ *   play          rests, crits, death saves, (Heroic) Inspiration, surprise,
+ *                 combat actions, Weapon Mastery (done: srd5x/rules.ts;
+ *                 a character's mastered weapons: mastery.ts)
  * The first-run sample (lib/seedSections.ts) and the demo game (play/demo.ts)
  * stay on 'srd-5.1' until their characters are rebuilt under the 2024 rules.
  */
 
 export { asRulesetId, DEFAULT_RULESET, isRulesetId, LEGACY_RULESET, RULESET_IDS, type RulesetId } from './ids';
-export type { CasterKind, CreationRules, CreationStep, EncounterRules, Feat, FeatureEntry, MulticlassRules, Ruleset, RulesetHook } from './types';
+export type { CasterKind, ConditionEffect, CreationRules, CreationStep, D20Test, EncounterRules, ExhaustionRules, Feat, FeatureEntry, MasteryProperty, MulticlassRules, PlayRules, RollEdge, Ruleset, RulesetHook, WeaponMasteryRules } from './types';
+export { MASTERY_PROPERTIES } from './types';
 
 export const RULESETS: Readonly<Record<RulesetId, Ruleset>> = { 'srd-5.2': SRD_52, 'srd-5.1': SRD_51 };
 

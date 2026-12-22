@@ -452,6 +452,10 @@ export type PlayerCharacter = BaseRecord & {
   deathSaves: { successes: number; failures: number };
   inspiration: boolean;
   conditions: string[];
+  /** Exhaustion's level (1-6) while 'Exhaustion' is among the conditions; unset: 1 (lib/rulesets/conditions.ts). */
+  exhaustion?: number;
+  /** Weapon Mastery (2024): the kinds of weapon they've mastered, by name ("Longsword"; lib/rulesets/mastery.ts). */
+  masteries?: string[];
   /** The spell they're concentrating on (Play marks it when they cast one), or none. */
   concentrating?: string | null;
   attacks: { name: string; bonus: number; damage: string }[];
@@ -530,6 +534,8 @@ export type Combatant = {
   hp: number;
   maxHp: number;
   conditions: string[];
+  /** Exhaustion's level while 'Exhaustion' is among the conditions (a creature's own; a party member's is their sheet's). */
+  exhaustion?: number;
 };
 
 export type Encounter = BaseRecord & {

@@ -1,4 +1,5 @@
 import { damage, heal } from '@/lib/tabletop';
+import { withExhaustion } from '@/lib/rulesets/conditions';
 import { live, newId, now, type Encounter, type Entry, type Monster, type PlayerCharacter } from '@/lib/model';
 import { useVault } from '@/stores/vault';
 import { inTheWay } from '../../../../../shared/walls';
@@ -148,8 +149,23 @@ export function toggleCondition(token: Token, condition: string) {
   const pc = sheet(token);
   const now = pc ? pc.conditions : token.conditions;
   const next = now.includes(condition) ? now.filter((c) => c !== condition) : [...now, condition];
-  if (pc) store().patch('pcs', pc.id, { conditions: next });
-  else updateToken(token.id, { conditions: next });
+  // Exhaustion set by itself is level 1; cleared, level 0.
+  const level = condition === 'Exhaustion' ? { exhaustion: next.includes(condition) ? 1 : 0 } : {};
+  if (pc) store().patch('pcs', pc.id, { conditions: next, ...level });
+  else updateToken(token.id, { conditions: next, ...level });
+}
+
+/** Sets exhaustion's level (0 clears it): a party member's sheet, or the token's own. */
+export function setExhaustion(token: Token, level: number, max = 6) {
+  const pc = sheet(token);
+  if (pc) store().patch('pcs', pc.id, withExhaustion(pc, level, max));
+  else updateToken(token.id, withExhaustion(token, level, max));
+}
+
+/** Gives a token a condition if it hasn't got it (Topple's Prone). */
+export function addCondition(token: Token, condition: string) {
+  const pc = sheet(token);
+  if (!(pc ? pc.conditions : token.conditions).includes(condition)) toggleCondition(token, condition);
 }
 
 /** What an encounter's combatant is, as a token's source (a combatant of no one in particular is a plain token by its name). */

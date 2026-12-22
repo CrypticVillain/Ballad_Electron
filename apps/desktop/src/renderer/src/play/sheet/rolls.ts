@@ -63,6 +63,8 @@ export type RollCard = {
   applied?: { name: string; amount: number; heal?: boolean }[];
   /** A spell that needs concentration, cast: its caster concentrates on it now. */
   concentration?: string;
+  /** A 2024 attack with a mastered weapon: its property (Topple's DC), for the chat's buttons (play/table/CardActions). */
+  mastery?: { property: string; dc?: number };
   /** Concentration put to the test (damage taken): whose, on what, the save's DC and (once rolled) how it went. */
   check?: { tokenId: string | null; pcId: string | null; spell: string; dc: number; result?: SaveResult };
 };
