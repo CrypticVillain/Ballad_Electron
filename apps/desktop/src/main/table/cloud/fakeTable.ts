@@ -4,7 +4,10 @@
  * this computer), between them only a cloud in memory (fakeServer.ts). The
  * GM's runs a TableHost on its campaign, the player's joins with an invite
  * link and reaches the campaign through CloudTransport, as main/table/online.ts
- * puts them together in the app.
+ * puts them together in the app: what the player's side sends goes to the
+ * GM's computer as intents, what the GM's computer takes shows in the GM's
+ * Play window, and the player's own character is mirrored into their vault
+ * from what the GM's computer publishes.
  */
 import { makeAccount, type Account } from '../../../shared/cloud/seal';
 import { applyChanges, type TableAccount, type VaultFile } from '../transport';
@@ -12,6 +15,7 @@ import { FakeNet, type FakeComputer } from '../fake';
 import { FakeTableCloud } from './fakeServer';
 import { TableGuest, type GuestState } from './guest';
 import { TableHost, type HostState } from './host';
+import type { TableChange } from '../../../shared/ipc';
 import { CloudTransport } from './transport';
 
 const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
@@ -22,6 +26,9 @@ export type CloudTable = {
   player: FakeComputer;
   host: TableHost;
   guest: TableGuest;
+  /** The GM's Ballad closes (the table stays: players see what was published), and opens again, from what it kept. */
+  gmAway(): void;
+  gmBack(): Promise<void>;
   gmAccount: Account;
   playerAccount: Account;
   /** What each computer kept, as it last wrote it. */
@@ -44,19 +51,20 @@ export async function cloudTable(o: { gm: TableAccount; player: TableAccount; gm
   const gm = new FakeNet().add(o.gm, o.gmVault);
   const guests: TableGuest[] = [];
   const player = new FakeNet().add(o.player, o.playerVault, (t) => new CloudTransport(t, () => guests));
-  const host = await TableHost.start(
-    {
-      server: cloud.as(gmUser),
-      account: gmAccount,
-      name: o.gm.name,
-      local: o.gm.id,
-      vault: () => copy(gm.vault),
-      mine: (changes) => void applyChanges(gm.vault, copy(changes)),
-      keep: (s) => (kept.host = s && copy(s)),
-    },
-    o.worldId,
-  );
-  gm.listeners.push((changes) => host.changed(changes));
+  const hostDeps = {
+    server: cloud.as(gmUser),
+    account: gmAccount,
+    name: o.gm.name,
+    local: o.gm.id,
+    vault: () => copy(gm.vault),
+    mine: (changes: TableChange[]) => void applyChanges(gm.vault, copy(changes)),
+    show: (changes: TableChange[]) => void (gm.playing?.ownerId === o.gm.id && gm.window.push(copy(changes))),
+    watching: () => gm.playing?.worldId === o.worldId,
+    keep: (s: HostState | null) => (kept.host = s && copy(s)),
+  };
+  let host = await TableHost.start(hostDeps, o.worldId);
+  let hostOn = true;
+  gm.listeners.push((changes) => hostOn && host.changed(changes));
   const link = await host.invite(String(o.gmVault.worlds?.[o.worldId]?.name ?? 'A Campaign'));
   const guest = await TableGuest.join(
     {
@@ -67,14 +75,17 @@ export async function cloudTable(o: { gm: TableAccount; player: TableAccount; gm
       keep: (s) => (kept.guest = s && copy(s)),
       show: (changes) => {
         if (player.playing?.ownerId === gmUser) player.window.push(copy(changes));
+        // (The player's own character, as the GM's computer has it: theirs here too, the newer winning.)
+        player.side.mirror(gmUser, changes);
       },
+      watching: () => player.playing?.ownerId === gmUser,
     },
     link,
   );
   guests.push(guest);
   const settle = async () => {
-    for (let i = 0; i < 3; i++) {
-      await host.settle();
+    for (let i = 0; i < 4; i++) {
+      if (hostOn) await host.settle();
       await guest.pull().catch(() => {});
       await guest.settle();
     }
@@ -84,5 +95,27 @@ export async function cloudTable(o: { gm: TableAccount; player: TableAccount; gm
     await guest.check();
     await settle();
   }
-  return { cloud, gm, player, host, guest, gmAccount, playerAccount, kept, settle, close: () => (host.close(), guest.close()) };
+  const table: CloudTable = {
+    cloud,
+    gm,
+    player,
+    host,
+    guest,
+    gmAccount,
+    playerAccount,
+    kept,
+    settle,
+    gmAway: () => {
+      hostOn = false;
+      host.close();
+    },
+    gmBack: async () => {
+      host = await TableHost.resume(hostDeps, copy(kept.host!));
+      table.host = host;
+      hostOn = true;
+      await settle();
+    },
+    close: () => (host.close(), guest.close()),
+  };
+  return table;
 }

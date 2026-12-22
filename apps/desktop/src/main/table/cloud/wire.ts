@@ -27,7 +27,7 @@ const back = (v: unknown): unknown => {
   return v;
 };
 
-const CALLS = ['spaces', 'createSpace', 'deleteSpace', 'keys', 'members', 'createInvite', 'deleteInvite', 'invites', 'peekInvite', 'acceptInvite', 'sayHello', 'admit', 'removeMember', 'rotateKey', 'putRecords', 'pullRecords'] as const;
+const CALLS = ['spaces', 'createSpace', 'deleteSpace', 'keys', 'members', 'createInvite', 'deleteInvite', 'invites', 'peekInvite', 'acceptInvite', 'sayHello', 'admit', 'removeMember', 'rotateKey', 'putRecords', 'pullRecords', 'time'] as const;
 
 /** Serves a cloud in memory on 127.0.0.1 (a free port): its address, and how to stop it. */
 export function serveFakeCloud(cloud: FakeTableCloud): Promise<{ url: string; close: () => Promise<void> }> {

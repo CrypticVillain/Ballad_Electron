@@ -1,4 +1,4 @@
-import { PLAYERS_OPEN_DOORS } from '../../../../shared/walls';
+import { REFEREE_DEFAULTS } from '../../../../shared/table/settings';
 import { tabletopDefaults } from '@/lib/sections';
 import type { World } from '@/lib/model';
 import { useVault } from '@/stores/vault';
@@ -71,7 +71,6 @@ export type TableRules = {
 };
 
 export const DEFAULT_TABLE_RULES: TableRules = {
-  applyRules: true,
   autoConditions: true,
   autoEffectRolls: true,
   autoEffectsUsedUp: true,
@@ -84,16 +83,11 @@ export const DEFAULT_TABLE_RULES: TableRules = {
   autoOncePerTurn: true,
   autoRests: true,
   autoDefenses: true,
-  applyFromChat: true,
-  playersApply: false,
-  targeting: true,
-  playersSeeHits: true,
   concentration: true,
   creatureHpBars: true,
   secretDeathSaves: false,
-  playerWhispers: true,
-  playersOpenDoors: PLAYERS_OPEN_DOORS,
-  wallsStopTokens: false,
+  // The ones the referee goes by (online, on the GM's computer: shared/table/settings.ts), from the same place.
+  ...REFEREE_DEFAULTS,
 };
 
 /** One kind of automation: its own toggle, under Apply Rules Automatically. */

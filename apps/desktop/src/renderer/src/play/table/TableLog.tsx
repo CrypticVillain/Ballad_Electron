@@ -29,7 +29,7 @@ import type { TableEntry } from './model';
  * commands work: /r, /gr, /w, /em (and the GM's /table, a random
  * table's roll: play/table/run). The GM can roll hidden.
  */
-export function TableLog({ speaker, gm, people, onClose, watching }: { speaker: Speaker; gm: boolean; people: { accountId: string; name: string }[]; onClose: () => void; /** Online, a player who can only watch for now: what's said in place of writing. */ watching?: string }) {
+export function TableLog({ speaker, gm, people, onClose }: { speaker: Speaker; gm: boolean; people: { accountId: string; name: string }[]; onClose: () => void }) {
   const log = useVault((s) => s.vault.tableLog);
   const [text, setText] = useState('');
   const [to, setTo] = useState<string | null>(null);
@@ -85,11 +85,6 @@ export function TableLog({ speaker, gm, people, onClose, watching }: { speaker: 
       <ol ref={list} aria-label="Messages" className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-3">
         {entries.length ? entries.map((e) => <Entry key={e.id} entry={e} names={names} ctx={{ entry: e, speaker, access, rules }} />) : <li className="py-8 text-center text-[13px] text-muted-foreground">Say something to the table. Rolls show here too.</li>}
       </ol>
-      {watching ? (
-        <p aria-label="Watching" className="border-t p-2.5 text-[12px] text-muted-foreground">
-          {watching}
-        </p>
-      ) : (
       <form
         className="flex flex-col gap-1.5 border-t p-2"
         onSubmit={(e) => {
@@ -109,7 +104,6 @@ export function TableLog({ speaker, gm, people, onClose, watching }: { speaker: 
         </div>
         <span className="px-0.5 font-mono text-[10px] text-muted-foreground">/r 1d20+5 · /gr 2d6 (the GM only) · /w Name … · /em …{gm ? ' · /table Name' : ''}</span>
       </form>
-      )}
     </aside>
   );
 }

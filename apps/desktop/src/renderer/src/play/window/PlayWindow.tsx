@@ -39,7 +39,9 @@ import { TableSettingsDialog, TableSettingsRow } from '../table/TableSettings';
 import { GameLog, UndoRedo } from '../table/GameLog';
 import { setHistorySpeaker, startHistory } from '../table/history';
 import { setMuted, setVolume, useMuted, useTableMusic, useTableSounds, useVolume, type TableSound } from './music';
-import { GM_AWAY_NOTE, WATCHING_NOTE } from '../../../../shared/table/online';
+import { GM_AWAY_NOTE, OFFLINE_NOTE, type OnlineHere } from '../../../../shared/table/online';
+import { setTableClock } from './clock';
+import { toast } from 'sonner';
 import { arrange, bringBack, DOCK_WIDTH, PANEL_RAIL, rememberLayout, STAGE_MIN, useDock, useRowSize, type DockPanel } from './dock';
 
 /**
@@ -65,7 +67,7 @@ export function PlayWindow() {
   const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
   const owner = params.get('owner') ?? '';
   const worldId = params.get('world') ?? '';
-  // A campaign online (its GM on another computer): watched, for now (docs/shared-table.md, phase 2).
+  // A campaign online (its GM on another computer): played through the GM's computer (docs/shared-table.md, phase 3).
   const online = params.get('online') === '1';
   const [state, setState] = useState<'loading' | 'ready' | 'gone'>('loading');
 
@@ -139,37 +141,72 @@ export function PlayWindow() {
   );
 }
 
-/** Whether Play's window is on a campaign online, which a player only watches for now. */
+/** Whether Play's window is on a campaign online (its GM on another computer). */
 const Online = createContext(false);
 
-/** Online: whether the GM's Ballad is running (it says so every few seconds), looked at again now and then. */
-function useGmHere(owner: string, worldId: string): boolean {
-  const [here, setHere] = useState(true);
+/**
+ * Online (a player's window, or the GM's on their campaign online): whether the GM's Ballad is running, whether this
+ * computer reaches the table, who's at it, and the server's clock (the music goes by it); looked at again now and
+ * then, and whenever something changes. What main says about playing online (a move too old to send) is a toast.
+ */
+function useOnlineHere(owner: string, worldId: string): OnlineHere | null {
+  const [here, setHere] = useState<OnlineHere | null>(null);
   useEffect(() => {
-    const look = () => void window.api.table.online.here(owner, worldId).then((h) => setHere(h.gmHere));
+    const look = () =>
+      void window.api.table.online.here(owner, worldId).then((h) => {
+        setTableClock(h.clock);
+        setHere(h);
+      });
     look();
     const stop = window.api.table.online.onChanged(look);
+    const unnote = window.api.table.online.onNote((text) => toast(text));
     const every = setInterval(look, 5000);
     return () => {
       stop();
+      unnote();
       clearInterval(every);
     };
   }, [owner, worldId]);
   return here;
 }
 
-/** Online, over the table: that a player watches for now, and when the GM isn't there. */
-function Watching({ owner, worldId }: { owner: string; worldId: string }) {
-  const here = useGmHere(owner, worldId);
+/**
+ * Online, over the table: who's at it (the GM and the players: here or away, and the eye when their Play window is
+ * open on it), when the GM isn't there, when this computer is reconnecting, and how many of your moves wait for the
+ * GM's computer.
+ */
+function OnlineBar({ owner, worldId }: { owner: string; worldId: string }) {
+  const here = useOnlineHere(owner, worldId);
+  if (!here || (!here.online && !here.hosting)) return null;
+  const people = here.people ?? [];
   return (
-    <div role="status" aria-label="Playing Online" className="flex shrink-0 items-center gap-2 border-b bg-muted/40 px-4 py-1.5 text-[12.5px] text-muted-foreground">
-      <GlobeIcon className="size-3.5" />
-      <span className="min-w-0 flex-1 truncate" title={WATCHING_NOTE}>
-        {WATCHING_NOTE}
-      </span>
-      {!here && (
+    <div role="status" aria-label="Playing Online" className="flex shrink-0 items-center gap-3 border-b bg-muted/40 px-4 py-1.5 text-[12.5px] text-muted-foreground">
+      <GlobeIcon className="size-3.5 shrink-0" />
+      <ul aria-label="At The Table" className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
+        {people.map((p) => (
+          <li key={p.user} data-person={p.name} data-here={p.here ? 'yes' : 'no'} data-watching={p.watching ? 'yes' : 'no'} className={cn('flex shrink-0 items-center gap-1.5', !p.here && 'opacity-60')} title={`${p.name}${p.role === 'gm' ? ' (GM)' : ''}: ${p.here ? (p.watching ? 'at the table' : 'here, Play closed') : 'away'}`}>
+            <span className={cn('size-1.5 rounded-full', p.here ? 'bg-online' : 'bg-muted-foreground/40')} />
+            <span className={cn(p.you && 'font-medium text-foreground')}>
+              {p.name}
+              {p.role === 'gm' ? ' · GM' : ''}
+            </span>
+            {p.watching && <EyeIcon className="size-3" aria-label="Watching" />}
+          </li>
+        ))}
+      </ul>
+      {here.online && here.connected === false && (
+        <span aria-label="Reconnecting" className="shrink-0 font-medium text-foreground">
+          {OFFLINE_NOTE}
+        </span>
+      )}
+      {here.online && here.connected !== false && !here.gmHere && (
         <span aria-label="GM Away" className="shrink-0 font-medium text-foreground">
           {GM_AWAY_NOTE}
+        </span>
+      )}
+      {here.online && Boolean(here.waiting) && (
+        <span aria-label="Waiting For The GM's Computer" className="shrink-0 font-mono text-[11px]">
+          {here.waiting} Waiting
         </span>
       )}
     </div>
@@ -202,8 +239,8 @@ function Seated({ world, access, owner }: { world: World; access: BoardAccess; o
   const setSheet = usePlayUi((s) => s.setSheet);
   const events = usePlayUi((s) => s.events);
   const setEvents = usePlayUi((s) => s.setEvents);
-  // (Online, a player's own dice roll here alone: nothing goes to the table yet.)
-  useRollsToLog(online ? null : speaker);
+  // Every roll here goes into the table's log (online too: the GM's computer takes it as this player's).
+  useRollsToLog(speaker);
   // Everything done here goes into the game log (and can be undone by the GM): started once for this seat at the table.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => startHistory(speaker), [speaker.worldId, speaker.accountId]);
@@ -214,7 +251,7 @@ function Seated({ world, access, owner }: { world: World; access: BoardAccess; o
   const pinned = usePreferences((s) => s.dicePinned);
   const panels: Panels = {
     sheet: sheet && <SheetPanel world={world} access={access} speaker={speaker} onClose={() => setSheet(false)} />,
-    chat: log && <TableLog speaker={speaker} gm={access.gm} people={people} onClose={() => setLog(false)} watching={online ? WATCHING_NOTE : undefined} />,
+    chat: log && <TableLog speaker={speaker} gm={access.gm} people={people} onClose={() => setLog(false)} />,
     log: events && <GameLog speaker={speaker} gm={access.gm} onClose={() => setEvents(false)} />,
     dice: dice && pinned && <DockedDiceTray />,
   };
@@ -226,12 +263,9 @@ function Seated({ world, access, owner }: { world: World; access: BoardAccess; o
   }, [access.gm]);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {online && <Watching owner={owner} worldId={world.id} />}
+      <OnlineBar owner={owner} worldId={world.id} key={String(online)} />
       {access.gm ? <GmTable world={world} access={access} panels={panels} /> : <PlayerTable world={world} access={access} panels={panels} />}
-      {/* (Online, watching: the hotbar's macros would change the table, so they wait for playing online.) */}
-      <fieldset disabled={online} title={online ? WATCHING_NOTE : undefined} className="contents">
-        <Hotbar speaker={speaker} gm={access.gm} people={people} />
-      </fieldset>
+      <Hotbar speaker={speaker} gm={access.gm} people={people} />
     </div>
   );
 }

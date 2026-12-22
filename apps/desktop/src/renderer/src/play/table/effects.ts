@@ -4,7 +4,8 @@ import { newId, now, type World } from '@/lib/model';
 import { activeEffects, adjustByEffects, anchorEffects, begin, effectConditions, hasEnded, turnBased, withEffect, type ActiveEffect, type EffectContext, type EffectTest, type Order } from '@/lib/rulesets/effects';
 import { masteryOffer, type NewEffect, type Offer } from '@/lib/rulesets/offers';
 import type { RollCard } from '../sheet/rolls';
-import { attackRollOf, hitOrMiss } from './combat';
+import { attackRollOf, targetHit } from './combat';
+import { ATTACK_ROLL } from '../../../../shared/table/hits';
 import { useVault } from '@/stores/vault';
 import type { Token } from '@/tabletop/battlemap/model';
 import { canMove, type BoardAccess, type TokenView } from '@/tabletop/battlemap/tokens/resolve';
@@ -364,10 +365,11 @@ export function testOf(card: RollCard): EffectTest | null {
 
 /** A card's targets it hit (or might have: no AC to tell): any of its attack rolls (Eldritch Blast's beams) against each one's AC. */
 export function hitTargets(card: RollCard): { tokenId: string; known: boolean }[] {
-  const attacks = card.rolls.filter((r) => /^To Hit|Spell Attack/.test(r.label));
+  const attacks = card.rolls.filter((r) => ATTACK_ROLL.test(r.label));
   if (!attacks.length) return [];
   return (card.targets ?? []).flatMap((t): { tokenId: string; known: boolean }[] => {
-    const results = attacks.map((a) => hitOrMiss(a, t.ac));
+    // (Online, a player's card carries what the GM's computer worked out: they never have a creature's AC.)
+    const results = attacks.map((a, i) => targetHit(a, t, i));
     if (results.some((r) => r === 'hit' || r === 'crit')) return [{ tokenId: t.tokenId, known: true }];
     return results.includes(null) ? [{ tokenId: t.tokenId, known: false }] : [];
   });

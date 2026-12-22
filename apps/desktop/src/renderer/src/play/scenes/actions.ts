@@ -8,6 +8,7 @@ import { autoLayers } from '@/tabletop/music/layers';
 import { noMusic } from '@/tabletop/music/model';
 import { stamp } from '../common';
 import type { PlayScene } from './model';
+import { tableTime } from '../window/clock';
 
 /**
  * Play → Scenes: making, changing and deleting scenes; making one from an
@@ -82,7 +83,8 @@ function setLive(world: World, live: { sceneId: string; startedAt: string; shown
 export function startScene(world: World, scene: PlayScene) {
   const before = world.tabletop?.live?.sceneId;
   if (before && before !== scene.id && store().vault.playScenes[before]) updatePlayScene(before, SILENT);
-  const at = now();
+  // (By the table's clock: online, the server's, so everyone hears the same moment.)
+  const at = tableTime();
   setLive(world, { sceneId: scene.id, startedAt: at });
   const track = autoTrack(scene.music, store().vault.music);
   updatePlayScene(scene.id, { nowPlaying: track ? { trackId: track, startedAt: at } : null, ambiencePlaying: autoLayers(scene.ambience, store().vault.music, at), sounds: [] });
@@ -104,5 +106,5 @@ export function stopScene(world: World) {
 
 /** Plays a track for the table now (null: stops the music). */
 export function playTrack(sceneId: string, trackId: string | null) {
-  updatePlayScene(sceneId, { nowPlaying: trackId ? { trackId, startedAt: now() } : null });
+  updatePlayScene(sceneId, { nowPlaying: trackId ? { trackId, startedAt: tableTime() } : null });
 }

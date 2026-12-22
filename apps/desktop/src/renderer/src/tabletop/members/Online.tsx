@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
 import type { OnlineCampaign } from '../../../../shared/table/online';
 
 /**
@@ -58,7 +59,16 @@ export function OnlineField({ worldId }: { worldId: string }) {
         </>
       ) : (
         <>
-          {inNow.length > 0 && <p className="text-[12.5px] text-muted-foreground">At the table online: {inNow.map((p) => p.name || 'A player').join(', ')}.</p>}
+          {inNow.length > 0 && (
+            <ul aria-label="At the table online" className="flex flex-col gap-1">
+              {inNow.map((p) => (
+                <li key={p.user} data-here={p.here ? 'yes' : 'no'} className="flex items-center gap-2 text-[13px] text-muted-foreground">
+                  <span className={cn('size-1.5 rounded-full', p.here ? 'bg-online' : 'bg-muted-foreground/40')} />
+                  {p.name || 'A player'} <span className="text-[11.5px]">· {p.here ? (p.watching ? 'at the table' : 'here, Play closed') : 'away'}</span>
+                </li>
+              ))}
+            </ul>
+          )}
           {waiting.length > 0 && (
             <ul aria-label="Waiting to be let in" className="flex flex-col gap-1">
               {waiting.map((p) => (
@@ -87,7 +97,7 @@ export function OnlineField({ worldId }: { worldId: string }) {
               <Link2Icon /> Make An Invite Link
             </Button>
           )}
-          <p className="text-[12px] text-muted-foreground">Players who open the link wait until your Ballad lets them in (it does, while it’s running). Online they watch the table for now: the shown scene, the chat, the music. Playing online comes next.</p>
+          <p className="text-[12px] text-muted-foreground">Players who open the link wait until your Ballad lets them in (it does, while it’s running). Online they play as at your table: your Ballad judges every move by your Table Settings, and they see only what a player may.</p>
           <Button type="button" size="sm" variant="ghost" className="self-start text-muted-foreground" disabled={busy} onClick={() => void run(() => window.api.table.online.stop(worldId), () => setLink(null))}>
             <WifiOffIcon /> Take Offline
           </Button>

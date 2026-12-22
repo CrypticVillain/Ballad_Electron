@@ -1,5 +1,5 @@
 /**
- * online.ts — a campaign online (docs/shared-table.md, phase 2), as the
+ * online.ts — a campaign online (docs/shared-table.md, phases 2 and 3), as the
  * windows are told of it: invite links, who's at the table, whether the GM is
  * there. Never a key or a token; a link's secret only in the link itself,
  * when it's made or pasted.
@@ -18,8 +18,14 @@ export function inviteParts(text: unknown): { secret: string; print: string } | 
   return m ? typedLink(m[1]) : null;
 }
 
-/** Someone at a campaign online, as its GM's window shows them: waiting to be let in, or in. */
-export type OnlinePerson = { user: string; name: string; state: 'waiting' | 'in' };
+/** Someone at a campaign online, as its GM's window shows them: waiting to be let in, or in (and then whether their Ballad is at the table now, and their Play window open on it). */
+export type OnlinePerson = { user: string; name: string; state: 'waiting' | 'in'; here?: boolean; watching?: boolean };
+
+/**
+ * Who's at a table online (phase 3: presence), as each computer hears it: the GM and the players let in; whether
+ * each one's Ballad is at the table now (`here`), and their Play window open on it (`watching`). `you`: this computer's.
+ */
+export type TablePerson = { user: string; name: string; role: 'gm' | 'player'; here: boolean; watching: boolean; you: boolean };
 
 /**
  * A campaign of yours, online: whether it can be (`available`; not: `why`, in words), whether it is, and who's at it.
@@ -34,11 +40,29 @@ export type JoinOffer = { gm: string; campaign: string; mine: 'gm' | 'player' | 
  * A campaign online you've joined (a player): waiting for the GM's computer to let you in, in, or out (taken out, or
  * the table's gone). `gmHere`: the GM's Ballad is running now; `seen`: when it last was (ISO).
  */
-export type JoinedCampaign = { space: string; worldId: string; name: string; gm: string; gmId: string; state: 'waiting' | 'in' | 'out'; gmHere: boolean; seen: string | null };
+export type JoinedCampaign = {
+  space: string;
+  worldId: string;
+  name: string;
+  gm: string;
+  gmId: string;
+  state: 'waiting' | 'in' | 'out';
+  gmHere: boolean;
+  seen: string | null;
+  /** Whether this computer reaches the table now (the cloud, and its channel). */
+  connected?: boolean;
+  /** How many of your moves wait for the GM's computer to take them. */
+  waiting?: number;
+};
 
-/** Play's window on a campaign online: what it shows besides the table. */
-export type OnlineHere = { online: boolean; gmHere: boolean; state: JoinedCampaign['state'] | null };
+/**
+ * Play's window on a campaign online: a player's (`online`: its GM is on another computer) or the GM's own
+ * (`hosting`); whether the GM is there, whether this computer reaches the table, who's at it, how many of your moves
+ * wait for the GM's computer, and the server's time minus this computer's (`clock`, ms: the music starts by it).
+ */
+export type OnlineHere = { online: boolean; hosting?: boolean; gmHere: boolean; state: JoinedCampaign['state'] | null; connected?: boolean; people?: TablePerson[]; waiting?: number; clock?: number };
 
-/** Said in place of whatever would change the table, while players can only watch (phase 3 lets them play). */
-export const WATCHING_NOTE = 'Playing online comes next: for now you can watch the table, read the chat, hear the music and roll your own dice.';
-export const GM_AWAY_NOTE = 'The GM isn’t here: you see the table as they left it.';
+export const GM_AWAY_NOTE = 'The GM isn’t here: you see the table as they left it, and what you do waits for them.';
+export const OFFLINE_NOTE = 'Reconnecting to the table… What you do meanwhile waits, and goes when it’s back.';
+/** An intent too old to mean what it meant when it was made (never sent): said in Play's window. */
+export const STALE_NOTE = 'Something you did while the table couldn’t be reached was too long ago to send: the table shows it as it is.';

@@ -9,6 +9,7 @@
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { fromBase64, fromBytea, toBase64, toBytea, type Bytes } from '../../../shared/cloud/seal';
 import { failure } from '../../cloud/failure';
+import { LIVE_EVENTS } from './live';
 import { CloudError, type MemberRow, type RecordRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
 
 type Row = Record<string, unknown>;
@@ -111,6 +112,12 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
       });
       return { records, cursor: o.cursor ?? cursor ?? null };
     },
+    time: async () => {
+      const at = await call('server_time', {});
+      const ms = typeof at === 'string' ? Date.parse(at) : NaN;
+      if (!Number.isFinite(ms)) throw wrong();
+      return ms;
+    },
     channel: (space) => {
       let channel: RealtimeChannel | null = null;
       const out: TableChannel = {
@@ -118,7 +125,7 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
           void (async () => {
             await client.realtime.setAuth().catch(() => {});
             channel = client.channel(`ballad-table:${space}`, { config: { private: true, broadcast: { self: false } } });
-            for (const event of ['view', 'here', 'records', 'people']) channel.on('broadcast', { event }, (m: { payload?: unknown }) => heard({ event, payload: (m.payload && typeof m.payload === 'object' ? m.payload : {}) as Record<string, unknown> }));
+            for (const event of LIVE_EVENTS) channel.on('broadcast', { event }, (m: { payload?: unknown }) => heard({ event, payload: (m.payload && typeof m.payload === 'object' ? m.payload : {}) as Record<string, unknown> }));
             channel.subscribe((s) => status?.(s === 'SUBSCRIBED'));
           })();
         },

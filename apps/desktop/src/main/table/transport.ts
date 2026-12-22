@@ -6,14 +6,14 @@
  *
  *   LocalTransport (local.ts)   today: the other accounts' vault files on this computer
  *   FakeTransport (fake.ts)     the tests: computers in memory, each with its accounts' vaults
- *   a cloud transport           later: the suite's cloud, sealed records and a live channel
+ *   CloudTransport (cloud/transport.ts)   campaigns online: the GM's computer publishes, a player's sends it intents
  *
  * What a transport carries is the protocol's (shared/table/protocol.ts): a
  * `records` view into an account's vault. Reading another account's records
  * stands, for now, for the GM's side answering from the campaign it holds.
  */
 import type { TableChange } from '../../shared/ipc';
-import type { RecordsView } from '../../shared/table/protocol';
+import type { RecordsView, TableIntent } from '../../shared/table/protocol';
 
 /** An account the table can reach. */
 export type TableAccount = { id: string; name: string; email: string };
@@ -38,6 +38,14 @@ export interface TableTransport {
    * moment later.
    */
   deliver(view: RecordsView): void;
+  /**
+   * An intent for a referee that isn't on this computer (a campaign online: its GM's computer judges it, phase 3):
+   * sent there, true. False: the campaign's GM is reached here, and this side's referee judges it as ever. A
+   * transport without one has every GM here.
+   */
+  intend?(intent: TableIntent): boolean;
+  /** The open account leaves a campaign online (after its intent to leave is sent): off its table. */
+  leaveOnline?(ownerId: string, worldId: string): void;
 }
 
 /** Changes applied to a vault, in place: whether anything changed. */

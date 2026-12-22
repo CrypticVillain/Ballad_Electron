@@ -128,6 +128,11 @@ const api: BalladBridge = {
         ipcRenderer.on(IPC.tableOnlineChanged, handler);
         return () => ipcRenderer.removeListener(IPC.tableOnlineChanged, handler);
       },
+      onNote: (listener) => {
+        const handler = (_event: unknown, text: unknown) => typeof text === 'string' && listener(text);
+        ipcRenderer.on(IPC.tableOnlineNote, handler);
+        return () => ipcRenderer.removeListener(IPC.tableOnlineNote, handler);
+      },
     },
     onFlush: (flush) => {
       ipcRenderer.on(IPC.vaultFlushNow, () => {

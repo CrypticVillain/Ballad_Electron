@@ -33,10 +33,13 @@
  *   playing() / act()    which campaign Play's window shows; a Tabletop sheet's roll (Play Mode), on to it
  *   leave()              a player's character out of another's campaign: the GM's party copy goes
  *
- * A campaign online (phase 2, table/online.ts): the GM's computer publishes
- * what this side's changes do to it (setOnline's `changed`); a player's
- * reaches it through the cloud's transport (table/cloud/transport.ts), and
- * only watches: what their window would change goes back as the truth.
+ * A campaign online (phases 2 and 3, table/online.ts): the GM's computer
+ * publishes what this side's changes do to it (setOnline's `changed`), and
+ * takes players' intents (judged by the referee there, applied here as the
+ * GM's own: into the main window, and on to Play's window, showMine); a
+ * player's reaches it through the cloud's transport (table/cloud/transport.ts):
+ * what their window changes goes to the GM's computer as an intent, shown at
+ * once, corrected by the GM's computer's verdict if it isn't taken as sent.
  *
  * A player's character is theirs: it lives in their vault (one of theirs,
  * `mine`), and the campaign's GM keeps a copy in the party, the same record
@@ -80,13 +83,13 @@ const mainWindow = () => BrowserWindow.getAllWindows().find((w) => w !== playWin
 /** What table/online.ts tells the table of campaigns online (nothing, until it starts). */
 type Online = {
   /** The campaigns online this account has joined (a player). */
-  joined(): (Joined & { worldId: string })[];
+  joined(): Joined[];
   /** The open account's own campaign changed (its GM's computer publishes it). */
   changed(changes: TableChange[]): void;
-  /** A player leaves a campaign online. */
-  leave(gm: string, worldId: string): Promise<void>;
+  /** Play's window opened or closed (who's watching the table changed). */
+  playingChanged(): void;
 };
-let online: Online = { joined: () => [], changed: () => {}, leave: async () => {} };
+let online: Online = { joined: () => [], changed: () => {}, playingChanged: () => {} };
 export const setOnline = (o: Online) => void (online = o);
 
 const transport = new CloudTransport(new LocalTransport(), () => online.joined());
@@ -113,9 +116,20 @@ export const campaigns = (): TableCampaign[] => side.campaigns().map((c) => (isO
 /** Changes into the open account's own vault (its main window saves them): a player let in at a campaign online. */
 export const intoMine = (changes: TableChange[]) => mainWindow()?.webContents.send(IPC.tableChanges, changes);
 
-/** A campaign online changed (what its GM's computer published): on to Play's window, if it shows it. */
+/** A campaign online changed (what its GM's computer published): on to Play's window, if it shows it; the player's own character, mirrored into their vault (the newer wins). */
 export function showOnline(gm: string, worldId: string, changes: TableChange[]) {
   if (playOwner === gm && playWorld === worldId && playWindow && !playWindow.isDestroyed()) playWindow.webContents.send(IPC.tableChanges, changes);
+  side.mirror(gm, changes);
+}
+
+/** A player's changes the GM's computer took (the open account's own campaign online): on to Play's window, if it shows it. */
+export function showMine(worldId: string, changes: TableChange[]) {
+  if (playOwner === activeAccountId() && playWorld === worldId && playWindow && !playWindow.isDestroyed()) playWindow.webContents.send(IPC.tableChanges, changes);
+}
+
+/** Something for Play's window to say about a campaign online it shows (a move too old to send). */
+export function noteOnline(gm: string, worldId: string, text: string) {
+  if (playOwner === gm && playWorld === worldId && playWindow && !playWindow.isDestroyed()) playWindow.webContents.send(IPC.tableOnlineNote, text);
 }
 
 /** What the main window hasn't written, on disk (the GM's computer reads the campaign from there to publish it). */
@@ -153,15 +167,9 @@ export async function load(ownerId: string, worldId: string): Promise<string | n
 
 /**
  * A Play window's changes (a player's judged first: tableAccess.ts, and on a scene only the turn order and doors).
- * Online, a player only watches for now: what they'd change goes back to their window as the campaign has it.
+ * Online, the GM's computer judges them (the side sends them there as an intent; its verdict corrects the window).
  */
 export function send(ownerId: string, changes: TableChange[]) {
-  if (isOnline(ownerId)) {
-    const vault = transport.read(ownerId) ?? {};
-    const truth = changes.map((c) => ({ ...c, record: (vault[c.collection] as Record<string, unknown> | undefined)?.[c.id] ?? null }));
-    if (playWindow && !playWindow.isDestroyed()) playWindow.webContents.send(IPC.tableChanges, truth);
-    return;
-  }
   side.send(ownerId, changes);
 }
 
@@ -193,7 +201,10 @@ export const leave = (pcId: string, worldId: string) => side.leave(pcId, worldId
 /** The campaign Play's window shows, or null. */
 export const playing = (): TablePlaying => (playWindow && !playWindow.isDestroyed() && playOwner && playWorld ? { ownerId: playOwner, worldId: playWorld } : null);
 
-const tellPlaying = () => mainWindow()?.webContents.send(IPC.tablePlayingChanged, playing());
+const tellPlaying = () => {
+  mainWindow()?.webContents.send(IPC.tablePlayingChanged, playing());
+  online.playingChanged();
+};
 
 /** A Tabletop sheet's roll or card (Play Mode), on to Play's window when it shows that campaign; false if it doesn't. */
 export function act(a: TableAct): boolean {
@@ -227,11 +238,7 @@ export async function answer(ownerId: string, worldId: string, accept: boolean):
  * campaign). Play's window on that campaign closes. The characters that left.
  */
 export function leaveCampaign(ownerId: string, worldId: string): string[] {
-  if (isOnline(ownerId)) {
-    if (playOwner === ownerId && playWorld === worldId) closePlayWindow();
-    void online.leave(ownerId, worldId);
-    return [];
-  }
+  // (Online: the GM's computer is told, then this one leaves the table.)
   return side.leaveCampaign(ownerId, worldId);
 }
 

@@ -8,7 +8,7 @@ import { useBoardUi } from '@/tabletop/battlemap/ui';
 import type { CardRoll, RollCard } from '../sheet/rolls';
 import type { Speaker } from './actions';
 import { applyRoll, mayApply, rollConcentration, rollTargetSave } from './apply';
-import { amountFor, attackRollOf, hitOrMiss, type ApplyHow } from './combat';
+import { amountFor, attackRollOf, targetHit, type ApplyHow } from './combat';
 import type { TableEntry } from './model';
 import { automates, type TableRules } from './rules';
 import { useTargets, viewOf } from './targets';
@@ -46,7 +46,8 @@ export function CardTargets({ card, ctx }: { card: RollCard; ctx: CardContext })
       )}
       {targets.map((t) => {
         const view = viewOf(t.tokenId);
-        const result = attack ? hitOrMiss(attack, t.ac) : null;
+        // (Online, a player's card says what the GM's computer worked out: a player never has a creature's AC.)
+        const result = attack ? targetHit(attack, t) : null;
         const mine = view ? ctx.access.gm || canMove(ctx.access, view) : false;
         return (
           <li key={t.tokenId} data-target={t.name} className="flex items-center gap-1.5 text-[12px]">

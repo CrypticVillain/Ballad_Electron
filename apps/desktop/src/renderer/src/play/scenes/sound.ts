@@ -1,4 +1,5 @@
-import { newId, now } from '@/lib/model';
+import { newId } from '@/lib/model';
+import { tableTime } from '../window/clock';
 import { useVault } from '@/stores/vault';
 import { withoutTrack, withSound } from '@/tabletop/music/layers';
 import type { AmbienceLayer, SoundEffect } from '@/tabletop/music/model';
@@ -17,7 +18,7 @@ const sceneOf = (id: string) => useVault.getState().vault.playScenes[id];
 /** Starts or stops a layer for the table. */
 export function setLayerPlaying(sceneId: string, trackId: string, on: boolean) {
   const { [trackId]: _was, ...rest } = sceneOf(sceneId)?.ambiencePlaying ?? {};
-  updatePlayScene(sceneId, { ambiencePlaying: on ? { ...rest, [trackId]: now() } : rest });
+  updatePlayScene(sceneId, { ambiencePlaying: on ? { ...rest, [trackId]: tableTime() } : rest });
 }
 
 /** A scene's layers, changed; one taken off stops playing. */
@@ -36,7 +37,7 @@ export function setSoundboard(sceneId: string, soundboard: SoundEffect[]) {
 
 /** Plays a sound effect once, for the table. */
 export function playSound(sceneId: string, effect: SoundEffect) {
-  updatePlayScene(sceneId, { sounds: withSound(sceneOf(sceneId)?.sounds, effect, useVault.getState().vault.music, newId(), now()) });
+  updatePlayScene(sceneId, { sounds: withSound(sceneOf(sceneId)?.sounds, effect, useVault.getState().vault.music, newId(), tableTime()) });
 }
 
 /** Stops every sound effect still sounding. */

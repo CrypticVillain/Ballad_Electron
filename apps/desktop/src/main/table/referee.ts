@@ -11,13 +11,17 @@
  *   campaignsFor() / invitesFor() / inviteCountsFor()   what an account can play, and is invited to
  *   answered() / leftCampaign() / leftSheet()           an invite answered, a player leaving, a character leaving
  *   onlineView()          what a campaign online shows one audience (the table, or one player): nothing hidden at all
+ *   judgeOnline()         a player's changes online, on the GM's computer: stricter than judge() (only what they can see,
+ *                         their own tokens moved, Table Settings as the campaign has them), and attacks' hits worked out
  */
 import os from 'node:os';
 import type { TableCampaign, TableChange, TableInvite } from '../../shared/ipc';
 import { tableMessage, type AnswerIntent, type CampaignView, type ChangesIntent, type CorrectionsView, type LeaveCampaignIntent, type LeaveSheetIntent } from '../../shared/table/protocol';
-import { playerScene, type TableRecords } from '../../shared/walls';
+import { withHits, ATTACK_ROLL, hitOrMiss, type HitResult } from '../../shared/table/hits';
+import { refereeSettings } from '../../shared/table/settings';
+import { inTheWay, playerScene, type TableRecords, type Wall } from '../../shared/walls';
 import { forPlayer, fromPlayer, shownEffects } from '../tableAccess';
-import type { TableAccount, VaultFile, WorldFile } from './transport';
+import { applyChanges, type TableAccount, type VaultFile, type WorldFile } from './transport';
 
 /** A sheet, as far as mirroring it goes. */
 export type Sheet = { id: string; worldId?: string | null; ownerAccountId?: string; deletedAt?: string | null; updatedAt?: string; mine?: boolean };
@@ -259,7 +263,9 @@ export function onlineView(vault: VaultFile | null, worldId: string, audience: s
   const handouts = (out.handouts = pick(seen.handouts, (r) => on(r) && !r.hidden));
   out.marks = pick(seen.marks, (r) => on(r) && (!r.hidden || r.accountId === audience) && (r.onId === sceneId || Boolean(handouts[r.onId ?? ''])));
   out.templates = pick(seen.templates, on);
-  out.tableLog = pick(seen.tableLog, () => true);
+  // A card's targets: never their armor class (a creature's is the GM's to know); hit or miss, as Table Settings lets players see it.
+  const rules = refereeSettings(t.table);
+  out.tableLog = Object.fromEntries(Object.entries(pick(seen.tableLog, () => true)).map(([id, r]) => [id, withoutArmor(r, rules.targeting && rules.playersSeeHits)]));
   out.gameLog = pick(seen.gameLog, () => true);
   out.pcs = pick(seen.pcs, () => true);
   out.macros = pick(seen.macros, () => true);
@@ -293,4 +299,161 @@ export function renamed<T>(value: T, from: string, to: string): T {
     return v;
   };
   return walk(value) as T;
+}
+
+/** A chat entry's card as a player online may have it: no target's armor class; hit or miss only if they may see it (worked out here if the card has none yet). */
+function withoutArmor(r: Rec, seesHits: boolean): Rec {
+  const card = r.card as { rolls?: { label: string; total: number; natural?: number | null }[]; targets?: { ac?: number | null; hits?: (HitResult | null)[] }[] } | undefined;
+  if (!card || !Array.isArray(card.targets) || !card.targets.length) return r;
+  const attacks = (card.rolls ?? []).filter((x) => typeof x?.label === 'string' && ATTACK_ROLL.test(x.label));
+  const targets = card.targets.map((target) => {
+    const { ac, hits, ...rest } = target;
+    const results = hits ?? attacks.map((a) => hitOrMiss(a, ac));
+    return { ...rest, ac: null, ...(seesHits && results.length ? { hits: results } : {}) };
+  });
+  return { ...r, card: { ...card, targets } };
+}
+
+// -- Playing online (docs/shared-table.md, phase 3) --------------------------
+
+/** What a player's window may change online, by collection: anything else is the GM's. */
+const PLAYER_COLLECTIONS = new Set(['tokens', 'playScenes', 'tableLog', 'gameLog', 'macros', 'marks', 'templates', 'pcs']);
+/** A token's fields that stay as the campaign has them whoever controls it: what it is, where it is, who it's for, and what the GM tells. */
+const TOKEN_FIXED = ['id', 'worldId', 'sceneId', 'kind', 'refId', 'hidden', 'assignees', 'createdAt', 'deletedAt', 'ac', 'fate'];
+
+type Store = Record<string, Record<string, Rec> | undefined>;
+
+/** Whether `me` controls a token: one assigned to them, else (a party member's) their own character's. */
+const controls = (records: Store, t: Rec, me: string) => (Array.isArray(t.assignees) ? (t.assignees as string[]).includes(me) : t.kind === 'pc' && typeof t.refId === 'string' && records.pcs?.[t.refId]?.ownerAccountId === me);
+
+/** `fields` of `sent` put on `now` (a field `sent` hasn't, gone): the rest of `now` as it is. */
+function only(now: Rec, sent: Rec, fields: string[]): Rec {
+  const out: Rec = { ...now };
+  for (const k of fields) {
+    if (k in sent) out[k] = sent[k];
+    else delete out[k];
+  }
+  if (typeof sent.updatedAt === 'string') out.updatedAt = sent.updatedAt;
+  return out;
+}
+
+/** A creature's armor class as the campaign has it (the token's own, else its stat block's or sheet's), for working out a hit. */
+function armorOf(records: Store, tokenId: string): number | null {
+  const t = records.tokens?.[tokenId];
+  if (!t || t.deletedAt) return null;
+  if (typeof t.ac === 'number') return t.ac;
+  const ref = typeof t.refId === 'string' ? t.refId : '';
+  const from = t.kind === 'monster' ? records.monsters?.[ref] : t.kind === 'pc' ? records.pcs?.[ref] : undefined;
+  return typeof from?.ac === 'number' ? from.ac : null;
+}
+
+/**
+ * A player's changes online, as the GM's computer takes them (`stored`: the GM's vault; the intent's ids already the
+ * GM's own). Stricter than judge(), which trusts the one computer's window to keep to what it shows: here a player
+ * changes only what they can see (onlineView), in the campaign online, and of that:
+ *
+ *   tokens      the ones they control: anything but what a token is, where it is and who it's for (moved only as Table
+ *               Settings lets them: not across a wall when walls stop tokens, nothing while the GM has undone something);
+ *               others': only what their roll does (damage, if players may apply it to anyone; conditions and
+ *               concentration, if the rules apply themselves) and the effects they caused (judge, tableAccess)
+ *   scenes      the turn order and doors in reach (judge, shared/walls playerScene)
+ *   chat, log   new entries as themselves (a private message to another player only if Table Settings allows), a card's
+ *               targets' saves (judge); an attack's hit or miss worked out here, against the armor class only this
+ *               computer has (shared/table/hits.ts)
+ *   macros      their own (judge)
+ *   marks, templates   their own, on the scene the table sees
+ *   sheets      their own character (never someone else's, never moved to another campaign; the newer wins), the GM's
+ *               copy marked as the GM's; another's only as their roll does (damage, conditions, concentration)
+ *
+ * What's taken, and the truth for each change that wasn't taken as it was sent: the record as this player may see it
+ * now (or null: gone, or never theirs to see), for their window to show.
+ */
+export function judgeOnline(intent: ChangesIntent, stored: VaultFile, worldId: string): { taken: TableChange[]; corrections: TableChange[] } {
+  const me = intent.from;
+  const records = stored as unknown as Store;
+  const world = stored.worlds?.[worldId] as (WorldFile & Rec) | undefined;
+  const t = (world?.tabletop ?? {}) as { members?: { accountId: string }[]; live?: { sceneId?: string } | null; frozen?: unknown; table?: unknown };
+  const playing = Boolean(world && isCampaign(world) && t.members?.some((m) => m.accountId === me));
+  const rules = refereeSettings(t.table);
+  const view = playing ? onlineView(stored, worldId, me)! : {};
+  const seen = (collection: string, id: string) => Boolean(view[collection]?.[id]);
+  const sceneId = t.live?.sceneId ?? null;
+  const get = (collection: string, id: string): Rec | null => records[collection]?.[id] ?? null;
+  // What a roll does to a token or sheet that isn't theirs, as Table Settings lets it.
+  const rolled = [...(rules.applyFromChat && rules.playersApply ? ['hp'] : []), ...(rules.applyRules ? ['conditions', 'concentrating'] : [])];
+  const narrow = (c: TableChange): TableChange | null => {
+    if (!playing || !PLAYER_COLLECTIONS.has(c.collection)) return null;
+    const sent = c.record as Rec | null;
+    const now = get(c.collection, c.id);
+    if ((sent && sent.worldId !== worldId) || (now && now.worldId !== worldId)) return null;
+    if (now && !seen(c.collection, c.id)) return null;
+    switch (c.collection) {
+      case 'tokens': {
+        if (!now || !sent) return null;
+        if (!controls(records, now, me)) return { ...c, record: { ...only(now, sent, rolled), effects: sent.effects } };
+        const out: Rec = { ...sent };
+        for (const k of TOKEN_FIXED) {
+          if (k in now) out[k] = now[k];
+          else delete out[k];
+        }
+        const moved = sent.x !== now.x || sent.y !== now.y;
+        const walls = (get('playScenes', String(now.sceneId))?.walls ?? []) as Wall[];
+        if (moved && (t.frozen || (rules.wallsStopTokens && inTheWay(now as never, sent as never, walls)))) {
+          out.x = now.x;
+          out.y = now.y;
+        }
+        return { ...c, record: out };
+      }
+      case 'playScenes':
+        return now ? c : null;
+      case 'tableLog':
+      case 'gameLog': {
+        // A private message to another player, when Table Settings keeps them to the GM: refused.
+        const to = sent && !now && Array.isArray(sent.to) ? (sent.to as string[]) : [];
+        if (!rules.playerWhispers && to.some((x) => x !== me && x !== intent.ownerId)) return null;
+        return c;
+      }
+      case 'macros':
+        return c;
+      case 'marks':
+      case 'templates': {
+        if ((now && now.accountId !== me) || (sent && sent.accountId !== me)) return null;
+        if (sent && (sent.sceneId !== sceneId || (now && now.sceneId !== sent.sceneId))) return null;
+        if (sent && c.collection === 'marks' && sent.onId !== sceneId && !seen('handouts', String(sent.onId))) return null;
+        return c;
+      }
+      case 'pcs': {
+        if (!now || now.deletedAt || !sent) return null;
+        if (now.ownerAccountId !== me) return seen('pcs', c.id) ? { ...c, record: only(now, sent, rolled) } : null;
+        if (sent.ownerAccountId !== me || (sent.worldId ?? null) !== worldId) return null;
+        if (typeof now.updatedAt === 'string' && typeof sent.updatedAt === 'string' && now.updatedAt > sent.updatedAt) return null;
+        return { ...c, record: { ...sent, mine: false } };
+      }
+    }
+    return null;
+  };
+  const narrowed = intent.changes.flatMap((c) => {
+    const n = narrow(c);
+    return n ? [n] : [];
+  });
+  const judged = narrowed.length ? judge({ ...intent, changes: narrowed }, stored, []).taken : [];
+  // An attack's hit or miss against each target, worked out here (Table Settings: when there are targets at all).
+  const taken = judged
+    .map((c) => {
+      const card = (c.record as Rec | null)?.card as Parameters<typeof withHits>[0] | undefined;
+      // (Only against what they can see: a hidden token's armor class says nothing to them, not even by a miss.)
+      return c.collection === 'tableLog' && card && rules.targeting ? { ...c, record: { ...(c.record as Rec), card: withHits(card, (id) => (seen('tokens', id) ? armorOf(records, id) : null)) } } : c;
+    })
+    // (What changes nothing isn't a change.)
+    .filter((c) => JSON.stringify(c.record ?? null) !== JSON.stringify(get(c.collection, c.id)));
+  const byKey = new Map(judged.map((c) => [`${c.collection}/${c.id}`, c]));
+  const wrong = intent.changes.filter((c) => {
+    const got = byKey.get(`${c.collection}/${c.id}`);
+    return !got || JSON.stringify(got.record ?? null) !== JSON.stringify(c.record ?? null);
+  });
+  if (!wrong.length) return { taken, corrections: [] };
+  const after = JSON.parse(JSON.stringify(stored)) as VaultFile;
+  applyChanges(after, taken);
+  const truth = playing ? onlineView(after, worldId, me)! : {};
+  return { taken, corrections: wrong.map((c) => ({ collection: c.collection, id: c.id, record: truth[c.collection]?.[c.id] ?? null })) };
 }

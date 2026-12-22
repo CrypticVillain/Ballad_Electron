@@ -121,7 +121,7 @@ test('admitting: a newcomer waits and reads nothing until the GM\'s computer let
     await assert.rejects(t.cloud.as(SAM_USER).pullRecords(t.host.space, null), /not at this table/);
     assert.deepEqual(t.host.status().people, []);
     await t.host.upkeep();
-    assert.deepEqual(t.host.status().people, [{ user: SAM_USER, name: 'Sam', state: 'in' }]);
+    assert.deepEqual(t.host.status().people, [{ user: SAM_USER, name: 'Sam', state: 'in', here: false, watching: false }]);
     // Into the campaign's players on the GM's computer, by name.
     const members = (t.gm.vault.worlds!.w1!.tabletop!.members ?? []) as { accountId: string; name?: string; online?: boolean }[];
     assert.deepEqual(members.find((m) => m.accountId === SAM_USER), { accountId: SAM_USER, name: 'Sam', online: true });
@@ -184,7 +184,7 @@ test('sealing: the server holds only sealed bytes, and a record the GM didn\'t s
   }
 });
 
-test('nothing hidden is ever sent to a player: not a hidden token, a GM-only roll, or a whisper to someone else, sealed or not', async () => {
+test('nothing hidden is ever sent to a player: not a hidden token, a GM-only roll, a whisper to someone else, or a creature\'s armor class, sealed or not', async () => {
   const t = await online();
   try {
     // Ali joins too: what's theirs alone is published for them, sealed with their own key.
@@ -199,7 +199,14 @@ test('nothing hidden is ever sent to a player: not a hidden token, a GM-only rol
       { collection: 'tableLog', id: 'gmRoll2', record: { id: 'gmRoll2', worldId: 'w1', accountId: GM.id, text: 'Secret roll d100: 99', to: [] } },
       { collection: 'tokens', id: 'goblin', record: { ...(t.gm.vault.tokens as Record<string, object>).goblin, x: 400 } },
     ]);
+    // Sam attacks the wolf (AC 14) and the hidden goblin (AC 17), whose id their computer can't know but might guess: the GM's computer works out the hits.
+    t.player.side.send(GM_USER, [{ collection: 'tableLog', id: 'swing', record: { id: 'swing', worldId: 'w1', accountId: SAM.id, kind: 'card', text: '', card: { kind: 'attack', title: 'Longsword', rolls: [{ label: 'To Hit', total: 15, natural: 10 }], targets: [{ tokenId: 'wolfT', name: 'Wolf', ac: null }, { tokenId: 'goblin', name: '?', ac: null }] } } }]);
+    // The GM's own attack on Sam's... the wolf's bite, with the AC the GM's window knows.
+    t.gm.side.send(GM.id, [{ collection: 'tableLog', id: 'bite', record: { id: 'bite', worldId: 'w1', accountId: GM.id, kind: 'card', text: '', card: { kind: 'attack', title: 'Bite', rolls: [{ label: 'To Hit', total: 12, natural: 5 }], targets: [{ tokenId: 'abbotT', name: 'Hooded Figure', ac: 17 }] } } }]);
     await t.settle();
+    const gmSwing = (t.gm.vault.tableLog as Record<string, { card: { targets: { ac: number; hits: string[] }[] } }>).swing!.card.targets;
+    // (Against what Sam can see: the hidden goblin tells them nothing, not even by a miss.)
+    assert.deepEqual(gmSwing.map((x) => [x.ac, x.hits]), [[14, ['hit']], [null, [null]]], 'worked out on the GM\'s computer');
     await aliGuest.pull();
     await aliGuest.settle();
     assert.ok(JSON.stringify(aliGuest.vault()).includes('Psst, Ali: again'), 'Ali has their whisper');
@@ -230,6 +237,9 @@ test('nothing hidden is ever sent to a player: not a hidden token, a GM-only rol
     assert.ok(text.includes('Sam alone hears this'), 'Sam has their own whisper');
     assert.ok(text.includes('Hooded Figure'), 'and the table');
     for (const s of [...SECRETS, 'Psst, Ali: again', 'd100: 99']) assert.ok(!text.includes(s), `${s} never reaches Sam`);
+    // No armor class: not the wolf's, the goblin's, or the one on the GM's card; hit or miss instead.
+    assert.ok(text.includes('"hits":["hit"]'), 'Sam sees hit or miss');
+    for (const ac of ['"ac":14', '"ac":17']) assert.ok(!text.includes(ac), `${ac} never reaches Sam`);
     aliGuest.close();
   } finally {
     t.close();

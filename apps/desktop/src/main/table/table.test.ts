@@ -6,15 +6,22 @@
  * them) and the cloud's (cloud/fakeTable.ts: a campaign online, the GM's
  * computer publishing, the player's watching, through a cloud in memory).
  *
- * Online, players only watch in phase 2: a scenario where a player changes
- * the campaign (sends, answers, leaves) is phase 3's for the cloud, and says
- * so (todo) rather than passing by doing nothing.
+ * Online (phase 3), a player's side sends what it would change to the GM's
+ * computer as intents, which the referee there judges and answers: every
+ * scenario runs through both transports, `settle()` waiting for what's said
+ * to arrive. What a scenario checks of a window is what it shows last for each
+ * record (online a window hears its correction, then the published record).
+ * The one-computer table's email invites aren't a campaign online's (its
+ * invite is a link: cloud/cloud.test.ts); online, those two scenarios check
+ * the link's way: listed, counted, joined or not.
  */
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { TableChange } from '../../shared/ipc';
 import { changeKind, isTableMessage, TABLE_PROTOCOL, tableMessage, type TableMessage } from '../../shared/table/protocol';
+import { makeAccount } from '../../shared/cloud/seal';
 import { cloudTable, type CloudTable } from './cloud/fakeTable';
+import { peekInvite, TableGuest } from './cloud/guest';
 import { FakeNet, type FakeComputer } from './fake';
 import type { VaultFile } from './transport';
 
@@ -70,17 +77,27 @@ function table() {
   return { net, gm, player };
 }
 
-/** The two computers as each transport has them; `settle`: what was said has arrived (online, sealed and opened). */
-type Table = { kind: 'local' | 'cloud'; gm: FakeComputer; player: FakeComputer; settle(): Promise<void>; cloud?: CloudTable };
+/**
+ * The two computers as each transport has them; `settle`: what was said has arrived (online, sealed and opened);
+ * `gmAway` / `gmBack`: the GM's computer off the table and back (one computer: its vault file can't be written for a
+ * while; online: its Ballad closes, and opens again).
+ */
+type Table = { kind: 'local' | 'cloud'; gm: FakeComputer; player: FakeComputer; settle(): Promise<void>; gmAway(): void; gmBack(): Promise<void>; cloud?: CloudTable };
 const TRANSPORTS: Record<Table['kind'], () => Promise<Table>> = {
-  local: async () => ({ kind: 'local', ...table(), settle: async () => {} }),
+  local: async () => {
+    const t = table();
+    return { kind: 'local', ...t, settle: async () => {}, gmAway: () => void (t.gm.online = false), gmBack: async () => t.net.connect(t.gm) };
+  },
   cloud: async () => {
     const t = await cloudTable({ gm: GM, player: SAM, gmVault: gmVault(), playerVault: playerVault(), worldId: 'w1' });
     t.gm.playing = { ownerId: 'gm', worldId: 'w1' };
     t.player.playing = { ownerId: 'gm', worldId: 'w1' };
-    return { kind: 'cloud', gm: t.gm, player: t.player, settle: t.settle, cloud: t };
+    return { kind: 'cloud', gm: t.gm, player: t.player, settle: t.settle, gmAway: t.gmAway, gmBack: t.gmBack, cloud: t };
   },
 };
+
+/** What a window shows last of each record it was sent, by id. */
+const lastShown = (computer: FakeComputer) => new Map(computer.window.flat().map((c) => [c.id, c.record]));
 
 /** A scenario of the contract, run through every transport (`cloud: false`: not online; a string: online in a later phase, as a todo). */
 function scenario(name: string, run: (t: Table) => Promise<void> | void, o: { cloud: boolean | string; local?: boolean } = { cloud: true }) {
@@ -102,8 +119,6 @@ function scenario(name: string, run: (t: Table) => Promise<void> | void, o: { cl
     }
   });
 }
-const PHASE_3 = 'phase 3: online, a player\'s changes are intents the GM\'s computer judges';
-
 const record = (vault: VaultFile, collection: string, id: string) => (vault[collection] as Record<string, Record<string, unknown>> | undefined)?.[id];
 /** What a computer's main window does with its own changes: saves them, then relays them (main/table.ts relay). */
 const saved = (computer: FakeComputer, changes: TableChange[]) => computer.saved(changes);
@@ -129,8 +144,8 @@ scenario('a player sees a campaign without the GM\'s planning, tables, others\' 
   assert.equal(player.side.load('gm', 'nowhere'), null);
 });
 
-scenario('a player\'s allowed changes reach the GM\'s vault; refused ones never do', () => {
-  const { player, gm } = table();
+scenario('a player\'s allowed changes reach the GM\'s vault; refused ones never do', async (t) => {
+  const { player, gm } = t;
   player.side.send('gm', [
     change('tableLog', 'hi', { id: 'hi', worldId: 'w1', accountId: 'sam', text: 'Hello!' }),
     change('tableLog', 'fake', { id: 'fake', worldId: 'w1', accountId: 'gm', text: 'I am the GM' }),
@@ -139,6 +154,7 @@ scenario('a player\'s allowed changes reach the GM\'s vault; refused ones never 
     change('randomTables', 'rt1', null),
     change('tokens', 'brin', { ...record(gm.vault, 'tokens', 'brin'), x: 75 }),
   ]);
+  await t.settle();
   assert.equal(record(gm.vault, 'tableLog', 'hi')?.text, 'Hello!');
   assert.equal(record(gm.vault, 'tableLog', 'fake'), undefined);
   assert.equal(record(gm.vault, 'macros', 'm2')?.label, 'Attack');
@@ -147,13 +163,19 @@ scenario('a player\'s allowed changes reach the GM\'s vault; refused ones never 
   assert.equal(record(gm.vault, 'tokens', 'brin')?.x, 75);
   // Nothing went the other way, and nothing reached the player's own vault.
   assert.equal(record(player.vault, 'tableLog', 'hi'), undefined);
-}, { cloud: PHASE_3 });
+  // What wasn't taken shows as it is: the GM's macro (online: never theirs to see), not the made-up line.
+  if (t.kind === 'cloud') {
+    assert.equal(lastShown(player).get('fake'), null);
+    assert.equal(lastShown(player).get('m1'), null);
+  }
+});
 
-scenario('a scene from a player: the turn order and a door in reach, never its music or a locked door; the truth goes back', () => {
-  const { player, gm } = table();
+scenario('a scene from a player: the turn order and a door in reach, never its music or a locked door; the truth goes back', async (t) => {
+  const { player, gm } = t;
   const scene = record(gm.vault, 'playScenes', 's1')!;
   const walls = (scene.walls as { id: string }[]).map((w) => ({ ...w, open: true }));
   player.side.send('gm', [change('playScenes', 's1', { ...scene, music: [], combat: { round: 1, turn: 1 }, walls })]);
+  await t.settle();
   const now = record(gm.vault, 'playScenes', 's1')!;
   assert.deepEqual(now.music, ['tavern']);
   assert.deepEqual(now.combat, { round: 1, turn: 1 });
@@ -161,18 +183,19 @@ scenario('a scene from a player: the turn order and a door in reach, never its m
   assert.equal(doors.find((w) => w.id === 'near')?.open, true);
   assert.equal(doors.find((w) => w.id === 'locked')?.open, undefined);
   // Corrected: the player's window is sent the scene as the campaign has it.
-  assert.equal(player.window.length, 1);
-  assert.deepEqual(player.window[0], [change('playScenes', 's1', now)]);
-}, { cloud: PHASE_3 });
+  if (t.kind === 'local') assert.equal(player.window.length, 1);
+  assert.deepEqual(lastShown(player).get('s1'), now);
+});
 
-scenario('a scene a player makes up is refused', () => {
-  const { player, gm } = table();
+scenario('a scene a player makes up is refused', async (t) => {
+  const { player, gm } = t;
   player.side.send('gm', [change('playScenes', 'made-up', { id: 'made-up', worldId: 'w1' })]);
+  await t.settle();
   assert.equal(record(gm.vault, 'playScenes', 'made-up'), undefined);
-}, { cloud: PHASE_3 });
+});
 
-scenario('a token\'s effects: a player changes their own, not the GM\'s hidden ones, nor another\'s; the correction shows only what they may see', () => {
-  const { player, gm } = table();
+scenario('a token\'s effects: a player changes their own, not the GM\'s hidden ones, nor another\'s; the correction shows only what they may see', async (t) => {
+  const { player, gm } = t;
   const brinToken = record(gm.vault, 'tokens', 'brin')!;
   const ogre = record(gm.vault, 'tokens', 'ogre')!;
   player.side.send('gm', [
@@ -181,12 +204,16 @@ scenario('a token\'s effects: a player changes their own, not the GM\'s hidden o
     // Another's token: the GM's hex can't be ended.
     change('tokens', 'ogre', { ...ogre, effects: [] }),
   ]);
+  await t.settle();
   assert.deepEqual(record(gm.vault, 'tokens', 'brin')?.effects, [{ id: 'curse', by: 'gm', hidden: true }, { id: 'haste', by: 'sam' }]);
   assert.deepEqual(record(gm.vault, 'tokens', 'ogre')?.effects, [{ id: 'gmHex', by: 'gm' }]);
-  assert.equal(player.window.length, 1);
-  const corrected = Object.fromEntries(player.window[0]!.map((c) => [c.id, (c.record as { effects: unknown }).effects]));
+  if (t.kind === 'local') assert.equal(player.window.length, 1);
+  const shown = lastShown(player);
+  const corrected = Object.fromEntries(['brin', 'ogre'].map((id) => [id, (shown.get(id) as { effects: unknown }).effects]));
   assert.deepEqual(corrected, { brin: [{ id: 'haste', by: 'sam' }], ogre: [{ id: 'gmHex', by: 'gm' }] });
-}, { cloud: PHASE_3 });
+  // Nothing of the GM's hidden curse ever reaches the player's window.
+  assert.ok(!JSON.stringify(player.window).includes('curse'));
+});
 
 scenario('the GM\'s own changes are taken as they are, and the GM\'s window is never corrected', async (t) => {
   const { gm } = t;
@@ -196,38 +223,69 @@ scenario('the GM\'s own changes are taken as they are, and the GM\'s window is n
   assert.equal(gm.window.length, 0);
 });
 
-scenario('sheets are mirrored both ways while the player is in the campaign; the newer wins', () => {
-  const { player, gm, net } = table();
+scenario('sheets are mirrored both ways while the player is in the campaign; the newer wins', async (t) => {
+  const { player, gm } = t;
   // The player's own change: into the GM's party copy.
   const later = '2026-12-21T00:00:00.000Z';
   saved(player, [change('pcs', 'pc1', { ...brin, hp: 25, mine: true, updatedAt: later })]);
+  await t.settle();
   assert.deepEqual(record(gm.vault, 'pcs', 'pc1'), { ...brin, hp: 25, mine: false, updatedAt: later });
   // The GM's change: into the player's character.
   const latest = '2026-12-22T00:00:00.000Z';
   saved(gm, [change('pcs', 'pc1', { ...brin, hp: 12, mine: false, updatedAt: latest })]);
+  await t.settle();
   assert.deepEqual(record(player.vault, 'pcs', 'pc1'), { ...brin, hp: 12, mine: true, updatedAt: latest });
   // An older copy never overwrites a newer one.
   saved(player, [change('pcs', 'pc1', { ...brin, hp: 99, mine: true, updatedAt: BRIN_AT })]);
+  await t.settle();
   assert.equal(record(gm.vault, 'pcs', 'pc1')?.hp, 12);
   // The GM trashing their copy leaves the player's alone.
   saved(gm, [change('pcs', 'pc1', { ...brin, hp: 12, deletedAt: latest, updatedAt: '2026-12-23T00:00:00.000Z' })]);
+  await t.settle();
   assert.equal(record(player.vault, 'pcs', 'pc1')?.deletedAt, undefined);
-  // What went between them went as versioned messages.
-  assert.ok(net.carried.length > 0);
-  for (const wire of net.carried) assert.equal((JSON.parse(wire) as TableMessage).v, TABLE_PROTOCOL);
-}, { cloud: PHASE_3 });
+  // What went between them went as versioned messages (online: sealed intents, which the GM's computer takes only as the protocol's).
+  if (t.kind === 'local') {
+    assert.ok(t.gm.net.carried.length > 0);
+    for (const wire of t.gm.net.carried) assert.equal((JSON.parse(wire) as TableMessage).v, TABLE_PROTOCOL);
+  } else assert.ok(t.cloud!.cloud.wire.some((w) => w.event === 'intent' && w.from === 'sam'));
+});
 
-scenario('a player\'s change to their sheet at the table reaches both vaults', () => {
-  const { player, gm } = table();
+scenario('a player\'s change to their sheet at the table reaches both vaults', async (t) => {
+  const { player, gm } = t;
   const later = '2026-12-21T00:00:00.000Z';
   player.side.send('gm', [change('pcs', 'pc1', { ...brin, hp: 20, updatedAt: later })]);
+  await t.settle();
   assert.equal(record(gm.vault, 'pcs', 'pc1')?.hp, 20);
   assert.equal(record(player.vault, 'pcs', 'pc1')?.hp, 20);
   assert.equal(record(player.vault, 'pcs', 'pc1')?.mine, true);
-}, { cloud: PHASE_3 });
+});
 
-scenario('invites: listed for the invited, counted, joined or declined', () => {
-  const { player, gm, net } = table();
+scenario('invites: listed for the invited, counted, joined or declined', async (t) => {
+  if (t.kind === 'cloud') {
+    // Online the invite is a link: whose campaign it is (listed), waiting for the GM's computer (counted), let in (joined).
+    const c = t.cloud!;
+    const ali = await makeAccount('ali');
+    const link = await c.host.invite('The Sunken Lantern');
+    const offer = await peekInvite(c.cloud.as('ali'), link);
+    assert.deepEqual(offer.offer, { gm: 'Gwen', campaign: 'The Sunken Lantern', mine: null });
+    const deps = { server: c.cloud.as('ali'), account: ali.account, name: 'Ali', local: 'ali', keep: () => {}, show: () => {} };
+    const aliGuest = await TableGuest.join(deps, link);
+    await c.host.upkeep().catch(() => {});
+    try {
+      await aliGuest.check();
+      await c.settle();
+      assert.equal(aliGuest.state.state, 'in');
+      assert.ok(c.host.status().people.some((p) => p.user === 'ali' && p.state === 'in'));
+      assert.ok((record(t.gm.vault, 'worlds', 'w1') as { tabletop: { members: { accountId: string }[] } }).tabletop.members.some((m) => m.accountId === 'ali'));
+      // Sam, already at the table: the same link offers nothing new.
+      assert.equal((await peekInvite(c.cloud.as('sam'), link)).offer.mine, 'player');
+    } finally {
+      aliGuest.close();
+    }
+    return;
+  }
+  const { player, gm } = t;
+  const net = gm.net;
   assert.deepEqual(player.side.invites().map((i) => [i.ownerId, i.worldId, i.ownerName]), [['gm', 'w2', 'Gwen']]);
   assert.deepEqual(gm.side.inviteCounts(), { sam: 1 });
   assert.deepEqual(gm.side.invites(), []);
@@ -243,19 +301,33 @@ scenario('invites: listed for the invited, counted, joined or declined', () => {
   assert.deepEqual(gm.side.inviteCounts(), {});
   // No invite, nothing to answer.
   assert.equal(player.side.answer('gm', 'w2', true), false);
-}, { cloud: PHASE_3 });
+});
 
-scenario('declining an invite: the GM sees it declined', () => {
-  const { player, gm, net } = table();
+scenario('declining an invite: the GM sees it declined', async (t) => {
+  if (t.kind === 'cloud') {
+    // Online: somebody who opened the link and went (never let in, or leaving before) isn't at the table, and the GM sees nobody waiting.
+    const c = t.cloud!;
+    const ali = await makeAccount('ali');
+    const link = await c.host.invite('The Sunken Lantern');
+    const aliGuest = await TableGuest.join({ server: c.cloud.as('ali'), account: ali.account, name: 'Ali', local: 'ali', keep: () => {}, show: () => {} }, link);
+    await aliGuest.leave();
+    await c.host.upkeep();
+    assert.deepEqual(c.host.status().people.map((p) => p.user), ['sam']);
+    assert.ok(!(record(t.gm.vault, 'worlds', 'w1') as { tabletop: { members: { accountId: string }[] } }).tabletop.members.some((m) => m.accountId === 'ali'));
+    return;
+  }
+  const { player, gm } = t;
   assert.equal(player.side.answer('gm', 'w2', false), true);
   const w2 = record(gm.vault, 'worlds', 'w2') as { tabletop: { members?: unknown[]; invites: unknown[]; declined: unknown[] } };
   assert.equal(w2.tabletop.members, undefined);
-  assert.deepEqual(w2.tabletop.declined, [{ email: 'sam@table.test', sentAt: net.now }]);
-}, { cloud: PHASE_3 });
+  assert.deepEqual(w2.tabletop.declined, [{ email: 'sam@table.test', sentAt: gm.net.now }]);
+});
 
-scenario('leaving a campaign: out of its players, their characters to the GM\'s Trash (not theirs), Play\'s window closed', () => {
-  const { player, gm, net } = table();
+scenario('leaving a campaign: out of its players, their characters to the GM\'s Trash (not theirs), Play\'s window closed', async (t) => {
+  const { player, gm } = t;
+  const net = player.net;
   assert.deepEqual(player.side.leaveCampaign('gm', 'w1'), ['pc1']);
+  await t.settle();
   const w1 = record(gm.vault, 'worlds', 'w1') as { tabletop: { members: unknown[] } };
   assert.deepEqual(w1.tabletop.members, []);
   assert.equal(record(gm.vault, 'pcs', 'pc1')?.deletedAt, net.now);
@@ -265,36 +337,43 @@ scenario('leaving a campaign: out of its players, their characters to the GM\'s 
   // Not a player there any more: nothing to leave, and their sheet's changes aren't mirrored.
   assert.deepEqual(player.side.leaveCampaign('gm', 'w1'), []);
   saved(player, [change('pcs', 'pc1', { ...brin, hp: 1, updatedAt: '2026-12-30T00:00:00.000Z' })]);
+  await t.settle();
   assert.equal(record(gm.vault, 'pcs', 'pc1')?.hp, 30);
-}, { cloud: PHASE_3 });
+});
 
-scenario('a character leaving a campaign: the GM\'s copy goes, the player\'s stays', () => {
-  const { player, gm, net } = table();
+scenario('a character leaving a campaign: the GM\'s copy goes, the player\'s stays', async (t) => {
+  const { player, gm } = t;
+  const net = player.net;
   player.side.leave('pc1', 'w1');
+  await t.settle();
   assert.equal(record(gm.vault, 'pcs', 'pc1')?.deletedAt, net.now);
   assert.equal(record(player.vault, 'pcs', 'pc1')?.deletedAt, undefined);
   // Their own Play window, open on that campaign (the GM's), is told: the character goes from the table there too.
   assert.ok(player.window.flat().some((c) => c.collection === 'pcs' && c.id === 'pc1' && (c.record as { deletedAt?: string }).deletedAt === net.now));
   // The GM can't take a player's character out this way.
+  const before = gm.window.length;
   gm.side.leave('pc1', 'w1');
-  assert.equal(gm.window.length, 0);
-}, { cloud: PHASE_3 });
+  await t.settle();
+  assert.equal(gm.window.length, before);
+});
 
-scenario('a GM\'s computer offline: what a player sends waits, counts for the referee, and arrives in order', () => {
-  const { player, gm, net } = table();
-  gm.online = false;
+scenario('a GM\'s computer offline: what a player sends waits, counts for the referee, and arrives in order', async (t) => {
+  const { player, gm } = t;
+  t.gmAway();
   const scene = record(gm.vault, 'playScenes', 's1')!;
   player.side.send('gm', [change('playScenes', 's1', { ...scene, combat: { round: 2, turn: 0 } })]);
   player.side.send('gm', [change('tableLog', 'hi', { id: 'hi', worldId: 'w1', accountId: 'sam', text: 'Anyone?' })]);
+  await t.settle();
   assert.deepEqual(record(gm.vault, 'playScenes', 's1')?.combat, { round: 1, turn: 0 });
   // The referee counts what's owed: the next scene change starts from round 2.
   const owedScene = player.side.transport.owed('gm').find((c) => c.collection === 'playScenes')?.record as Record<string, unknown>;
   assert.deepEqual(owedScene.combat, { round: 2, turn: 0 });
-  net.connect(gm);
+  await t.gmBack();
+  await t.settle();
   assert.deepEqual(record(gm.vault, 'playScenes', 's1')?.combat, { round: 2, turn: 0 });
   assert.equal(record(gm.vault, 'tableLog', 'hi')?.text, 'Anyone?');
   assert.deepEqual(player.side.transport.owed('gm'), []);
-}, { cloud: PHASE_3 });
+});
 
 scenario(
   'online: the GM\'s changes reach a player watching, live; what they may not see never does',

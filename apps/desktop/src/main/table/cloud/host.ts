@@ -11,7 +11,17 @@
  *   changed()             the campaign changed here: published a moment later (what changed, to whom it may go)
  *   upkeep()              who's at the table: newcomers let in (their hello shows an invite of ours), players the
  *                         GM took out of the campaign taken off the table, and the table given a new key
- *   beat()                "the GM is here", every few seconds while this runs
+ *   beat()                "the GM is here", every few seconds while this runs (with whether Play is open on it)
+ *   intents (phase 3)     a player's intents, live: opened with their own key, signed by them (their hello's key, as
+ *                         the roster has it), counted, taken in the order they made them (asked again for, by their
+ *                         computer, if one's missing), judged by the referee here (referee.ts judgeOnline: Table
+ *                         Settings as the campaign has them, an attack's hits worked out against armor classes only
+ *                         this computer has), applied to the campaign, and answered (a verdict: what was taken, and
+ *                         the truth for what wasn't, as that player may see it)
+ *   ordering              what goes live to an audience is numbered (`s`), and the last of it kept a while: a player
+ *                         who missed some asks (`ask`) and is sent it again
+ *   presence              who's at the table: each player's computer says so, signed, every few seconds
+ *   clock                 the server's time, measured as this connects: when a track started, everyone hears the same moment
  *
  * What each audience is sent is the referee's (referee.ts onlineView): the table's view, which every player
  * reads, and each player's own (their whispers, their macros), sealed with a key only they and the GM have.
@@ -22,11 +32,14 @@ import type { TableChange } from '../../../shared/ipc';
 import { fromBase64, keyPrint, latestEpoch, linkToken, newSecret, newSpaceKey, openHello, helloShows, recordId, sealFromOwner, sealHello, toBase64, tokenHash, type Account, type Bytes, type SpaceKeys } from '../../../shared/cloud/seal';
 import { inviteLink, type OnlineCampaign, type OnlinePerson } from '../../../shared/table/online';
 import { tableMessage } from '../../../shared/table/protocol';
-import { onlineView, renamed, TABLE_AUDIENCE } from '../referee';
+import type { TablePerson } from '../../../shared/table/online';
+import { isTableMessage, type TableIntent } from '../../../shared/table/protocol';
+import { judgeOnline, leftCampaign, leftSheet, onlineView, renamed, TABLE_AUDIENCE } from '../referee';
 import { applyChanges, type VaultFile } from '../transport';
 import { openRoster, rosterPrint, sealRoster, type Roster, type RosterEntry } from './roster';
-import { linkKeys, newPlayerKey, openKeys, openSigned, sealCard, sealLiveFrame, sealOwn, sealPlayerKey, sealSigned } from './sealing';
-import { BATCH_MOST, type RecordPut, type TableChannel, type TableServer } from './server';
+import { linkKeys, newPlayerKey, openKeys, openLiveFrame, openSigned, sealCard, sealLiveFrame, sealOwn, sealPlayerKey, sealSigned } from './sealing';
+import { BATCH_MOST, measureClock, type RecordPut, type TableChannel, type TableServer } from './server';
+import { AWAY_AFTER, FRAME_MOST, FRESH, isLiveFrame, RECENT_MOST } from './live';
 
 /** What the GM's computer keeps of a campaign online (in the keychain: main/table/online.ts). */
 export type HostState = {
@@ -53,8 +66,21 @@ export type HostDeps = {
   keep(state: HostState | null): void;
   /** Something the GM's windows show changed (who's at the table). */
   told?(): void;
+  /** A player's changes, taken: on to the GM's Play window, if it shows the campaign. */
+  show?(changes: TableChange[]): void;
+  /** Whether the GM's Play window is open on the campaign (they're watching the table). */
+  watching?(): boolean;
   now?(): number;
 };
+
+/** What a player's computer sends live: an intent (`m`), numbered (`q`) in its stream (`st`), with the first it's still waiting on (`low`). */
+type Sent_ = { m: TableIntent; q: number; st: string; low: number; at: number };
+/** How many of one player's intents wait for one that's missing, and how many verdicts are remembered to answer again. */
+const WAITING_MOST = 100;
+const VERDICTS_KEPT = 50;
+/** What one player may send in a while. */
+const PLAYER_WINDOW = 5000;
+const PLAYER_IN_WINDOW = 200;
 
 /** A record published, by audience and key (`<collection>/<id>`, or one of the GM's words: ROSTER, PLAYER_KEY). */
 type Sent = { rid: string; version: number; json: string };
@@ -82,6 +108,21 @@ export class TableHost {
   /** Waiting newcomers, by id: their name from their hello, when it opened. */
   private waiting = new Map<string, string>();
   private inviteCount = 0;
+  /** What went live to each audience: numbered in order (`s`), the last of it kept to send again. */
+  private readonly seq = new Map<string, number>();
+  private readonly recent = new Map<string, { s: number; event: string; data: Record<string, unknown> }[]>();
+  /** Each player's intents taken so far (their stream and the last number), those waiting for one that's missing, and the verdicts sent. */
+  private readonly taken = new Map<string, { st: string; q: number }>();
+  private readonly held = new Map<string, Map<number, Sent_>>();
+  private readonly verdicts = new Map<string, Map<number, TableChange[]>>();
+  /** The last count heard from each player's session, and when each player last sent (rate). */
+  private readonly heard = new Map<string, number>();
+  private readonly times = new Map<string, number[]>();
+  /** Who's at the table: when each player's computer last said so (this computer's clock), and whether their Play window is open on it. */
+  private readonly presence = new Map<string, { at: number; watching: boolean }>();
+  /** The server's time minus this computer's (ms), as measured when connecting. */
+  offset = 0;
+  private retry: ReturnType<typeof setTimeout> | null = null;
 
   private constructor(
     private readonly deps: HostDeps,
@@ -131,15 +172,44 @@ export class TableHost {
       await this.loadKeys();
       await this.readBack();
     });
-    this.channel = this.deps.server.channel(this.space);
-    this.channel.join((m) => {
-      if (m.event === 'people') void this.upkeep().catch(() => {});
-    });
+    this.listen();
+    void this.measure();
     await this.upkeep();
     await this.publish();
     this.beat();
     this.beating = setInterval(() => this.beat(), HERE_EVERY);
     this.beating.unref?.();
+  }
+
+  /** On the table's channel: who's there changed, a player's intent, a player asking for what they missed, a player saying they're here. Dropped, joined again. */
+  private listen() {
+    const channel = this.deps.server.channel(this.space);
+    this.channel = channel;
+    channel.join(
+      (m) => {
+        if (m.event === 'people') void this.upkeep().catch(() => {});
+        else if (m.event === 'intent' || m.event === 'ask' || m.event === 'presence') this.fromPlayer(m.event, m.payload);
+      },
+      (live) => {
+        if (live || this.closed || this.channel !== channel) return;
+        // (The connection dropped: joined again in a moment, and what's changed meanwhile published.)
+        channel.leave();
+        this.channel = null;
+        const again = setTimeout(() => {
+          if (this.closed || this.channel) return;
+          this.listen();
+          void this.measure();
+          void this.publish().catch(() => this.later());
+        }, 2000);
+        again.unref?.();
+      },
+    );
+  }
+
+  /** The server's time against this computer's (the music's clock). */
+  private async measure() {
+    const offset = await measureClock(this.deps.server).catch(() => null);
+    if (offset !== null) this.offset = offset;
   }
 
   private async loadKeys() {
@@ -197,18 +267,31 @@ export class TableHost {
     if (this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = null;
-      void this.publish().catch((error: unknown) => console.error('Publishing the table failed:', error));
+      void this.publish().catch(() => this.later());
     }, 120);
     this.timer.unref?.();
   }
 
+  /** Publishing didn't go through (the cloud out of reach, a new key): tried again in a while; what's changed since goes with it. */
+  private later() {
+    if (this.closed || this.retry) return;
+    this.retry = setTimeout(() => {
+      this.retry = null;
+      void this.publish().catch(() => this.later());
+    }, 2000);
+    this.retry.unref?.();
+  }
+
   /** (For tests: everything changed has been published.) */
   async settle(): Promise<void> {
-    if (this.timer) {
-      clearTimeout(this.timer);
+    if (this.timer || this.retry) {
+      clearTimeout(this.timer ?? undefined);
+      clearTimeout(this.retry ?? undefined);
       this.timer = null;
-      await this.publish();
+      this.retry = null;
+      await this.publish().catch(() => this.later());
     }
+    await this.beaten;
     await this.line;
   }
 
@@ -309,22 +392,169 @@ export class TableHost {
     const by = new Map<string, { rid: string; version: number; change: TableChange }[]>();
     for (const w of written) if (w.change) by.set(w.audience, [...(by.get(w.audience) ?? []), { rid: w.id, version: w.base, change: w.change }]);
     for (const [audience, list] of by) {
-      const data = { m: tableMessage({ type: 'records', to: audience, changes: list.map((x) => x.change) }), ver: list.map((x) => [x.rid, x.version]), at: this.now() };
+      const data = { m: tableMessage({ type: 'records', to: audience, changes: list.map((x) => x.change) }), ver: list.map((x) => [x.rid, x.version]) };
+      // (Too big to go live: the players pull it, told that something was written. Its number isn't taken, so nobody waits for it.)
       if (JSON.stringify(data).length > LIVE_MOST) continue;
-      const keys = this.audienceKeys(audience);
-      const frame = await sealLiveFrame(this.deps.account, keys, audience === 'table' ? this.epoch() : 1, this.space, 'view', audience, this.session, ++this.count, data);
-      await this.channel.send('view', frame);
+      await this.say('view', audience, data);
     }
+  }
+
+  /**
+   * Something live for one audience, numbered in order for it (`s`) and kept a while (a player who missed it asks):
+   * signed, sealed with the audience's key, with when it was sent.
+   */
+  private async say(event: 'view' | 'verdict', audience: string, body: Record<string, unknown>) {
+    const s = (this.seq.get(audience) ?? 0) + 1;
+    this.seq.set(audience, s);
+    const data = { ...body, s };
+    const kept = [...(this.recent.get(audience) ?? []), { s, event, data }];
+    this.recent.set(audience, kept.slice(-RECENT_MOST));
+    await this.sendFrame(event, audience, data);
+  }
+
+  private async sendFrame(event: string, audience: string, data: Record<string, unknown>) {
+    if (!this.channel) return;
+    if (audience !== 'table' && !this.state.people[audience]) return;
+    const frame = await sealLiveFrame(this.deps.account, this.audienceKeys(audience), audience === 'table' ? this.epoch() : 1, this.space, event, audience, this.session, ++this.count, { ...data, at: this.now() });
+    await this.channel?.send(event, frame);
   }
 
   private now = () => this.deps.now?.() ?? Date.now();
 
-  /** Says the GM is here (their Ballad is running), signed and sealed with the table's key. */
+  /** Says the GM is here (their Ballad is running), and whether their Play window is open on the table: signed and sealed with the table's key. */
   beat(): void {
     if (this.closed || !this.channel) return;
-    void sealLiveFrame(this.deps.account, this.keys, this.epoch(), this.space, 'here', 'table', this.session, ++this.count, { at: this.now() })
+    this.beaten = sealLiveFrame(this.deps.account, this.keys, this.epoch(), this.space, 'here', 'table', this.session, ++this.count, { at: this.now(), watching: this.deps.watching?.() ?? false })
       .then((frame) => this.channel?.send('here', frame))
       .catch(() => {});
+  }
+  private beaten: Promise<unknown> = Promise.resolve();
+
+  // -- A player's computer, live (phase 3) ------------------------------------
+
+  /**
+   * What a player's computer said on the channel: from somebody let in (as this computer let them in), sealed with
+   * their own key (an intent, an ask) or the table's (presence), signed with their key, counted, sent lately, and not
+   * too much. Then in its turn.
+   */
+  private fromPlayer(event: string, payload: unknown) {
+    if (this.closed || !isLiveFrame(payload)) return;
+    const frame = payload;
+    const who = this.state.people[frame.a];
+    if (!who) return;
+    const now = this.now();
+    const times = (this.times.get(frame.a) ?? []).filter((t) => now - t < PLAYER_WINDOW);
+    if (times.length >= PLAYER_IN_WINDOW) return;
+    times.push(now);
+    this.times.set(frame.a, times);
+    void this.inLine(async () => {
+      const keys = event === 'presence' ? this.keys : this.audienceKeys(frame.a);
+      if (event === 'presence' ? frame.e !== this.epoch() : frame.e !== 1) return;
+      const data = (await openLiveFrame(frame, keys, this.space, event, fromBase64(who.sign)!)) as Record<string, unknown> | undefined;
+      if (!data || typeof data.at !== 'number' || Math.abs(this.now() - data.at) > FRESH) return;
+      // (Taken once: its count has to go up, within that computer's session.)
+      const heard = `${frame.a} ${frame.f}`;
+      if (frame.n <= (this.heard.get(heard) ?? 0)) return;
+      this.heard.set(heard, frame.n);
+      if (event === 'presence') return this.saw(frame.a, data);
+      if (event === 'ask') return this.resend(frame.a, data);
+      await this.intent(frame.a, data);
+    });
+  }
+
+  /** A player's computer says they're at the table (or, `left`, that they've gone). */
+  private saw(user: string, data: Record<string, unknown>) {
+    const was = this.presence.get(user);
+    const now = { at: data.left === true ? 0 : this.now(), watching: data.watching === true && data.left !== true };
+    this.presence.set(user, now);
+    if (!was || was.watching !== now.watching || (was.at === 0) !== (now.at === 0) || this.now() - was.at > AWAY_AFTER) this.deps.told?.();
+  }
+
+  /** A player who missed what went live to them (or the table) asks for it again: sent again, if it's still kept. */
+  private async resend(user: string, data: Record<string, unknown>) {
+    const { a, from, to, f } = data;
+    if (f !== this.session || (a !== 'table' && a !== user) || typeof from !== 'number' || typeof to !== 'number' || to < from || to - from > RECENT_MOST) return;
+    for (const r of this.recent.get(a) ?? []) if (r.s >= from && r.s <= to) await this.sendFrame(r.event, a, r.data);
+  }
+
+  /** A player's intent: taken in the order they made it (waiting for one that's missing), once. */
+  private async intent(user: string, data: Record<string, unknown>) {
+    const { m, q, st, low } = data;
+    if (!Number.isSafeInteger(q) || !Number.isSafeInteger(low) || typeof st !== 'string' || st.length > 64 || (low as number) > (q as number)) return;
+    if (!isTableMessage(m) || !['changes', 'leaveCampaign', 'leaveSheet', 'answer'].includes(m.type) || (m as TableIntent).from !== user || JSON.stringify(m).length > FRAME_MOST) return;
+    const sent: Sent_ = { m: m as TableIntent, q: q as number, st, low: low as number, at: data.at as number };
+    let t = this.taken.get(user);
+    // A stream not seen before (a computer started again, or this one did): from the first it's still waiting on.
+    if (!t || t.st !== st) {
+      t = { st, q: sent.low - 1 };
+      this.taken.set(user, t);
+      this.held.delete(user);
+      this.verdicts.delete(user);
+    }
+    if (sent.q <= t.q) return this.verdict(user, sent.q);
+    const held = this.held.get(user) ?? new Map<number, Sent_>();
+    this.held.set(user, held);
+    if (held.size < WAITING_MOST) held.set(sent.q, sent);
+    while (held.has(t.q + 1)) {
+      const next = held.get(t.q + 1)!;
+      held.delete(next.q);
+      t.q = next.q;
+      const corrections = this.judgeIntent(next.m);
+      const kept = this.verdicts.get(user) ?? new Map<number, TableChange[]>();
+      kept.set(next.q, corrections);
+      for (const k of [...kept.keys()]) if (k <= next.q - VERDICTS_KEPT) kept.delete(k);
+      this.verdicts.set(user, kept);
+      await this.verdict(user, next.q);
+    }
+  }
+
+  /**
+   * An intent judged by the referee, as this computer holds the campaign, and what was taken applied: into the GM's
+   * vault (their main window saves it), to their Play window, and published. The truth for what wasn't taken as sent.
+   */
+  private judgeIntent(sent: TableIntent): TableChange[] {
+    if (!this.records) return [];
+    // (Online the GM goes by their Monospace account; here, by their own.)
+    const m = renamed(sent, this.me, this.deps.local);
+    if (m.type === 'act' || m.ownerId !== this.deps.local) return [];
+    let changes: TableChange[] = [];
+    let corrections: TableChange[] = [];
+    if (m.type === 'changes') ({ taken: changes, corrections } = judgeOnline(m, this.records, this.worldId));
+    else if (m.type === 'leaveCampaign' && m.worldId === this.worldId) changes = leftCampaign(m, this.records)?.changes ?? [];
+    else if (m.type === 'leaveSheet' && m.worldId === this.worldId) changes = leftSheet(m, this.records) ?? [];
+    // (An email invite answered isn't one of a campaign online: those stay the one-computer table's.)
+    if (changes.length) {
+      const copy = JSON.parse(JSON.stringify(changes)) as TableChange[];
+      this.deps.mine(copy);
+      this.deps.show?.(copy);
+      this.changed(changes);
+    }
+    return renamed(corrections, this.deps.local, this.me);
+  }
+
+  /** Tells a player which of their intents are taken (all up to the last), with the truth for one that wasn't taken as sent. */
+  private async verdict(user: string, q: number) {
+    const t = this.taken.get(user);
+    if (!t) return;
+    await this.say('verdict', user, { q: t.q, st: t.st, c: this.verdicts.get(user)?.get(q) ?? [] });
+  }
+
+  /** Who's at the table now: the GM, and each player let in, whether their Ballad is running and their Play window is on the table. */
+  people(): TablePerson[] {
+    const now = this.now();
+    return [
+      { user: this.me, name: this.deps.name, role: 'gm', here: !this.closed, watching: this.deps.watching?.() ?? false, you: true },
+      ...Object.entries(this.state.people).map(([user, p]): TablePerson => {
+        const seen = this.presence.get(user);
+        const here = Boolean(seen && seen.at && now - seen.at < AWAY_AFTER);
+        return { user, name: p.name, role: 'player', here, watching: here && Boolean(seen?.watching), you: false };
+      }),
+    ];
+  }
+
+  /** (For tests: what was live for an audience, as numbered.) */
+  numbered(audience: string): number {
+    return this.seq.get(audience) ?? 0;
   }
 
   /** An invite link: anyone who opens it can ask to join; this computer lets them in. */
@@ -457,7 +687,8 @@ export class TableHost {
 
   /** What the GM's windows show of the table. */
   status(): Pick<OnlineCampaign, 'people' | 'invites'> {
-    const people: OnlinePerson[] = [...Object.entries(this.state.people).map(([user, p]) => ({ user, name: p.name, state: 'in' as const })), ...[...this.waiting].filter(([u]) => !this.state.people[u]).map(([user, name]) => ({ user, name, state: 'waiting' as const }))];
+    const at = new Map(this.people().map((p) => [p.user, p]));
+    const people: OnlinePerson[] = [...Object.entries(this.state.people).map(([user, p]) => ({ user, name: p.name, state: 'in' as const, here: at.get(user)?.here ?? false, watching: at.get(user)?.watching ?? false })), ...[...this.waiting].filter(([u]) => !this.state.people[u]).map(([user, name]) => ({ user, name, state: 'waiting' as const }))];
     return { people, invites: Object.keys(this.state.invites).length || this.inviteCount };
   }
 
@@ -465,6 +696,7 @@ export class TableHost {
   close(): void {
     this.closed = true;
     if (this.timer) clearTimeout(this.timer);
+    if (this.retry) clearTimeout(this.retry);
     if (this.beating) clearInterval(this.beating);
     this.channel?.leave();
     this.channel = null;

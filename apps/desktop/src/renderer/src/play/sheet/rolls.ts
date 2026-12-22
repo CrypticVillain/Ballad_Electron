@@ -3,6 +3,7 @@ import type { Ability, SpellInfo } from '@/lib/model';
 import { natural, roll, type DieGroup, type Roll } from '@/lib/tabletop';
 import type { Edition } from '@/lib/rulesets/fighting';
 import type { Refill } from '@/lib/rulesets/initiative';
+import type { HitResult } from '../../../../shared/table/hits';
 
 /**
  * Play → the sheet's rolls (pure, with tests beside it), as the table's
@@ -37,7 +38,14 @@ export type CardKind = 'check' | 'save' | 'skill' | 'initiative' | 'attack' | 's
 export type SaveResult = { total: number; detail: string; natural: 20 | 1 | null; success: boolean };
 
 /** A token a card was aimed at (Table Settings → Targets): who, their AC then, and (a save) how they did. */
-export type CardTarget = { tokenId: string; name: string; ac: number | null; save?: SaveResult };
+export type CardTarget = {
+  tokenId: string;
+  name: string;
+  ac: number | null;
+  save?: SaveResult;
+  /** Online: hit or miss for each attack roll on the card, as the GM's computer worked it out (shared/table/hits.ts). */
+  hits?: (HitResult | null)[];
+};
 
 export type RollCard = {
   kind: CardKind;

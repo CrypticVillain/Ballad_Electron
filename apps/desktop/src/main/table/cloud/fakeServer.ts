@@ -34,11 +34,22 @@ export class FakeTableCloud {
   readonly wire: { space: string; from: string; event: string; payload: unknown }[] = [];
   /** Taken offline: every call fails, and nothing's passed on. */
   down = false;
+  /** People whose computers can't reach it just now (their connection dropped): their calls fail, and nothing reaches them or comes from them. */
+  readonly cut = new Set<string>();
+  /** How far the server's clock is from this computer's (ms): its time() says so. */
+  skew = 0;
+  /** (For tests: a live message about to be passed on, which can be held back, or passed on later: false.) */
+  passing: ((m: { space: string; from: string; event: string; payload: unknown }) => boolean) | null = null;
   private tx = 0;
+
+  /** (For tests: passes a live message on now, as the channel would have, to everyone on it but its sender.) */
+  pass(m: { space: string; from: string; event: string; payload: unknown }) {
+    this.tell(m.space, m.event, m.from, m.payload as Record<string, unknown>);
+  }
 
   private tell(space: string, event: string, from: string | null = null, payload: Record<string, unknown> = {}) {
     if (this.down) return;
-    for (const l of [...(this.listening.get(space) ?? [])]) if (l.user !== from) l.heard({ event, payload: json(payload) });
+    for (const l of [...(this.listening.get(space) ?? [])]) if (l.user !== from && !this.cut.has(l.user)) l.heard({ event, payload: json(payload) });
   }
 
   /** The cloud as one person talks to it. */
@@ -176,6 +187,7 @@ export class FakeTableCloud {
         if (Object.keys(written).length) this.tell(id, 'records');
         return { written, refused };
       },
+      time: async () => Date.now() + this.skew,
       pullRecords: async (id, cursor) => {
         const role = roleIn(id);
         if (!role) throw new CloudError('denied', 'You’re not at this table');
@@ -196,8 +208,9 @@ export class FakeTableCloud {
             status?.(true);
           },
           send: async (event, payload) => {
-            if (!me || this.down) return;
+            if (!me || this.down || this.cut.has(user)) return;
             this.wire.push({ space: id, from: user, event, payload: json(payload) });
+            if (this.passing && !this.passing({ space: id, from: user, event, payload: json(payload) })) return;
             this.tell(id, event, user, payload);
           },
           leave: () => {
@@ -214,7 +227,7 @@ export class FakeTableCloud {
         const value = target[name];
         if (typeof value !== 'function' || name === 'channel') return value;
         return async (...args: unknown[]) => {
-          if (this.down) throw new CloudError('offline', 'The cloud can’t be reached');
+          if (this.down || this.cut.has(user)) throw new CloudError('offline', 'The cloud can’t be reached');
           this.calls.push(`${user} ${name}`);
           return (value as (...a: unknown[]) => Promise<unknown>)(...args);
         };

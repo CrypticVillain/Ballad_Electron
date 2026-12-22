@@ -56,6 +56,7 @@ export const IPC = {
   tableInviteCounts: 'table:invite-counts',
   tableOnline: 'table:online',
   tableOnlineChanged: 'table:online-changed',
+  tableOnlineNote: 'table:online-note',
   vaultFlushNow: 'vault:flush-now',
   vaultFlushed: 'vault:flushed',
   importLibraryMap: 'files:import-library-map',
@@ -269,7 +270,7 @@ export type BalladApi = {
     leaveCampaign(ownerId: string, worldId: string): Promise<string[]>;
     /** How many unanswered invites each account on this computer has, by account id (none: left out). */
     inviteCounts(): Promise<Record<string, number>>;
-    /** Campaigns online (main/table/online.ts, docs/shared-table.md phase 2). */
+    /** Campaigns online (main/table/online.ts, docs/shared-table.md phases 2 and 3). */
     online: {
       /** A campaign of yours: whether it can go online, whether it is, who's at it. */
       state(worldId: string): Promise<OnlineCampaign>;
@@ -282,10 +283,12 @@ export type BalladApi = {
       join(link: string): Promise<OnlineAnswer<JoinedCampaign>>;
       /** The campaigns online you've joined (a player), and how each stands. */
       joined(): Promise<JoinedCampaign[]>;
-      /** Play's window on a campaign: whether it's online, and whether its GM is there. */
+      /** Play's window on a campaign: whether it's online (or yours, online), whether its GM is there, who's at the table, the server's clock. */
       here(ownerId: string, worldId: string): Promise<OnlineHere>;
       /** Something about campaigns online changed (somebody let in, the GM came back). Returns how to stop listening. */
       onChanged(listener: () => void): () => void;
+      /** Something for Play's window to say about playing online (a move too old to send). Returns how to stop listening. */
+      onNote(listener: (text: string) => void): () => void;
     };
   };
 };

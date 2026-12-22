@@ -1,10 +1,16 @@
 /**
- * online.ts — campaigns online on this computer (docs/shared-table.md, phase
- * 2): the Electron side of table/cloud/. Whichever local account is open, if
+ * online.ts — campaigns online on this computer (docs/shared-table.md, phases
+ * 2 and 3): the Electron side of table/cloud/. Whichever local account is open, if
  * it's the one linked to the Monospace account (and this computer holds the
  * account's key), it can put a campaign of its own online (a TableHost) and
  * join others' with an invite link (a TableGuest each). What each keeps is in
  * the keychain's files (cloud/project.ts Secret), by local account.
+ *
+ * Playing (phase 3): a player's Play window sends its changes through the
+ * table's side as intents (table/cloud/transport.ts → a TableGuest); the GM's
+ * TableHost judges them and puts what it takes into the GM's main window and
+ * Play window (table.ts showMine). Who's at the table, whether this computer
+ * reaches it, and the server's clock are what Play's window asks for (`here`).
  *
  * The end-to-end tests have no cloud: a copy of Ballad that isn't a release
  * build, started with BALLAD_TABLE_SERVER, talks to the test's own server in
@@ -19,7 +25,7 @@ import { activeAccountId, getRegistry } from '../accounts';
 import { onAccount, readyAccount } from '../cloud/account';
 import { CloudError } from '../cloud/failure';
 import { Secret } from '../cloud/project';
-import { flushed, intoMine, isOnline, setOnline, showOnline } from '../table';
+import { flushed, intoMine, isOnline, noteOnline, playing, setOnline, showMine, showOnline } from '../table';
 import { TableGuest, peekInvite, type GuestState } from './cloud/guest';
 import { TableHost, type HostState } from './cloud/host';
 import type { TableServer } from './cloud/server';
@@ -65,7 +71,7 @@ const tell = () => {
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(IPC.tableOnlineChanged);
 };
 
-function hostDeps(c: Context) {
+function hostDeps(c: Context, worldId: string) {
   return {
     server: c.server,
     account: c.account,
@@ -73,6 +79,8 @@ function hostDeps(c: Context) {
     local: c.local,
     vault: () => local.read(c.local),
     mine: intoMine,
+    show: (changes: Parameters<typeof showMine>[1]) => showMine(worldId, changes),
+    watching: () => playing()?.ownerId === c.local && playing()?.worldId === worldId,
     keep: (s: HostState | null) => void hostKept(c.local).write(s),
     told: tell,
   };
@@ -91,6 +99,8 @@ function guestDeps(c: Context, space: () => string, worldId: () => string, gm: (
       void guestsKept(c.local).write(keptGuests);
     },
     show: (changes: Parameters<typeof showOnline>[2]) => showOnline(gm(), worldId(), changes),
+    note: (text: string) => noteOnline(gm(), worldId(), text),
+    watching: () => playing()?.ownerId === gm() && playing()?.worldId === worldId(),
     told: tell,
   };
 }
@@ -134,7 +144,7 @@ export async function restartOnline(): Promise<void> {
   const kept = await hostKept(c.local).read();
   if (kept) {
     await flushed();
-    host = await TableHost.resume(hostDeps(c), kept).catch((error: unknown) => {
+    host = await TableHost.resume(hostDeps(c, kept.worldId), kept).catch((error: unknown) => {
       console.error('Putting the campaign online again failed:', error);
       return null;
     });
@@ -145,13 +155,25 @@ export async function restartOnline(): Promise<void> {
 /** Starts it, and again whenever the Monospace account changes; tells the table what's online. */
 export function startOnline(): void {
   setOnline({
-    joined: () => [...guests.values()].map((g) => ({ gm: g.gm, worldId: g.worldId, state: g.state, vault: () => g.vault() })),
+    joined: () =>
+      [...guests.values()].map((g) => ({
+        gm: g.gm,
+        worldId: g.worldId,
+        state: g.state,
+        vault: () => g.vault(),
+        intend: (intent: Parameters<TableGuest['intend']>[0]) => g.intend(intent),
+        owed: () => g.owed(),
+        // Off the table: what's waiting (leaving the campaign) goes first.
+        leave: () => {
+          guests.delete(g.space);
+          void g.leave().finally(tell);
+        },
+      })),
     changed: (changes) => host?.changed(changes),
-    leave: async (gm, worldId) => {
-      const g = [...guests.values()].find((x) => x.gm.user === gm && x.worldId === worldId);
-      if (!g) return;
-      guests.delete(g.space);
-      await g.leave();
+    // Whoever's at the table hears at once that Play's window opened or closed here.
+    playingChanged: () => {
+      for (const g of guests.values()) g.sayHere();
+      host?.beat();
       tell();
     },
   });
@@ -199,7 +221,7 @@ export async function onlineCall(call: unknown, a: unknown, b: unknown): Promise
         if (!host) {
           await flushed();
           if (!local.read(c.local)?.worlds?.[worldId]) throw new Error('That campaign isn’t there.');
-          host = await TableHost.start(hostDeps(c), worldId);
+          host = await TableHost.start(hostDeps(c, worldId), worldId);
         }
         tell();
         return campaignState(worldId);
@@ -239,7 +261,10 @@ export async function onlineCall(call: unknown, a: unknown, b: unknown): Promise
       return [...guests.values()].map((g) => g.summary());
     case 'here': {
       const g = [...guests.values()].find((x) => x.gm.user === a && x.worldId === b);
-      const here: OnlineHere = g ? { online: true, gmHere: g.gmHere(), state: g.state.state } : { online: typeof a === 'string' && isOnline(a), gmHere: false, state: null };
+      if (g) return { online: true, gmHere: g.gmHere(), state: g.state.state, connected: g.connected, people: g.people(), waiting: g.state.outbox?.length ?? 0, clock: g.offset } satisfies OnlineHere;
+      // The GM's own campaign, online: who's at the table, and the server's clock (the music they start goes by it).
+      if (host && context && a === context.local && b === host.worldId) return { online: false, hosting: true, gmHere: true, state: null, connected: true, people: host.people(), waiting: 0, clock: host.offset } satisfies OnlineHere;
+      const here: OnlineHere = { online: typeof a === 'string' && isOnline(a), gmHere: false, state: null };
       return here;
     }
     default:

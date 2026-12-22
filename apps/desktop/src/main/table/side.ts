@@ -10,7 +10,11 @@
  *
  * On one computer the referee runs here, on whichever account is open; on a
  * shared table it runs on the GM's computer, and a player's side sends it
- * the same intents.
+ * the same intents (the transport's `intend`, phase 3): Play's window shows
+ * its own change at once, and the GM's computer's verdict corrects it if it
+ * isn't taken as sent. What this side can work out at once without the GM's
+ * computer (a player's own character, mirrored into their vault; which of
+ * their characters leave with them), it does, as on one computer.
  */
 import type { TableCampaign, TableChange, TableInvite, TablePlaying } from '../../shared/ipc';
 import { tableMessage } from '../../shared/table/protocol';
@@ -46,10 +50,11 @@ export class TableSide {
   private now = () => this.hooks.now?.() ?? new Date().toISOString();
   private read = (accountId: string): VaultFile | null => this.transport.read(accountId);
 
-  /** Changes into an account's vault: the open account's through its main window, another's through the transport. */
+  /** Changes into an account's vault: the open account's through its main window, another's through the transport (a GM online: sent to their computer, to judge). */
   private deliver(to: string, changes: TableChange[], version?: number) {
     if (!changes.length) return;
     if (to === this.me()) this.hooks.mine(changes);
+    else if (this.transport.intend?.(tableMessage({ type: 'changes', from: this.me(), ownerId: to, changes }))) return;
     else this.transport.deliver(tableMessage({ type: 'records', to, changes, ...(version !== undefined ? { version } : {}) }));
   }
 
@@ -68,6 +73,8 @@ export class TableSide {
   send(ownerId: string, sent: TableChange[]) {
     const me = this.me();
     let changes = sent;
+    // A GM online: their computer judges it (its verdict corrects Play's window); a character of this player's is theirs here at once.
+    if (ownerId !== me && this.transport.intend?.(tableMessage({ type: 'changes', from: me, ownerId, changes: sent }))) return this.mirror(ownerId, sent);
     if (ownerId !== me) {
       const verdict = judge(tableMessage({ type: 'changes', from: me, ownerId, changes: sent }), this.read(ownerId), this.transport.owed(ownerId));
       for (const correction of verdict.corrections) this.hooks.show(correction.changes);
@@ -128,9 +135,11 @@ export class TableSide {
     const me = this.me();
     const gm = this.campaignOwner(worldId);
     if (!gm || gm === me) return;
-    const gone = leftSheet(tableMessage({ type: 'leaveSheet', from: me, ownerId: gm, worldId, pcId, at: this.now() }), this.read(gm));
+    const intent = tableMessage({ type: 'leaveSheet', from: me, ownerId: gm, worldId, pcId, at: this.now() });
+    const gone = leftSheet(intent, this.read(gm));
     if (!gone) return;
-    this.deliver(gm, gone);
+    // (A GM online: their computer takes the character out, as it judges.)
+    if (!this.transport.intend?.(intent)) this.deliver(gm, gone);
     // The player's own Play window, on that campaign (the GM's): the character goes from the table there too.
     const playing = this.hooks.playing();
     if (playing?.ownerId === gm && playing.worldId === worldId) this.hooks.show(gone);
@@ -158,9 +167,12 @@ export class TableSide {
 
   /** The open account leaves a campaign another runs (its characters there out of the party); Play's window on it closes. The characters that left. */
   leaveCampaign(ownerId: string, worldId: string): string[] {
-    const left = leftCampaign(tableMessage({ type: 'leaveCampaign', from: this.me(), ownerId, worldId, at: this.now() }), this.read(ownerId));
+    const intent = tableMessage({ type: 'leaveCampaign', from: this.me(), ownerId, worldId, at: this.now() });
+    const left = leftCampaign(intent, this.read(ownerId));
     if (!left) return [];
-    this.deliver(ownerId, left.changes);
+    // A GM online: their computer takes this player out (and their characters with them), then this one leaves the table.
+    if (this.transport.intend?.(intent)) this.transport.leaveOnline?.(ownerId, worldId);
+    else this.deliver(ownerId, left.changes);
     const playing = this.hooks.playing();
     if (playing?.ownerId === ownerId && playing.worldId === worldId) this.hooks.closePlay();
     return left.sheets;

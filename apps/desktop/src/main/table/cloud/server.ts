@@ -12,7 +12,8 @@
  * may or may not open, and is checked before it's used.
  */
 import type { Bytes } from '../../../shared/cloud/seal';
-export { CloudError } from '../../cloud/failure';
+import { CloudError } from '../../cloud/failure';
+export { CloudError };
 
 export type TableRole = 'gm' | 'player';
 /** What you are at a table: its GM, a player let in, a newcomer waiting to be, or nothing. */
@@ -65,7 +66,28 @@ export interface TableServer {
   rotateKey(space: string, from: number, keys: { user: string; sealed: Bytes }[]): Promise<'ok' | 'key_changed' | 'people_changed'>;
   putRecords(space: string, epoch: number, records: RecordPut[]): Promise<{ written: Record<string, number>; refused: string[] } | { keyChanged: number }>;
   pullRecords(space: string, cursor: unknown): Promise<{ records: RecordRow[]; cursor: unknown }>;
+  /** The server's clock now (ms since 1970): everyone's music starts by it (0038 server_time). */
+  time(): Promise<number>;
   channel(space: string): TableChannel;
+}
+
+/**
+ * The server's time minus this computer's (ms), measured a few times as a clock over a network is: the answer
+ * taken to be from halfway through the ask, the quickest ask counting. Added to this computer's clock, it's the
+ * server's: when a track started is said by it, so every computer at the table hears the same moment.
+ */
+export async function measureClock(server: Pick<TableServer, 'time'>, tries = 3): Promise<number> {
+  let best: { rtt: number; offset: number } | null = null;
+  for (let i = 0; i < tries; i++) {
+    const asked = Date.now();
+    const at = await server.time();
+    const back = Date.now();
+    if (!Number.isFinite(at)) continue;
+    const rtt = back - asked;
+    if (!best || rtt < best.rtt) best = { rtt, offset: Math.round(at - (asked + back) / 2) };
+  }
+  if (!best) throw new CloudError('other', 'The server didn’t say what time it is.');
+  return best.offset;
 }
 
 /** The most records one putRecords() takes (0038: max_batch). */

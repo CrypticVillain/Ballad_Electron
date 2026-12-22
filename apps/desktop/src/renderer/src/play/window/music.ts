@@ -2,6 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { musicSrc } from '@/components/shared/Portrait';
 import { placeIn } from '@/tabletop/music/layers';
 import type { MusicTrack } from '@/tabletop/music/model';
+import { tableNow } from './clock';
 
 /**
  * Play → the table's music: what the started scene plays, for everyone at the
@@ -53,7 +54,8 @@ function playFrom(track: MusicTrack, startedAt: string, loop: boolean, level: nu
   const begin = () => {
     if (stopped) return;
     const length = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : track.duration;
-    const at = placeIn(startedAt, length, loop, Date.now());
+    // (By the table's clock: online, the server's, so everyone hears the same moment.)
+    const at = placeIn(startedAt, length, loop, tableNow());
     if (at === null) return; // it's over already
     el.currentTime = at;
     void el.play().catch(() => {});

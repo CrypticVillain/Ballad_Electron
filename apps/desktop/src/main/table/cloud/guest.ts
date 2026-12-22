@@ -17,17 +17,37 @@
  * What it has is kept on this computer (main/table/online.ts), so between
  * sessions, and while the GM's computer isn't running, a player still sees the
  * table as the GM last left it.
+ *
+ * Playing (phase 3): what the player's window would change goes to the GM's
+ * computer as an intent (`intend`), live: numbered in this computer's stream,
+ * sealed with this player's own key and signed by them, and kept (the outbox,
+ * with what this computer keeps) until the GM's computer's verdict says it's
+ * taken; sent again when the GM's computer comes back or this one reconnects,
+ * or dropped, with a note, once it's too old to mean what it meant. The
+ * verdict carries the truth for what wasn't taken as sent, which Play's window
+ * shows. What goes live from the GM is numbered for each audience: taken in
+ * order, and what's missing asked for again (or, if it doesn't come, caught up
+ * from the published records). Every few seconds it says it's at the table
+ * (presence, signed), and hears who else is; and it measures the server's
+ * clock, for the music.
  */
+import { randomUUID } from 'node:crypto';
 import type { TableChange } from '../../../shared/ipc';
 import { fromBase64, latestEpoch, linkToken, sealHello, toBase64, type Account, type Bytes, type SpaceKeys } from '../../../shared/cloud/seal';
-import { viewHolds } from '../../../shared/table/check';
-import { inviteParts, type JoinedCampaign, type JoinOffer } from '../../../shared/table/online';
+import { changeHolds, viewHolds } from '../../../shared/table/check';
+import { inviteParts, STALE_NOTE, type JoinedCampaign, type JoinOffer, type TablePerson } from '../../../shared/table/online';
+import type { TableIntent } from '../../../shared/table/protocol';
 import { renamed } from '../referee';
 import type { VaultFile } from '../transport';
+import { AWAY_AFTER, FRAME_MOST, FRESH, IN_WINDOW, isLiveFrame, PRESENCE_EVERY, WINDOW } from './live';
 import { openRoster, replaces, type Roster } from './roster';
-import { linkKeys, openCard, openKeys, openLiveFrame, openPlayerKey, openSigned, type Card, type LiveFrame } from './sealing';
-import { CloudError, type TableChannel, type TableServer } from './server';
+import { linkKeys, openCard, openKeys, openLiveFrame, openPlayerKey, openSigned, sealLiveFrame, type Card } from './sealing';
+import { CloudError, measureClock, type TableChannel, type TableServer } from './server';
 
+export { AWAY_AFTER } from './live';
+
+/** An intent waiting for the GM's computer's verdict: its number, what it is (ids as online), when it was made. */
+export type Outgoing = { q: number; m: TableIntent; made: number };
 
 /** What a player's computer keeps of a campaign online. */
 export type GuestState = {
@@ -44,6 +64,10 @@ export type GuestState = {
   roster: Roster | null;
   /** When the GM's computer was last heard from (ms). */
   seen: number | null;
+  /** This computer's stream of intents (a new one each time it joins), the last number given, and those not yet taken. */
+  stream?: string;
+  q?: number;
+  outbox?: Outgoing[];
 };
 
 export type GuestDeps = {
@@ -56,24 +80,21 @@ export type GuestDeps = {
   keep(state: GuestState | null): void;
   /** Changes to the campaign (as this account here sees them), for Play's window. */
   show(changes: TableChange[]): void;
-  /** Something the windows show changed (let in, the GM came or went). */
+  /** Something the windows show changed (let in, the GM came or went, who's at the table, connected or not). */
   told?(): void;
+  /** Something to say in Play's window (an intent too old to send). */
+  note?(text: string): void;
+  /** Whether Play's window is open on this campaign (the player's watching it). */
+  watching?(): boolean;
   now?(): number;
 };
 
-/** A live message: no bigger than this, at most IN_WINDOW in WINDOW ms, sent no longer ago than FRESH. */
-const FRAME_MOST = 300 * 1024;
-const WINDOW = 5000;
-const IN_WINDOW = 200;
-const FRESH = 4 * 60_000;
-/** The GM's Ballad says it's running every 10 s: not heard from for this long, it isn't. */
-export const AWAY_AFTER = 25_000;
 const POLL_EVERY = 4000;
-
-const LIVE_FRAME = (x: unknown): x is LiveFrame => {
-  const f = x as Partial<LiveFrame>;
-  return typeof f === 'object' && f !== null && typeof f.d === 'string' && f.d.length <= FRAME_MOST && Number.isSafeInteger(f.e) && typeof f.a === 'string' && f.a.length <= 64 && typeof f.f === 'string' && /^[\w-]{8,64}$/.test(f.f) && Number.isSafeInteger(f.n) && f.n! > 0;
-};
+/** An intent not answered for this long is sent again (the GM's computer takes each once); one older than STALE_AFTER isn't sent at all. */
+const RESEND_AFTER = 5000;
+export const STALE_AFTER = 10 * 60_000;
+/** What's missing of what went live, waited for (asked for again) this long before catching up from the records instead. */
+const GAP_WAIT = 2000;
 
 /** What an invite link offers (before joining): whose campaign, and what you are at it. */
 export async function peekInvite(server: TableServer, text: unknown): Promise<{ offer: JoinOffer; card: Card; token: string; secret: string; space: string; invite: string }> {
@@ -97,11 +118,35 @@ export class TableGuest {
   private times: number[] = [];
   private closed = false;
   private pulling = false;
+  /** This computer's session on the channel (its frames' counts go up within it), and how many it has sent. */
+  private readonly session = randomUUID();
+  private count = 0;
+  /** Whether it reaches the table now (the server, and the channel). */
+  connected = false;
+  /** The server's time minus this computer's (ms). */
+  offset = 0;
+  /** The GM's computer's session last heard (a new one: it started again), whether their Play window is on the table. */
+  private gmSession: string | null = null;
+  private gmWatching = false;
+  /** What went live to each audience: the last number taken (in the GM's session), and what came early, waiting for what's missing. */
+  private readonly expect = new Map<string, { f: string; s: number }>();
+  private readonly early = new Map<string, Map<number, { event: string; data: Record<string, unknown> }>>();
+  private readonly gaps = new Map<string, ReturnType<typeof setTimeout>>();
+  /** When each intent was last sent. */
+  private readonly sentAt = new Map<number, number>();
+  private going: Promise<unknown> = Promise.resolve();
+  /** Who else is at the table: when each player's computer last said so (this computer's clock), and whether they're watching. */
+  private readonly presence = new Map<string, { at: number; watching: boolean }>();
+  private presenceBeat: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly deps: GuestDeps,
     public state: GuestState,
-  ) {}
+  ) {
+    state.stream ??= randomUUID();
+    state.q ??= 0;
+    state.outbox ??= [];
+  }
 
   get space() {
     return this.state.space;
@@ -135,11 +180,23 @@ export class TableGuest {
     return next;
   }
 
-  /** Looks for whether you're let in (waiting, every few seconds), then catches up and listens. */
+  /** Looks for whether you're let in (waiting, every few seconds), then catches up and listens; and says you're here. */
   async connect(): Promise<void> {
     await this.check();
-    this.poll = setInterval(() => void this.check().catch(() => {}), POLL_EVERY);
+    this.poll = setInterval(() => {
+      void this.check().catch(() => {});
+      void this.flush();
+    }, POLL_EVERY);
     this.poll.unref?.();
+    this.presenceBeat = setInterval(() => this.sayHere(), PRESENCE_EVERY);
+    this.presenceBeat.unref?.();
+  }
+
+  /** Not reaching the table (the server, or the channel, dropped): the windows are told; what's sent meanwhile waits. */
+  private dropped() {
+    if (!this.connected) return;
+    this.connected = false;
+    this.deps.told?.();
   }
 
   /** Whether you're at the table now: let in, still waiting, or out. Let in: its keys, then what was published, then live. */
@@ -149,7 +206,7 @@ export class TableGuest {
       if (e instanceof CloudError && e.why === 'offline') return null;
       throw e;
     });
-    if (!spaces) return;
+    if (!spaces) return this.dropped();
     const row = spaces.find((s) => s.id === this.space);
     const was = this.state.state;
     this.state.state = !row ? 'out' : row.admitted ? 'in' : 'waiting';
@@ -162,16 +219,46 @@ export class TableGuest {
       this.channel = null;
       return;
     }
+    // Back (or here for the first time): listening again, the clock measured, what was missed caught up, what waited sent.
+    const back = !this.connected || !this.channel;
     if (!this.channel || (row && !this.keys.has(row.epoch))) await this.loadKeys();
-    if (!this.channel) {
-      this.channel = this.deps.server.channel(this.space);
-      this.channel.join((m) => {
-        if (m.event === 'view' || m.event === 'here') this.onLive(m.event, m.payload);
+    if (!this.channel) this.listen();
+    this.connected = Boolean(this.channel);
+    if (back) void this.measure();
+    await this.pull();
+    if (back && this.connected) {
+      this.deps.told?.();
+      this.sayHere();
+      void this.flush(true);
+    }
+  }
+
+  private listen() {
+    const channel = this.deps.server.channel(this.space);
+    this.channel = channel;
+    channel.join(
+      (m) => {
+        if (m.event === 'view' || m.event === 'here' || m.event === 'verdict' || m.event === 'presence') this.onLive(m.event, m.payload);
         else if (m.event === 'records') void this.pull().catch(() => {});
         else if (m.event === 'people') void this.check().catch(() => {});
-      });
+      },
+      (live) => {
+        // (Dropped: joined again by the next look.)
+        if (live || this.channel !== channel) return;
+        channel.leave();
+        this.channel = null;
+        this.dropped();
+      },
+    );
+  }
+
+  /** The server's time against this computer's (the music's clock). */
+  private async measure() {
+    const offset = await measureClock(this.deps.server).catch(() => null);
+    if (offset !== null && offset !== this.offset) {
+      this.offset = offset;
+      this.deps.told?.();
     }
-    await this.pull();
   }
 
   private async loadKeys() {
@@ -189,27 +276,35 @@ export class TableGuest {
     this.pulling = true;
     return this.inLine(async () => {
       try {
-        for (let i = 0; i < 1000 && !this.closed; i++) {
-          const page = await this.deps.server.pullRecords(this.space, this.state.cursor);
-          const shown: TableChange[] = [];
-          // (Their own key first: what's theirs alone opens with it.)
-          const rows = [...page.records].sort((a, b) => Number(b.audience !== 'table') - Number(a.audience !== 'table'));
-          const later: typeof rows = [];
-          for (const row of rows) {
-            if (row.audience !== 'table' && row.audience !== this.deps.account.userId) continue;
-            const done = await this.take(row.audience, row.id, row.version, row.sealed, row.epoch, shown);
-            if (!done) later.push(row);
-          }
-          for (const row of later) await this.take(row.audience, row.id, row.version, row.sealed, row.epoch, shown);
-          this.state.cursor = page.cursor;
-          this.keep();
-          if (shown.length) this.deps.show(renamed(shown, this.deps.account.userId, this.deps.local));
-          if (!page.records.length) break;
-        }
+        await this.pullNow();
+      } catch (e) {
+        if (e instanceof CloudError && e.why === 'offline') this.dropped();
+        throw e;
       } finally {
         this.pulling = false;
       }
     });
+  }
+
+  /** (In the line already.) */
+  private async pullNow(): Promise<void> {
+    for (let i = 0; i < 1000 && !this.closed; i++) {
+      const page = await this.deps.server.pullRecords(this.space, this.state.cursor);
+      const shown: TableChange[] = [];
+      // (Their own key first: what's theirs alone opens with it.)
+      const rows = [...page.records].sort((a, b) => Number(b.audience !== 'table') - Number(a.audience !== 'table'));
+      const later: typeof rows = [];
+      for (const row of rows) {
+        if (row.audience !== 'table' && row.audience !== this.deps.account.userId) continue;
+        const done = await this.take(row.audience, row.id, row.version, row.sealed, row.epoch, shown);
+        if (!done) later.push(row);
+      }
+      for (const row of later) await this.take(row.audience, row.id, row.version, row.sealed, row.epoch, shown);
+      this.state.cursor = page.cursor;
+      this.keep();
+      if (shown.length) this.deps.show(renamed(shown, this.deps.account.userId, this.deps.local));
+      if (!page.records.length) break;
+    }
   }
 
   /** One record, opened and checked, taken if it's newer than what's here. False: it can't be opened yet (its key hasn't come). */
@@ -261,36 +356,250 @@ export class TableGuest {
     return { collection, id, record: (own?.record ?? null) || (table?.record ?? null) };
   }
 
-  /** What came live: from the GM (signed, sealed with the key in use for its audience), once, lately, and not too much. */
+  /**
+   * What came live: from the GM (signed by the GM, sealed with the key in use for its audience), or another player
+   * saying they're here (signed by them, as the roster has them, sealed with the table's key); once, lately, and not
+   * too much.
+   */
   private onLive(event: string, payload: unknown) {
-    if (this.closed || !LIVE_FRAME(payload)) return;
+    if (this.closed || !isLiveFrame(payload)) return;
     const frame = payload;
-    if (frame.a !== 'table' && frame.a !== this.deps.account.userId) return;
+    const me = this.deps.account.userId;
+    const fromGm = event !== 'presence';
+    if (fromGm ? frame.a !== 'table' && frame.a !== me : frame.a === me) return;
     const now = this.now();
     this.times = this.times.filter((t) => now - t < WINDOW);
     if (this.times.length >= IN_WINDOW) return;
     this.times.push(now);
     void this.inLine(async () => {
-      const keys = frame.a === 'table' ? this.keys : this.ownKeys();
-      if (!keys || (frame.a === 'table' && frame.e !== latestEpoch(this.keys))) return;
-      const data = (await openLiveFrame(frame, keys, this.space, event, this.gmSign())) as { at?: unknown; m?: unknown; ver?: unknown } | undefined;
+      const keys = frame.a === 'table' || !fromGm ? this.keys : this.ownKeys();
+      if (!keys || ((frame.a === 'table' || !fromGm) && frame.e !== latestEpoch(this.keys))) return;
+      const sender = fromGm ? this.gmSign() : this.signOf(frame.a);
+      if (!sender) return;
+      const data = (await openLiveFrame(frame, keys, this.space, event, sender)) as Record<string, unknown> | undefined;
       if (!data || typeof data.at !== 'number' || Math.abs(this.now() - data.at) > FRESH) return;
-      // (Taken once: its count has to go up, within the GM's session.)
-      if (frame.n <= (this.heard.get(frame.f) ?? 0)) return;
-      this.heard.set(frame.f, frame.n);
-      if (event === 'here') {
-        const away = !this.gmHere();
-        this.state.seen = this.now();
-        if (away) this.deps.told?.();
-        return;
-      }
-      const ver = data.ver;
-      if (!viewHolds(data.m, frame.a, this.worldId) || !Array.isArray(ver) || ver.length !== data.m.changes.length || !ver.every((v) => Array.isArray(v) && typeof v[0] === 'string' && /^[0-9a-f]{32}$/.test(v[0]) && Number.isSafeInteger(v[1]))) return;
-      const shown: TableChange[] = [];
-      data.m.changes.forEach((c, i) => this.apply(frame.a, ver[i][0] as string, ver[i][1] as number, c, shown));
+      // (Taken once: its count has to go up, within the sender's session.)
+      const heard = `${frame.a} ${frame.f}`;
+      if (frame.n <= (this.heard.get(heard) ?? 0)) return;
+      this.heard.set(heard, frame.n);
+      if (!fromGm) return this.saw(frame.a, data);
+      // The GM's computer started again, or came back after a while: what's waiting for it goes again.
+      const away = !this.gmHere();
+      const restarted = this.gmSession !== null && this.gmSession !== frame.f;
+      this.gmSession = frame.f;
       this.state.seen = this.now();
-      this.keep();
-      if (shown.length) this.deps.show(renamed(shown, this.deps.account.userId, this.deps.local));
+      if (event === 'here') {
+        const watching = data.watching === true;
+        if (away || watching !== this.gmWatching) this.deps.told?.();
+        this.gmWatching = watching;
+      } else this.ordered(event, frame.a, frame.f, data);
+      if (away || restarted) {
+        if (away && event !== 'here') this.deps.told?.();
+        void this.flush(true);
+      }
+    });
+  }
+
+  /** A player's signing key, as the GM's roster has it. */
+  private signOf(user: string): Bytes | null {
+    const m = this.state.roster?.members.find((x) => x.user === user && x.role === 'player');
+    return m ? fromBase64(m.sign) : null;
+  }
+
+  /** Another player's computer says they're at the table (or, `left`, gone). */
+  private saw(user: string, data: Record<string, unknown>) {
+    const was = this.presence.get(user);
+    const now = { at: data.left === true ? 0 : this.now(), watching: data.watching === true && data.left !== true };
+    this.presence.set(user, now);
+    if (!was || was.watching !== now.watching || (was.at === 0) !== (now.at === 0) || this.now() - was.at > AWAY_AFTER) this.deps.told?.();
+  }
+
+  /**
+   * What went live from the GM to an audience, in order: its number (`s`) the next one taken, it's taken (and what
+   * came early after it); a later one waits while what's missing is asked for again, and if that doesn't come soon,
+   * this computer catches up from the records and goes on from what came.
+   */
+  private ordered(event: string, audience: string, session: string, data: Record<string, unknown>) {
+    const s = data.s;
+    if (!Number.isSafeInteger(s)) return this.handle(event, audience, data);
+    const e = this.expect.get(audience);
+    if (!e || e.f !== session) {
+      this.expect.set(audience, { f: session, s: s as number });
+      this.early.delete(audience);
+      this.handle(event, audience, data);
+      return;
+    }
+    if ((s as number) <= e.s) return;
+    if (s === e.s + 1) {
+      e.s = s as number;
+      this.handle(event, audience, data);
+      return this.drain(audience);
+    }
+    const early = this.early.get(audience) ?? new Map<number, { event: string; data: Record<string, unknown> }>();
+    this.early.set(audience, early);
+    if (early.size < 500) early.set(s as number, { event, data });
+    if (this.gaps.has(audience)) return;
+    void this.ask(audience, session, e.s + 1, (s as number) - 1);
+    const gap = setTimeout(() => {
+      this.gaps.delete(audience);
+      void this.inLine(async () => {
+        const still = this.early.get(audience);
+        const at = this.expect.get(audience);
+        if (!still?.size || !at) return;
+        // Not sent again: caught up from what was published, then on from what came.
+        await this.pullNow();
+        at.s = Math.min(...still.keys()) - 1;
+        this.drain(audience);
+      });
+    }, GAP_WAIT);
+    gap.unref?.();
+    this.gaps.set(audience, gap);
+  }
+
+  private drain(audience: string) {
+    const e = this.expect.get(audience);
+    const early = this.early.get(audience);
+    if (!e || !early) return;
+    while (early.has(e.s + 1)) {
+      const next = early.get(e.s + 1)!;
+      early.delete(e.s + 1);
+      e.s++;
+      this.handle(next.event, audience, next.data);
+    }
+    for (const k of [...early.keys()]) if (k <= e.s) early.delete(k);
+    if (!early.size) {
+      clearTimeout(this.gaps.get(audience));
+      this.gaps.delete(audience);
+    } else if (!this.gaps.has(audience)) void this.ask(audience, e.f, e.s + 1, Math.min(...early.keys()) - 1);
+  }
+
+  /** What one live message from the GM says, taken: records (a view), or a verdict on this player's intents. */
+  private handle(event: string, audience: string, data: Record<string, unknown>) {
+    if (event === 'verdict') return this.verdict(audience, data);
+    if (event !== 'view') return;
+    const ver = data.ver;
+    if (!viewHolds(data.m, audience, this.worldId) || !Array.isArray(ver) || ver.length !== data.m.changes.length || !ver.every((v) => Array.isArray(v) && typeof v[0] === 'string' && /^[0-9a-f]{32}$/.test(v[0]) && Number.isSafeInteger(v[1]))) return;
+    const shown: TableChange[] = [];
+    const m = data.m;
+    m.changes.forEach((c, i) => this.apply(audience, ver[i][0] as string, ver[i][1] as number, c, shown));
+    this.keep();
+    if (shown.length) this.deps.show(renamed(shown, this.deps.account.userId, this.deps.local));
+  }
+
+  /** The GM's computer took this player's intents up to `q` (in this stream): they're done; the truth for what it didn't take as sent is shown. */
+  private verdict(audience: string, data: Record<string, unknown>) {
+    if (audience !== this.deps.account.userId || data.st !== this.state.stream || !Number.isSafeInteger(data.q)) return;
+    const corrections = Array.isArray(data.c) ? data.c.filter((c): c is TableChange => changeHolds(c, this.worldId)).slice(0, 1000) : [];
+    const before = this.state.outbox!.length;
+    this.state.outbox = this.state.outbox!.filter((o) => o.q > (data.q as number));
+    for (const q of [...this.sentAt.keys()]) if (q <= (data.q as number)) this.sentAt.delete(q);
+    if (before !== this.state.outbox.length) this.keep();
+    if (corrections.length) this.deps.show(renamed(corrections, this.deps.account.userId, this.deps.local));
+  }
+
+  /** Asks the GM's computer for what went live to an audience that didn't come (numbers `from` to `to`). */
+  private async ask(audience: string, session: string, from: number, to: number) {
+    const own = this.ownKeys();
+    if (!own || !this.channel || to < from) return;
+    const me = this.deps.account.userId;
+    const frame = await sealLiveFrame(this.deps.account, own, 1, this.space, 'ask', me, this.session, ++this.count, { a: audience, from, to: Math.min(to, from + 199), f: session, at: this.now() });
+    await this.channel?.send('ask', frame).catch(() => {});
+  }
+
+  // -- Playing: this player's intents, to the GM's computer --------------------
+
+  /**
+   * Something this player's window would change, for the GM's computer to judge: numbered, kept (with what this
+   * computer keeps) until it's taken, and sent now if the table's reachable (else when it is).
+   */
+  intend(intent: TableIntent): void {
+    if (this.closed || this.state.state !== 'in') return;
+    // (It's this player's, whoever the window said: online, by their Monospace account.)
+    const m = renamed({ ...intent, from: this.deps.local } as TableIntent, this.deps.local, this.deps.account.userId);
+    const q = (this.state.q ?? 0) + 1;
+    this.state.q = q;
+    this.state.outbox = [...(this.state.outbox ?? []), { q, m, made: this.now() }];
+    this.keep();
+    void this.flush();
+  }
+
+  /** What this player sent that the GM's computer hasn't taken yet: its changes, as this computer has them (the referee counts them). */
+  owed(): TableChange[] {
+    return renamed(
+      (this.state.outbox ?? []).flatMap((o) => (o.m.type === 'changes' ? o.m.changes : [])),
+      this.deps.account.userId,
+      this.deps.local,
+    );
+  }
+
+  /** Sends what's waiting for the GM's computer, in order: each not sent lately (`again`: every one). One too old is dropped, with a note. */
+  flush(again = false): Promise<unknown> {
+    this.going = this.going.then(() => this.send(again)).catch(() => {});
+    return this.going;
+  }
+
+  private async send(again: boolean) {
+    const now = this.now();
+    const stale = (this.state.outbox ?? []).filter((o) => now - o.made > STALE_AFTER);
+    if (stale.length) this.drop(stale, STALE_NOTE);
+    const own = this.ownKeys();
+    if (this.closed || !own || !this.channel || !this.connected || this.state.state !== 'in') return;
+    const outbox = this.state.outbox ?? [];
+    const low = outbox[0]?.q;
+    for (const o of outbox) {
+      const last = this.sentAt.get(o.q);
+      if (!again && last !== undefined && now - last < RESEND_AFTER) continue;
+      const me = this.deps.account.userId;
+      const frame = await sealLiveFrame(this.deps.account, own, 1, this.space, 'intent', me, this.session, ++this.count, { m: o.m, q: o.q, st: this.state.stream, low, at: this.now() });
+      if (frame.d.length > FRAME_MOST) {
+        this.drop([o], 'That was too big to send to the table: it’s as it was.');
+        continue;
+      }
+      if (!this.channel) return;
+      await this.channel.send('intent', frame).catch(() => {});
+      this.sentAt.set(o.q, now);
+    }
+  }
+
+  /** Intents that won't be sent: out of the outbox, a note in Play's window, and what they'd have changed shown as this computer has it. */
+  private drop(list: Outgoing[], note: string) {
+    const gone = new Set(list.map((o) => o.q));
+    this.state.outbox = (this.state.outbox ?? []).filter((o) => !gone.has(o.q));
+    this.keep();
+    this.deps.note?.(note);
+    const keys = new Map<string, { collection: string; id: string }>();
+    for (const o of list) if (o.m.type === 'changes') for (const c of o.m.changes) keys.set(`${c.collection}/${c.id}`, c);
+    const truth = [...keys.values()].map((c) => this.effective(c.collection, c.id));
+    if (truth.length) this.deps.show(renamed(truth, this.deps.account.userId, this.deps.local));
+  }
+
+  // -- Who's at the table --------------------------------------------------------
+
+  /** Says this player is at the table (and whether Play's window is open on it), signed, for everyone at it. */
+  sayHere(left = false): void {
+    if (this.closed && !left) return;
+    if (!this.channel || !this.keys.size || this.state.state !== 'in') return;
+    const me = this.deps.account.userId;
+    const epoch = latestEpoch(this.keys);
+    const channel = this.channel;
+    this.going = this.going.then(async () => {
+      const frame = await sealLiveFrame(this.deps.account, this.keys, epoch, this.space, 'presence', me, this.session, ++this.count, { at: this.now(), watching: !left && (this.deps.watching?.() ?? false), ...(left ? { left: true } : {}) });
+      await channel.send('presence', frame);
+    }).catch(() => {});
+  }
+
+  /** Who's at the table, as this computer hears it: the GM and the players (the GM's roster), whether each is here and watching. */
+  people(): TablePerson[] {
+    const now = this.now();
+    const me = this.deps.account.userId;
+    const members = this.state.roster?.members ?? [{ user: this.gm.user, name: this.gm.name, role: 'gm' as const, key: '', sign: '' }];
+    return members.map((m): TablePerson => {
+      const you = m.user === me;
+      const gm = m.role === 'gm';
+      const seen = this.presence.get(m.user);
+      const here = you ? this.connected : gm ? this.gmHere() : Boolean(seen && seen.at && now - seen.at < AWAY_AFTER);
+      const watching = you ? (this.deps.watching?.() ?? false) : gm ? here && this.gmWatching : here && Boolean(seen?.watching);
+      return { user: renamed(m.user, me, this.deps.local), name: gm ? this.gm.name : m.name, role: m.role, here, watching, you };
     });
   }
 
@@ -321,11 +630,15 @@ export class TableGuest {
   /** What Play's Home shows of it. */
   summary(): JoinedCampaign {
     const world = (this.vault().worlds ?? {})[this.worldId];
-    return { space: this.space, worldId: this.worldId, name: world?.name || this.state.card.campaign || 'Untitled Campaign', gm: this.gm.name, gmId: this.gm.user, state: this.state.state, gmHere: this.gmHere(), seen: this.state.seen ? new Date(this.state.seen).toISOString() : null };
+    return { space: this.space, worldId: this.worldId, name: world?.name || this.state.card.campaign || 'Untitled Campaign', gm: this.gm.name, gmId: this.gm.user, state: this.state.state, gmHere: this.gmHere(), seen: this.state.seen ? new Date(this.state.seen).toISOString() : null, connected: this.connected, waiting: this.state.outbox?.length ?? 0 };
   }
 
-  /** Leaves the table (you're off it; what you have here goes). */
+  /** Leaves the table (you're off it; what you have here goes): what's waiting is sent first (leaving the campaign, say). */
   async leave(): Promise<void> {
+    await this.flush(true);
+    this.sayHere(true);
+    await this.going;
+    this.state.state = 'out';
     this.close();
     await this.deps.server.removeMember(this.space, this.deps.account.userId).catch(() => false);
     this.deps.keep(null);
@@ -334,12 +647,22 @@ export class TableGuest {
   close(): void {
     this.closed = true;
     if (this.poll) clearInterval(this.poll);
+    if (this.presenceBeat) clearInterval(this.presenceBeat);
+    for (const gap of this.gaps.values()) clearTimeout(gap);
     this.channel?.leave();
     this.channel = null;
   }
 
-  /** (For tests: everything that came has been taken in.) */
+  /** (For tests: how many live messages wait for one that's missing.) */
+  waitingLive(): number {
+    return [...this.early.values()].reduce((n, m) => n + m.size, 0);
+  }
+
+  /** (For tests: everything that came has been taken in, and everything waiting to go has gone.) */
   async settle(): Promise<void> {
-    for (let i = 0; i < 3; i++) await this.line;
+    for (let i = 0; i < 3; i++) {
+      await this.line;
+      await this.going;
+    }
   }
 }

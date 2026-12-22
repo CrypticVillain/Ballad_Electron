@@ -6,16 +6,30 @@
  * (guest.ts). The GM's computer is an account like any other here: its
  * Monospace id, its name, and a vault holding only what this player may see.
  *
- * Read-only for now (phase 2): nothing is delivered to a GM online. A
- * player's changes are intents in phase 3, sent live to the GM's computer,
- * which judges them with the same referee.
+ * Playing (phase 3): what this side would deliver to a GM online, or have
+ * its referee judge for them, is an intent instead (`intend`), sent live to
+ * the GM's computer (guest.ts), which judges it with the same referee and
+ * answers. Records are never written into a GM online: `deliver` to one is
+ * the same intent (a sheet mirrored, say). What's still waiting for the GM's
+ * computer is what's `owed` it.
  */
 import type { TableChange } from '../../../shared/ipc';
-import type { RecordsView } from '../../../shared/table/protocol';
+import { tableMessage, type RecordsView, type TableIntent } from '../../../shared/table/protocol';
 import type { TableAccount, TableTransport, VaultFile } from '../transport';
 
 /** A campaign online as the transport needs it (guest.ts). */
-export type Joined = { gm: { user: string; name: string }; vault(): VaultFile; state: { state: string } };
+export type Joined = {
+  gm: { user: string; name: string };
+  worldId: string;
+  vault(): VaultFile;
+  state: { state: string };
+  /** An intent, to the GM's computer (guest.ts intend). */
+  intend(intent: TableIntent): void;
+  /** What's waiting for the GM's computer. */
+  owed(): TableChange[];
+  /** Off the table (guest.ts leave). */
+  leave(): void;
+};
 
 export class CloudTransport implements TableTransport {
   constructor(
@@ -54,12 +68,30 @@ export class CloudTransport implements TableTransport {
   }
 
   owed(accountId: string): TableChange[] {
-    return this.online(accountId) ? [] : this.local.owed(accountId);
+    return this.online(accountId) ? this.of(accountId).flatMap((j) => j.owed()) : this.local.owed(accountId);
+  }
+
+  /** The campaign online an intent is for: by its campaign (or its changes'), else the GM's first. */
+  private campaignFor(intent: TableIntent): Joined | null {
+    if (intent.type === 'act') return null;
+    const list = this.of(intent.ownerId).filter((j) => j.state.state === 'in');
+    const world = 'worldId' in intent ? intent.worldId : intent.type === 'changes' ? intent.changes.map((c) => (c.record as { worldId?: unknown } | null)?.worldId).find((w) => typeof w === 'string') : undefined;
+    return list.find((j) => j.worldId === world) ?? list[0] ?? null;
+  }
+
+  intend(intent: TableIntent): boolean {
+    if (intent.type === 'act' || !this.online(intent.ownerId)) return false;
+    this.campaignFor(intent)?.intend(intent);
+    return true;
+  }
+
+  leaveOnline(ownerId: string, worldId: string): void {
+    for (const j of this.of(ownerId)) if (j.worldId === worldId) j.leave();
   }
 
   deliver(view: RecordsView): void {
-    // (Online, a player changes nothing yet: phase 3 sends their intents to the GM's computer instead.)
-    if (this.online(view.to)) return;
+    // (Records are never written into a GM online: the GM's computer is sent the same changes, to judge.)
+    if (this.online(view.to)) return void this.intend(tableMessage({ type: 'changes', from: '', ownerId: view.to, changes: view.changes }));
     this.local.deliver(view);
   }
 }

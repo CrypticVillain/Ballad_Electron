@@ -1,5 +1,6 @@
 import { afterDefense, type DefenseCall } from '@/lib/rulesets/defenses';
 import type { CardRoll, CardTarget, RollCard } from '../sheet/rolls';
+import { ATTACK_ROLL } from '../../../../shared/table/hits';
 
 /**
  * Play → the table's sums for targets and damage (pure, with tests beside
@@ -9,15 +10,10 @@ import type { CardRoll, CardTarget, RollCard } from '../sheet/rolls';
  */
 
 /** A card's attack roll: its to hit, or a spell's attack. */
-export const attackRollOf = (card: RollCard): CardRoll | undefined => card.rolls.find((r) => /^To Hit|Spell Attack/.test(r.label));
+export const attackRollOf = (card: RollCard): CardRoll | undefined => card.rolls.find((r) => ATTACK_ROLL.test(r.label));
 
-/** Against an AC: a natural 20 always hits (a crit), a natural 1 always misses; else the total against it. Null without an AC. */
-export function hitOrMiss(attack: CardRoll, ac: number | null): 'crit' | 'hit' | 'miss' | null {
-  if (attack.natural === 20) return 'crit';
-  if (attack.natural === 1) return 'miss';
-  if (ac === null) return null;
-  return attack.total >= ac ? 'hit' : 'miss';
-}
+/** Against an AC: a natural 20 always hits (a crit), a natural 1 always misses; else the total against it. Null without an AC (shared/table/hits.ts). */
+export { hitOrMiss, targetHit } from '../../../../shared/table/hits';
 
 /**
  * How Apply puts a roll on its targets: all of it, half, double, none, half
