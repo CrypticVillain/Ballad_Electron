@@ -58,6 +58,7 @@ import { cn } from '@/lib/utils';
 import { NumberInput } from './CharacterSheet';
 import { HeaderPicture, pictureKey, RowPicture, usePictures } from '@/components/shared/Portrait';
 import { characterRulesetNow } from '@/lib/rulesets/now';
+import { useRulesetBook } from '@/lib/rulesets/libraryBook';
 
 /**
  * The compendium's two pages (Player view's Spells and Inventory): every spell
@@ -94,7 +95,8 @@ export function SpellsScreen() {
   const [levels, setLevels] = useState<number[]>([]);
   const [school, setSchool] = useState<string | null>(null);
   const [klass, setKlass] = useState<string | null>(null);
-  const [book, setBook] = useState<string | null>(null);
+  // The rules being played's SRD to start (lib/rulesets/libraryBook).
+  const [book, setBook] = useRulesetBook(booksOf(all));
   const [sort, setSort] = useState<SpellSort>('name');
   const [editing, setEditing] = useState<string | null>(null);
   const [fresh, setFresh] = useState<string | null>(null);
@@ -416,7 +418,7 @@ export function ItemsScreen() {
   const [show, setShow] = useState<Show>('all');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string | null>(null);
-  const [book, setBook] = useState<string | null>(null);
+  const [book, setBook] = useRulesetBook(booksOf(all));
   const [rarities, setRarities] = useState<string[]>([]);
   const [attunement, setAttunement] = useState(false);
   const [kind, setKind] = useState<string | null>(null);
@@ -1004,6 +1006,9 @@ export function DetailColumn({ children }: { children: ReactNode }) {
 /** Where an entry is from: its book ("Deep Magic"), edited if you changed it, or Homebrew. */
 const fromLabel = (entry: { source: Listed<unknown>['source']; book?: string }, editing = false) =>
   entry.source === 'homebrew' ? 'Homebrew' : `${sourceName(entry.book ?? 'srd-2014')}${entry.source === 'edited' || editing ? ' · Edited' : ''}`;
+
+/** The books a list's entries come from. */
+const booksOf = (entries: { book?: string }[]) => [...new Set(entries.map((e) => e.book ?? 'homebrew'))];
 
 /** Filters by the book an entry comes from (the SRD, Kobold Press, Level Up…, Homebrew). */
 function BookRows({ value, onChange, entries }: { value: string | null; onChange: (value: string | null) => void; entries: { book?: string }[] }) {

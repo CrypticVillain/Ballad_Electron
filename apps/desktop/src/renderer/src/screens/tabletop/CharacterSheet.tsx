@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { restore, trash, updateRecord } from '@/lib/actions';
-import { natural, ABILITY_NAME, ATTUNEMENT_SLOTS, carriedWeight, carryingCapacity, COIN_NAME, coinsInGold, damage, heal, initiative, longRest, modifier, passivePerception, saveBonus, signed, SKILLS, skillBonus, spellAttack, spellSaveDc } from '@/lib/tabletop';
+import { natural, ABILITY_NAME, ATTUNEMENT_SLOTS, carriedWeight, carryingCapacity, COIN_NAME, coinsInGold, damage, heal, initiative, modifier, passivePerception, saveBonus, signed, SKILLS, skillBonus, spellAttack, spellSaveDc } from '@/lib/tabletop';
 import { ABILITIES, COINS, type Ability, type Coin, type Item, type PlayerCharacter, type World } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { CharacterPlate } from './CharacterPlate';
@@ -26,14 +26,21 @@ import { AttackDialog, ItemDialog, SpellDialog } from './SheetDialogs';
 import { usePreferences } from '@/stores/preferences';
 import { useUi } from '@/stores/ui';
 import { FeaturesPanel } from './SheetPanels';
-import { sameName, useItems, useSpells } from '@/lib/compendium';
+import { useItems, useSpells } from '@/lib/compendium';
 import { slotChoices } from '@/lib/compendium/multiclass';
 import { isMulticlass } from '@/lib/multiclass';
 import { HitDiceRow } from './HitDiceRow';
-import { attackCard, bonusCard, checkCard, damageCard, deathSaveCard, hitCard, initiativeCard, itemCard, pcInitiative, saveCard, skillCard, spellCard, spellInfoCard, textCard, weaponCard, type Sent, type SheetOptions } from '@/play/sheet/cards';
+import { forPc, attackCard, bonusCard, checkCard, damageCard, deathSaveCard, hitCard, initiativeCard, itemCard, pcInitiative, saveCard, skillCard, spellCard, spellInfoCard, textCard, weaponCard, type Sent, type SheetOptions } from '@/play/sheet/cards';
 import { critDice, splitDamage } from '@/play/sheet/rolls';
 import { rollOptions, PlayModeBar, PlayModeButton, PlayModeContext, usePlayMode, usePlayModeFor, type PlayMode } from '@/play/sheet/playMode';
 import { useCharacterRuleset } from '@/lib/rulesets/hooks';
+import { characterRulesetNow } from '@/lib/rulesets/now';
+import { attackMastery } from '@/lib/rulesets/mastery';
+import { longRestBy, NO_LONG_REST } from '@/lib/rulesets/rest';
+import { withExhaustion, exhaustionLevel } from '@/lib/rulesets/conditions';
+import type { Ruleset } from '@/lib/rulesets';
+import { WeaponMastery } from './WeaponMastery';
+import { findByRuleset } from '@/lib/rulesets/lookup';
 
 /**
  * CharacterSheet — a player character's sheet, laid out the way an online character sheet
@@ -104,8 +111,8 @@ export function CharacterSheet({ pc, world, readOnly, crumb = 'Party' }: { pc: P
             <ToolbarGroup label="Sheet">
               <LockButton />
               <PlayModeButton pc={pc} />
-              <ToolbarButton icon={MoonIcon} label="Long Rest" hint="Long rest: hit points, slots, uses and death saves back" onClick={() => takeLongRest(pc, play)} />
-              <ToolbarButton icon={SparklesIcon} label="Inspiration" hint={pc.inspiration ? 'Inspiration: on. Click to spend it.' : 'Inspiration: off. Click to give it.'} pressed={pc.inspiration} onClick={() => set({ inspiration: !pc.inspiration })} />
+              <ToolbarButton icon={MoonIcon} label="Long Rest" hint="Long rest: hit points, slots, uses and death saves back" onClick={() => takeLongRest(pc, play, rules)} />
+              <ToolbarButton icon={SparklesIcon} label={rules.play.inspiration.label} hint={`${rules.play.inspiration.label}: ${pc.inspiration ? 'on. Click to spend it.' : 'off. Click to give it.'} ${rules.play.inspiration.text}`} pressed={pc.inspiration} onClick={() => set({ inspiration: !pc.inspiration })} />
               <ToolbarButton icon={Trash2Icon} label="Delete" hint="Delete Character" tone="destructive" onClick={remove} />
             </ToolbarGroup>
           </>
@@ -128,7 +135,7 @@ export function CharacterSheet({ pc, world, readOnly, crumb = 'Party' }: { pc: P
               <NumberInput label="Armor class" value={pc.ac} onChange={(ac) => set({ ac })} className="font-display text-[30px] font-black" />
             </Stat>
             <Stat label="Initiative">
-              <RollValue bonus={initiative(pc)} label={`${pc.name || 'Character'} · Initiative`} big card={(o) => initiativeCard(pc.name, pcInitiative(pc), o)} />
+              <RollValue bonus={initiative(pc)} label={`${pc.name || 'Character'} · Initiative`} big card={(o) => initiativeCard(pc.name, pcInitiative(pc), forPc(pc, o, rules))} />
             </Stat>
             <Stat label="Speed">
               <span className="flex items-baseline gap-1">
@@ -157,7 +164,7 @@ export function CharacterSheet({ pc, world, readOnly, crumb = 'Party' }: { pc: P
                   {ABILITIES.map((ability) => (
                     <div key={ability} className="flex flex-col items-center gap-1 rounded-xl border bg-muted/40 px-2 py-2.5">
                       <span className="label max-w-full truncate text-[9.5px]">{ABILITY_NAME[ability]}</span>
-                      <RollValue bonus={modifier(pc.abilities[ability])} label={`${ABILITY_NAME[ability]} Check`} big card={(o) => checkCard(pc.name, ability, pc.abilities[ability], o)} />
+                      <RollValue bonus={modifier(pc.abilities[ability])} label={`${ABILITY_NAME[ability]} Check`} big card={(o) => checkCard(pc.name, ability, pc.abilities[ability], forPc(pc, o, rules))} />
                       <NumberInput
                         label={`${ABILITY_NAME[ability]} score`}
                         value={pc.abilities[ability]}
@@ -278,6 +285,7 @@ export function Attacks({ pc }: { pc: PlayerCharacter }) {
   const editable = useEditable();
   const play = usePlayMode();
   const compendium = useItems();
+  const rules = useCharacterRuleset(pc);
   const [dialog, setDialog] = useState<{ index?: number } | null>(null);
   const remove = (i: number) => {
     const had = pc.attacks;
@@ -306,7 +314,7 @@ export function Attacks({ pc }: { pc: PlayerCharacter }) {
                   </span>
                 </span>
               )}
-              <AttackButtons pc={pc} attack={attack} info={play ? compendium.find((x) => !x.hidden && sameName(x.name, attack.name)) : undefined} />
+              <AttackButtons pc={pc} attack={attack} info={play ? findByRuleset(compendium, attack.name, rules) : undefined} />
               <RowActions name={attack.name || 'attack'} onEdit={() => setDialog({ index: i })} onRemove={() => remove(i)} />
             </li>
           ))}
@@ -314,6 +322,7 @@ export function Attacks({ pc }: { pc: PlayerCharacter }) {
       ) : (
         <p className="text-[13px] text-muted-foreground">No attacks yet.</p>
       )}
+      <WeaponMastery pc={pc} />
       {dialog && <AttackDialog pc={pc} index={dialog.index} onClose={() => setDialog(null)} />}
     </Card>
   );
@@ -331,13 +340,14 @@ const lastHits = new Map<string, { crit: boolean; at: number }>();
 
 export function AttackButtons({ pc, attack, info }: { pc: PlayerCharacter; attack: PlayerCharacter['attacks'][number]; info?: Parameters<typeof weaponCard>[2] }) {
   const play = usePlayMode();
+  const rules = useCharacterRuleset(pc);
   // Settings → Dice: Dmg after a Hit's natural 20 is doubled (and joins its card at the table), or is a roll of its own.
   const linked = usePreferences((s) => s.linkHitDamage);
   const name = attack.name || 'Attack';
   const dice = splitDamage(attack.damage).dice;
   const both = (e: ReactMouseEvent) => {
     const o = rollOptions(e);
-    if (play) return play.send(attackCard(pc.name, attack, o));
+    if (play) return play.send(attackCard(pc.name, attack, forPc(pc, o, rules), undefined, undefined, attackMastery(rules, pc, attack)));
     const hit = attack.bonus !== 0 ? rollCheckWith(attack.bonus, `${name} · To Hit`, o.mode) : null;
     const crit = Boolean(hit && natural(hit) === 20);
     if (dice) rollAndShow(crit ? critDice(dice) : attack.damage, `${name} · ${crit ? 'Critical Damage' : 'Damage'}`);
@@ -345,7 +355,7 @@ export function AttackButtons({ pc, attack, info }: { pc: PlayerCharacter; attac
   const key = `${pc.id}:${name}`;
   const hit = (e: ReactMouseEvent) => {
     const o = rollOptions(e);
-    if (play) return play.send(hitCard(pc.name, attack, o));
+    if (play) return play.send(hitCard(pc.name, attack, forPc(pc, o, rules)));
     const r = rollCheckWith(attack.bonus, `${name} · To Hit`, o.mode);
     if (r) lastHits.set(key, { crit: natural(r) === 20, at: Date.now() });
   };
@@ -412,7 +422,7 @@ export function Spells({ pc }: { pc: PlayerCharacter }) {
   const attack = spellAttack(pc);
   const multi = isMulticlass(pc);
   const casters = multi ? rules.multiclass.castersOf(pc) : [];
-  const infoOf = (name: string) => compendium.find((s) => !s.hidden && sameName(s.name, name));
+  const infoOf = (name: string) => findByRuleset(compendium, name, rules);
   return (
     <Card title="Spell Slots & Spells" action={<AddButton label="Add spell" onClick={() => setDialog({})} />}>
       {/* A multiclass character casts each class's spells with its own ability. */}
@@ -588,6 +598,7 @@ export function ConditionsCard({ pc }: { pc: PlayerCharacter }) {
   const rules = useCharacterRuleset(pc);
   const set = (changes: Partial<PlayerCharacter>) => updateRecord('pcs', pc.id, changes);
   const active = rules.conditions.filter((c) => pc.conditions.includes(c));
+  const exhaustion = exhaustionLevel(pc, rules.exhaustion.max);
   return (
     <Card title="Conditions" meta={active.length ? `${active.length} Active` : undefined}>
       <div role="status" aria-live="polite" className={cn('flex flex-col gap-1.5 rounded-xl border px-3 py-2', active.length ? 'border-destructive/50 bg-destructive/8' : 'border-dashed')}>
@@ -596,7 +607,8 @@ export function ConditionsCard({ pc }: { pc: PlayerCharacter }) {
             <p key={condition} className="flex gap-2 text-[12.5px] leading-snug text-destructive">
               <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" />
               <span>
-                <b>{condition}.</b> {rules.conditionText[condition]}
+                <b>{condition === 'Exhaustion' ? `Exhaustion ${exhaustion}` : condition}.</b>{' '}
+                {condition === 'Exhaustion' ? (exhaustion >= rules.exhaustion.max ? 'Dead.' : `${(rules.exhaustion.d20Penalty(1) ? [rules.exhaustion.levels[exhaustion - 1]] : rules.exhaustion.levels.slice(0, exhaustion)).join('; ')}. ${rules.exhaustion.halvesHpMax(exhaustion) ? `Hit point maximum halved (${Math.floor(pc.hp.max / 2)}). ` : ''}A long rest removes one level.`) : rules.conditionText[condition]}
               </span>
             </p>
           ))
@@ -626,7 +638,7 @@ export function ConditionsCard({ pc }: { pc: PlayerCharacter }) {
                 <button
                   type="button"
                   aria-pressed={on}
-                  onClick={() => set({ conditions: on ? pc.conditions.filter((c) => c !== condition) : [...pc.conditions, condition] })}
+                  onClick={() => set(condition === 'Exhaustion' ? withExhaustion(pc, on ? 0 : 1, rules.exhaustion.max) : { conditions: on ? pc.conditions.filter((c) => c !== condition) : [...pc.conditions, condition] })}
                   className={cn('h-7 rounded-full border px-2.5 text-[12px] text-muted-foreground hover:text-foreground', on && 'border-destructive bg-destructive/12 font-medium text-destructive hover:text-destructive')}
                 >
                   {condition}
@@ -638,6 +650,19 @@ export function ConditionsCard({ pc }: { pc: PlayerCharacter }) {
             </HoverCard>
           );
         })}
+      </div>
+      <div aria-label="Exhaustion" className="flex items-center gap-1.5 text-[12.5px]">
+        <span className="text-muted-foreground">Exhaustion Level</span>
+        <Button variant="outline" size="icon-xs" aria-label="Less exhaustion" disabled={!exhaustion} onClick={() => set(withExhaustion(pc, exhaustion - 1, rules.exhaustion.max))}>
+          −
+        </Button>
+        <span aria-label="Exhaustion level" className={cn('w-4 text-center font-mono', exhaustion > 0 && 'font-bold text-destructive')}>
+          {exhaustion}
+        </span>
+        <Button variant="outline" size="icon-xs" aria-label="More exhaustion" disabled={exhaustion >= rules.exhaustion.max} onClick={() => set(withExhaustion(pc, exhaustion + 1, rules.exhaustion.max))}>
+          +
+        </Button>
+        <span className="text-[11.5px] text-muted-foreground">of {rules.exhaustion.max}</span>
       </div>
     </Card>
   );
@@ -682,6 +707,7 @@ export function InventoryPanel({ pc }: { pc: PlayerCharacter }) {
   const editable = useEditable();
   const play = usePlayMode();
   const compendium = useItems();
+  const rules = useCharacterRuleset(pc);
   const itemPictures = usePicturesByName('items');
   const [dialog, setDialog] = useState<{ index?: number } | null>(null);
   const remove = (i: number) => {
@@ -769,7 +795,7 @@ export function InventoryPanel({ pc }: { pc: PlayerCharacter }) {
                           <span className="flex min-w-0 items-center gap-2">
                             <RowPicture image={itemPictures.get(item.name.trim().toLowerCase())} className="ml-0 size-5 rounded" />
                             <span className="truncate text-[13px]">{item.name || 'Unnamed Item'}</span>
-                            {play && <UseItem pc={pc} item={item} info={compendium.find((x) => !x.hidden && sameName(x.name, item.name))} play={play} />}
+                            {play && <UseItem pc={pc} item={item} info={findByRuleset(compendium, item.name, rules)} play={play} />}
                           </span>
                           <span className="text-center font-mono text-[12px]">{item.qty}</span>
                           <span className="text-right font-mono text-[12px]">{item.weight || '—'}</span>
@@ -847,12 +873,17 @@ function WeightInput({ value, onChange }: { value: number; onChange: (value: num
   );
 }
 
-/** A long rest: HP, slots and death saves back, with Undo. In Play Mode, the table's told too. */
-export function takeLongRest(pc: PlayerCharacter, play?: PlayMode | null) {
-  if (play) return play.send({ ...textCard('Long Rest', pc.name, 'Hit points, spell slots and every use are back.'), changes: longRest(pc) });
-  const before = { hp: pc.hp, slots: pc.slots, deathSaves: pc.deathSaves, traits: pc.traits, ...(pc.pact ? { pact: pc.pact } : {}), ...(pc.hitDiceUsed ? { hitDiceUsed: pc.hitDiceUsed } : {}) };
-  updateRecord('pcs', pc.id, longRest(pc));
-  toast('Long Rest', { description: 'Hit points, spell slots, death saves and feature uses restored.', action: { label: 'Undo', onClick: () => updateRecord('pcs', pc.id, before) } });
+/** A long rest by their rules (lib/rulesets/rest.ts: hit dice, exhaustion), with Undo. In Play Mode, the table's told too. Not at 0 hit points. */
+export function takeLongRest(pc: PlayerCharacter, play?: PlayMode | null, rules: Ruleset = characterRulesetNow(pc)) {
+  const rested = longRestBy(rules, pc);
+  if (!rested) {
+    if (play) return play.send(textCard('Long Rest', pc.name, NO_LONG_REST));
+    return void toast('No Long Rest', { description: NO_LONG_REST });
+  }
+  if (play) return play.send({ ...textCard('Long Rest', pc.name, rules.play.longRest), changes: rested });
+  const before = Object.fromEntries(Object.keys(rested).map((k) => [k, pc[k as keyof PlayerCharacter]])) as Partial<PlayerCharacter>;
+  updateRecord('pcs', pc.id, rested);
+  toast('Long Rest', { description: rules.play.longRest, action: { label: 'Undo', onClick: () => updateRecord('pcs', pc.id, before) } });
 }
 
 /** Saving throws: proficiency marks, click a bonus to roll it. */

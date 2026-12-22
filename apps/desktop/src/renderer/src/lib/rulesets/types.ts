@@ -38,7 +38,8 @@ export type RulesetHook =
   | 'spellcasting'
   | 'multiclass'
   | 'creation'
-  | 'encounters';
+  | 'encounters'
+  | 'play';
 
 /** Joining and holding several classes (lib/compendium/multiclass.ts for the SRD 5.1's). */
 export interface MulticlassRules {
@@ -93,15 +94,105 @@ export interface CreationRules {
   srdBuild(speciesId: string, subraceId: string | null, classId: string, level: number, scores: Abilities, srdSubclass: boolean): Pick<PlayerCharacter, 'traits' | 'speciesId' | 'classId' | 'subclassId' | 'hitDie'>;
 }
 
-/** How hard a fight is (lib/encounterMath.ts). */
+/**
+ * How hard a fight is (lib/encounterMath.ts): the 2024 rules' XP budgets
+ * (Low, Moderate, High), or the 2014 rules' thresholds (Easy, Medium, Hard,
+ * Deadly) against the creatures' XP times a multiplier for their number.
+ */
 export interface EncounterRules {
+  /** The difficulties to build to, easiest first. */
   difficulties: readonly Difficulty[];
+  /** The ratings a fight can get, easiest first (trivial, then `difficulties`, then beyond if the rules have one). */
+  ratings: readonly Rating[];
   ratingLabel: Readonly<Record<Rating, string>>;
   crXp(cr: string): number;
+  /** The creatures' XP, added up (what a party earns for them). */
   xpOf(picks: EncounterPick[], crOf: (id: string) => string | undefined): number;
   partyBudget(levels: number[]): Record<Difficulty, number>;
+  /** A fight's XP to rate against the budget (2014: times the multiplier for how many creatures, by party size; 2024: as is). */
+  adjustedXp(picks: EncounterPick[], crOf: (id: string) => string | undefined, partySize: number): { xp: number; adjusted: number; multiplier: number };
   rate(xp: number, budget: Record<Difficulty, number>): Rating;
+  /** A fight rated for a party: its XP, what's rated, and how hard. */
+  rateFight(picks: EncounterPick[], crOf: (id: string) => string | undefined, levels: number[]): { xp: number; adjusted: number; multiplier: number; rating: Rating };
   buildEncounter(pool: Candidate[], levels: number[], difficulty: Difficulty, rng?: () => number): Built | null;
+}
+
+/** A d20 test, as the conditions and exhaustion touch it. */
+export type D20Test = 'attack' | 'check' | 'save' | 'initiative';
+export type RollEdge = 'advantage' | 'disadvantage';
+
+/**
+ * What a condition does to the one who has it, where Ballad applies it (Play's
+ * rolls, speed, actions). Anything else stays in its words (conditionText).
+ */
+export type ConditionEffect = {
+  /** Their own attack rolls, ability checks (and initiative, a Dexterity check), saves. */
+  attacks?: RollEdge;
+  checks?: RollEdge;
+  saves?: Partial<Record<Ability, RollEdge>>;
+  /** Initiative on its own (2024: Invisible has Advantage; Incapacitated, Disadvantage). */
+  initiative?: RollEdge;
+  /** Saves they fail without rolling. */
+  failSaves?: Ability[];
+  /** Speed 0. */
+  speedZero?: boolean;
+  /** No actions or reactions (2024: no Bonus Actions either). */
+  incapacitated?: boolean;
+  /** Other conditions it brings with it (Paralyzed: Incapacitated). */
+  includes?: string[];
+  /** A short reminder of what's left to the table ("only against targets other than the grappler"). */
+  note?: string;
+};
+
+/** Exhaustion, which comes in levels (1-6; 6 is death). */
+export interface ExhaustionRules {
+  readonly max: number;
+  /** What each level (1-6) does, in words. */
+  readonly levels: readonly string[];
+  /** What's taken off every d20 test at a level (2024: 2 a level; 2014: none). */
+  d20Penalty(level: number): number;
+  /** Advantage or disadvantage at a level on a kind of test (2014: checks at 1, attacks and saves at 3). */
+  edge(level: number, test: D20Test): RollEdge | null;
+  /** Their speed at a level (2024: 5 feet less a level; 2014: halved at 2, 0 at 5). */
+  speed(level: number, base: number): number;
+  /** 2014, level 4: the hit point maximum is halved. */
+  halvesHpMax(level: number): boolean;
+}
+
+/** The properties a weapon's mastery can be (2024). */
+export const MASTERY_PROPERTIES = ['Cleave', 'Graze', 'Nick', 'Push', 'Sap', 'Slow', 'Topple', 'Vex'] as const;
+export type MasteryProperty = (typeof MASTERY_PROPERTIES)[number];
+
+/** Weapon Mastery (2024): which weapon has which property, and what each does. */
+export interface WeaponMasteryRules {
+  /** A weapon's mastery property, by name ("Longsword" → 'Sap'; "Longsword +1" too). */
+  masteryOf(weapon: string): MasteryProperty | undefined;
+  /** The rules' weapon a name is ("Frost Brand (Greatsword)" → "Greatsword"), if any. */
+  weaponOf(name: string): string | undefined;
+  /** The ability a weapon attacks with (Dexterity for a ranged one, the better for a Finesse one, else Strength). */
+  attackAbility(weapon: string, abilities: Abilities): Ability;
+  /** What each property does, in words. */
+  readonly text: Readonly<Record<MasteryProperty, string>>;
+}
+
+/** The rules of play that differ between editions, apart from the character build. */
+export interface PlayRules {
+  /** 'Heroic Inspiration' (2024) or 'Inspiration' (2014): the sheet's label, and what it does. */
+  readonly inspiration: { label: string; text: string };
+  /** What a critical hit does, in words (both editions double the attack's damage dice). */
+  readonly critical: string;
+  readonly deathSaves: string;
+  /** What a short and a long rest do, in words. */
+  readonly shortRest: string;
+  readonly longRest: string;
+  /** The spent hit dice left after a long rest (2014: up to half back; 2024: all back). */
+  hitDiceAfterLongRest(pc: Partial<ClassFields> & Pick<PlayerCharacter, 'hitDiceUsed'>): Record<string, number>;
+  /** 2024: surprised, a combatant has Disadvantage on Initiative. 2014: a surprised one loses its first turn. */
+  readonly surprise: { edge: RollEdge | null; text: string };
+  /** What anyone can do on their turn (2024: Grapple and Shove are Unarmed Strike options). */
+  readonly combatActions: readonly { name: string; kind: 'action' | 'bonus' | 'reaction' | 'free'; text: string }[];
+  /** Weapon Mastery (2024; null in 2014). */
+  readonly weaponMastery: WeaponMasteryRules | null;
 }
 
 export interface Ruleset {
@@ -130,6 +221,9 @@ export interface Ruleset {
   /** 'conditions': their names, in order, and what each does in short. */
   readonly conditions: readonly string[];
   readonly conditionText: Readonly<Record<string, string>>;
+  /** What each condition does where Ballad applies it (lib/rulesets/conditions.ts reads them). */
+  readonly conditionEffects: Readonly<Record<string, ConditionEffect>>;
+  readonly exhaustion: ExhaustionRules;
 
   // ── Classes and features ────────────────────────────────────────────
   /** A character's class: by the id it was built with, else by the class name on the sheet. */
@@ -157,4 +251,6 @@ export interface Ruleset {
   readonly multiclass: MulticlassRules;
   readonly creation: CreationRules;
   readonly encounters: EncounterRules;
+  /** 'play': rests, crits, inspiration, surprise, combat actions, Weapon Mastery. */
+  readonly play: PlayRules;
 }

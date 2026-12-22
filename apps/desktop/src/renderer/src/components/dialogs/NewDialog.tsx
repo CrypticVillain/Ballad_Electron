@@ -582,7 +582,7 @@ const TIERS: { label: string; test: (level: number) => boolean }[] = [
   { label: '11–16', test: (l) => l >= 11 && l <= 16 },
   { label: '17–20', test: (l) => l >= 17 },
 ];
-const RATING_DOT: Partial<Record<Rating, string>> = { low: 'bg-online', moderate: 'bg-amber-500', high: 'bg-primary', beyond: 'bg-destructive' };
+const RATING_DOT: Partial<Record<Rating, string>> = { low: 'bg-online', moderate: 'bg-amber-500', high: 'bg-primary', beyond: 'bg-destructive', easy: 'bg-online', medium: 'bg-amber-500', hard: 'bg-primary', deadly: 'bg-destructive' };
 
 /** Ballad's ready-made fights, rated for the campaign's party: by level, habitat and how hard they are for you. */
 function EncounterPicker({ finish }: { finish: Finish }) {
@@ -600,7 +600,7 @@ function EncounterPicker({ finish }: { finish: Finish }) {
   const options = useMemo(() => {
     if (!library) return null;
     const crOf = (id: string) => library.monsters.find((m) => m.id === id)?.cr;
-    return BALLAD_ENCOUNTERS.map((e) => ({ e, rating: levels ? rules.encounters.rate(rules.encounters.xpOf(e.creatures, crOf), rules.encounters.partyBudget(levels)) : null }))
+    return BALLAD_ENCOUNTERS.map((e) => ({ e, rating: levels ? rules.encounters.rateFight(e.creatures, crOf, levels).rating : null }))
       .filter(({ e }) => !tiers.length || TIERS.some((t) => tiers.includes(t.label) && t.test(e.level)))
       .filter(({ e }) => !habitat || e.environments.includes(habitat))
       .filter(({ rating }) => !ratings.length || (rating && ratings.includes(rating)))
@@ -622,7 +622,7 @@ function EncounterPicker({ finish }: { finish: Finish }) {
   const filters: Filter[] = [
     { kind: 'range', label: 'Level', options: TIERS.map((t) => ({ value: t.label, label: t.label })), value: tiers, onChange: setTiers },
     ...(levels
-      ? [{ kind: 'tags' as const, label: 'For your party', options: (['low', 'moderate', 'high', 'beyond'] as Rating[]).map((r) => ({ value: r, label: rules.encounters.ratingLabel[r], dot: RATING_DOT[r] })), value: ratings, onChange: setRatings }]
+      ? [{ kind: 'tags' as const, label: 'For your party', options: rules.encounters.ratings.filter((r) => r !== 'trivial').map((r) => ({ value: r, label: rules.encounters.ratingLabel[r], dot: RATING_DOT[r] })), value: ratings, onChange: setRatings }]
       : []),
     { kind: 'select', label: 'Habitat', every: 'Every habitat', options: tally(BALLAD_ENCOUNTERS, (e) => e.environments), value: habitat, onChange: setHabitat },
   ];

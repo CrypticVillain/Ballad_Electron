@@ -97,6 +97,8 @@ const AREAS = [
   { when: /lib\/(multiclass|tabletop|compendium)|screens\/tabletop\/(LevelUp|ClassesDialog|HitDiceRow|Character|PlayerSheet|Sheet)|play\/sheet\//, files: ['multiclass'] },
   // Rulesets: which rules a campaign or character plays by, the dropdowns that pick them, and everything that reads the rules through them.
   { when: /lib\/(rulesets|compendium|multiclass|encounterMath)|components\/shared\/RulesetField|components\/dialogs\/WorldDialogs|components\/shell\/WorldMenu|screens\/tabletop\/(CampaignHome|CharacterCreator)|tabletop\/members\/campaigns/, files: ['rulesets', 'tabletop', 'multiclass'] },
+  // The rules of play by ruleset: conditions and exhaustion on rolls, encounter difficulty, Weapon Mastery, the Library by ruleset.
+  { when: /lib\/(rulesets|encounterMath|library)|screens\/library\/|play\/sheet\/|play\/table\/(CardActions|apply)|screens\/tabletop\/(CharacterSheet|WeaponMastery|CompendiumScreen)|tabletop\/battlemap\/tokens\//, files: ['rules2024'] },
   // Play runs on Tabletop's shared board, music and players.
   { when: /src\/renderer\/src\/tabletop\/(battlemap|music|members|encounters)\/|src\/main\/(table|media)\.ts/, files: ['play', 'play-board'] },
 ];

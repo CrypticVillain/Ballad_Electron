@@ -149,6 +149,8 @@ export type Token = BaseRecord & {
   hp: { current: number; max: number; temp: number } | null;
   ac: number | null;
   conditions: string[];
+  /** Exhaustion's level while 'Exhaustion' is among its conditions (not a party member's: theirs is on their sheet). */
+  exhaustion?: number;
   /** The spell it's concentrating on (not a party member's: theirs is on their sheet), or none. */
   concentrating?: string | null;
   /** Its fate, as the GM told the table (Downed or Dead): everyone sees it faded, its mark beside it. */

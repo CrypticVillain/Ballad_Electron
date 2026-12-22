@@ -30,6 +30,7 @@ import { Button } from '@/components/ui/button';
 import { createMonster, updateRecord } from '@/lib/actions';
 import { matches, nameRank, SRD_CREDIT, useItems, useSpells } from '@/lib/compendium';
 import { RULESETS } from '@/lib/rulesets';
+import { useRulesetBook } from '@/lib/rulesets/libraryBook';
 import { ABILITY_NAME, actionKind, modifier, signed, usesFromText } from '@/lib/tabletop';
 import { useCharacter, useRole, useWorld, useWorldRecords, useLive } from '@/lib/hooks';
 import { bestiaryInput, DYSON_MAPS, LICENSE_NOTE, LICENSES, sourceName, SOURCES, useLibrary, type Block, type DysonMap, type Library, type LibraryMonster } from '@/lib/library';
@@ -185,7 +186,6 @@ function Browser({ kind, library, id }: { kind: Exclude<Kind, 'encounters' | 'ta
   const spells = useSpells();
   const items = useItems();
   const [query, setQuery] = useState('');
-  const [book, setBook] = useState<string | null>(null);
   const [band, setBand] = useState<string | null>(null);
   const [type, setType] = useState<string | null>(null);
   const select = (next: string) => void navigate({ to: '/library/$kind', params: { kind }, search: { id: next }, replace: true });
@@ -220,6 +220,8 @@ function Browser({ kind, library, id }: { kind: Exclude<Kind, 'encounters' | 'ta
     for (const e of entries) counts.set(e.src, (counts.get(e.src) ?? 0) + 1);
     return [...counts.entries()].sort((a, b) => sourceName(a[0]).localeCompare(sourceName(b[0])));
   }, [entries]);
+  // The rules being played's SRD to start (lib/rulesets/libraryBook); Every Book shows the rest.
+  const [book, setBook] = useRulesetBook(books.map(([b]) => b));
   const monsterOf = (e: Entry) => library.monsters.find((m) => m.id === e.id);
   const list = entries
     .filter((e) => !book || e.src === book)

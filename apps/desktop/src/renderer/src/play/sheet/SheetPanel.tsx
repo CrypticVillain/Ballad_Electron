@@ -1,15 +1,19 @@
 import { DicesIcon, HeartIcon, MessageSquareShareIcon, MoonIcon, SkullIcon, SunIcon, SwordIcon, XIcon } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { PillTabs } from '@/components/shared/bits';
 import { SelectField } from '@/components/shared/SelectField';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { updateRecord } from '@/lib/actions';
-import { sameName, useItems, useSpells } from '@/lib/compendium';
+import { useItems, useSpells } from '@/lib/compendium';
 import { slotChoices } from '@/lib/compendium/multiclass';
 import { useLive } from '@/lib/hooks';
 import { classLine, hitDice, isMulticlass } from '@/lib/multiclass';
-import { ABILITY_NAME, COMBAT_ACTIONS, damage, heal, longRest, modifier, saveBonus, shortRest, signed, skillBonus, SKILLS, spellAttack, spellSaveDc } from '@/lib/tabletop';
+import { ABILITY_NAME, damage, heal, modifier, saveBonus, shortRest, signed, skillBonus, SKILLS, spellAttack, spellSaveDc } from '@/lib/tabletop';
+import { canAct, diedOfExhaustion, effectiveSpeed, exhaustionLevel, withExhaustion } from '@/lib/rulesets/conditions';
+import { attackMastery } from '@/lib/rulesets/mastery';
+import { longRestBy, NO_LONG_REST } from '@/lib/rulesets/rest';
+import { findByRuleset } from '@/lib/rulesets/lookup';
 import type { Ability, Monster, PlayerCharacter, World } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { usePreferences } from '@/stores/preferences';
@@ -18,7 +22,7 @@ import { postCard, putInitiative, type Speaker } from '../table/actions';
 import { checkConcentration, endConcentration, startConcentration } from '../table/apply';
 import { useTableRules } from '../table/rules';
 import { usePlayUi } from '../scenes/ui';
-import { attackCard, damageCard, hitCard, spellInfoCard, weaponCard, checkCard, deathSaveCard, featureCard, hitDieCard, initiativeCard, itemCard, monsterActionCard, monsterSaveCard, pcInitiative, saveCard, skillCard, spellCard, textCard, type Sent, type SheetOptions } from './cards';
+import { attackCard, damageCard, extraAttackCard, hitCard, spellInfoCard, weaponCard, checkCard, deathSaveCard, featureCard, hitDieCard, initiativeCard, itemCard, monsterActionCard, monsterSaveCard, pcInitiative, saveCard, skillCard, spellCard, textCard, type Sent, type SheetOptions } from './cards';
 import { splitDamage, type RollMode } from './rolls';
 import { useCharacterRuleset } from '@/lib/rulesets/hooks';
 
@@ -57,6 +61,13 @@ export function SheetPanel({ world, access, speaker, onClose }: { world: World; 
   const [options, setOptions] = useState<SheetOptions>({ mode: 'normal', d20Extra: '', damageExtra: '' });
   const [secret, setSecret] = useState(false);
   const [extras, setExtras] = useState(false);
+  // Vex, from the chat: Advantage on the next attack.
+  const nextMode = usePlayUi((s) => s.nextMode);
+  useEffect(() => {
+    if (!nextMode) return;
+    setOptions((o) => ({ ...o, mode: nextMode }));
+    usePlayUi.getState().setNextMode(null);
+  }, [nextMode]);
 
   /** Sends a card to the chat (the GM only, if asked) and puts what it spent on the sheet. */
   const send = ({ card, changes }: Sent) => {
@@ -124,16 +135,21 @@ function Extra({ label, value, placeholder, onChange }: { label: string; value: 
 
 type Tab = 'checks' | 'actions' | 'spells' | 'features' | 'items';
 
-function PcSheet({ pc, world, options, send, speaker }: { pc: PlayerCharacter; world: World; options: SheetOptions; send: (s: Sent) => void; speaker: Speaker }) {
+function PcSheet({ pc, world, options: picked, send, speaker }: { pc: PlayerCharacter; world: World; options: SheetOptions; send: (s: Sent) => void; speaker: Speaker }) {
   const rules = useCharacterRuleset(pc);
+  // Their conditions and exhaustion count on every roll, by their rules.
+  const options: SheetOptions = { ...picked, affected: { rules, who: pc } };
+  const exhaustion = exhaustionLevel(pc, rules.exhaustion.max);
+  const speed = effectiveSpeed(rules, pc, pc.speed);
   const concentration = useTableRules(world.id).concentration;
   const [tab, setTab] = useState<Tab>('actions');
   const spells = useSpells();
   const items = useItems();
   const [amount, setAmount] = useState('');
   const set = (changes: Partial<PlayerCharacter>) => updateRecord('pcs', pc.id, changes);
-  const spellInfo = (name: string) => spells.find((s) => !s.hidden && sameName(s.name, name));
-  const itemInfo = (name: string) => items.find((i) => !i.hidden && sameName(i.name, name));
+  // Their rules' version of a spell or item when there's one of each edition by that name.
+  const spellInfo = (name: string) => findByRuleset(spells, name, rules);
+  const itemInfo = (name: string) => findByRuleset(items, name, rules);
   const n = Number.parseInt(amount, 10);
 
   /** Initiative: rolled, and (in a fight on the scene the table sees) put in the turn order. */
@@ -169,10 +185,28 @@ function PcSheet({ pc, world, options, send, speaker }: { pc: PlayerCharacter; w
             <span className="text-muted-foreground">HP</span> <b>{pc.hp.current}</b>/{pc.hp.max}
             {pc.hp.temp > 0 && <span className="text-muted-foreground"> +{pc.hp.temp}</span>}
           </span>
-          <span>
-            <span className="text-muted-foreground">Speed</span> {pc.speed}
+          <span aria-label="Speed" title={speed !== pc.speed ? `${pc.speed} ft, less for their conditions` : undefined}>
+            <span className="text-muted-foreground">Speed</span> {speed}
+            {speed !== pc.speed && <span className="text-destructive"> (of {pc.speed})</span>}
+          </span>
+          <span className="flex items-center gap-1" title={rules.conditionText.Exhaustion}>
+            <span className="text-muted-foreground">Exhaustion</span>
+            <button type="button" aria-label="Less exhaustion" disabled={!exhaustion} onClick={() => set(withExhaustion(pc, exhaustion - 1, rules.exhaustion.max))} className="rounded px-1 font-mono hover:bg-muted disabled:opacity-40">
+              −
+            </button>
+            <b aria-label="Exhaustion level" className={cn('font-mono', exhaustion > 0 && 'text-destructive')}>
+              {exhaustion}
+            </b>
+            <button type="button" aria-label="More exhaustion" disabled={exhaustion >= rules.exhaustion.max} onClick={() => set(withExhaustion(pc, exhaustion + 1, rules.exhaustion.max))} className="rounded px-1 font-mono hover:bg-muted disabled:opacity-40">
+              +
+            </button>
           </span>
         </div>
+        {(exhaustion > 0 || !canAct(rules, pc)) && (
+          <p role="status" aria-label="Conditions in effect" className="rounded-md bg-destructive/10 px-2 py-1 text-[11.5px] text-destructive">
+            {diedOfExhaustion(rules, pc) ? 'Exhaustion 6: dead.' : [exhaustion > 0 && `Exhaustion ${exhaustion}: ${rules.exhaustion.levels.slice(0, exhaustion).filter((_, i) => rules.exhaustion.d20Penalty(1) === 0 || i === exhaustion - 1).join('; ')}.`, !canAct(rules, pc) && 'Incapacitated: no actions or reactions.'].filter(Boolean).join(' ')}
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-1.5">
           <input aria-label="Hit points to lose or gain" inputMode="numeric" value={amount} placeholder="HP" onChange={(e) => setAmount(e.target.value)} className="h-7 w-14 rounded-md border bg-background px-2 text-[12.5px] outline-none focus:border-ring" />
           <Button
@@ -255,14 +289,20 @@ function PcSheet({ pc, world, options, send, speaker }: { pc: PlayerCharacter; w
         <div className="flex flex-col gap-3 p-3">
           <Group title="Attacks">
             {pc.attacks.length ? (
-              pc.attacks.map((a, i) => (
-                <Row key={i} name={a.name || 'Attack'} meta={`${a.bonus ? `${signed(a.bonus)} to hit · ` : ''}${a.damage}`}>
-                  <RollButton label={`Attack with ${a.name || 'it'}`} title="Roll to hit, then damage (a natural 20 doubles the damage dice)" text="Attack" strong onClick={() => send(attackCard(pc.name, a, options, undefined, spellInfo(a.name)?.text))} />
+              pc.attacks.map((a, i) => {
+                const mastery = attackMastery(rules, pc, a);
+                return (
+                <Row key={i} name={a.name || 'Attack'} meta={`${a.bonus ? `${signed(a.bonus)} to hit · ` : ''}${a.damage}${mastery ? ` · ${mastery.property}` : ''}`}>
+                  <RollButton label={`Attack with ${a.name || 'it'}`} title="Roll to hit, then damage (a natural 20 doubles the damage dice)" text="Attack" strong onClick={() => send(attackCard(pc.name, a, options, undefined, spellInfo(a.name)?.text, mastery))} />
+                  {(mastery?.property === 'Cleave' || mastery?.property === 'Nick') && (
+                    <RollButton label={`${mastery.property} with ${a.name}`} title={mastery.text} text={mastery.property} onClick={() => send(extraAttackCard(pc.name, a, mastery, options))} />
+                  )}
                   <RollButton label={`Roll ${a.name || 'it'} to hit`} title={`Roll to hit only (${signed(a.bonus)})`} text="Hit" onClick={() => send(hitCard(pc.name, a, options))} />
                   <RollButton label={`Roll ${a.name || 'it'} damage`} title={`Roll damage only (${a.damage})`} text="Dmg" disabled={!splitDamage(a.damage).dice} onClick={() => send(damageCard(pc.name, a, options))} />
                   <SendButton label={`Send ${a.name || 'it'} to the chat`} onClick={() => send(weaponCard(pc.name, a, itemInfo(a.name)))} />
                 </Row>
-              ))
+                );
+              })
             ) : (
               <Empty>No attacks on the sheet.</Empty>
             )}
@@ -276,7 +316,7 @@ function PcSheet({ pc, world, options, send, speaker }: { pc: PlayerCharacter; w
           )}
           <Group title="In Combat">
             <div className="flex flex-wrap gap-1">
-              {COMBAT_ACTIONS.map((a) => (
+              {rules.play.combatActions.map((a) => (
                 <button key={a.name} type="button" title={`Send ${a.name}’s rules to the chat`} onClick={() => send(textCard(a.name, `${pc.name} · ${{ action: 'Action', bonus: 'Bonus Action', reaction: 'Reaction', free: 'Free' }[a.kind]}`, a.text, 'action'))} className="rounded-full border bg-background px-2 py-0.5 text-[11.5px] hover:bg-muted">
                   {a.name}
                 </button>
@@ -290,10 +330,10 @@ function PcSheet({ pc, world, options, send, speaker }: { pc: PlayerCharacter; w
                   <HeartIcon /> Spend A d{die} ({max - used}/{max})
                 </Button>
               ))}
-              <Button variant="outline" size="xs" onClick={() => send({ ...textCard('Short Rest', pc.name, 'Uses that come back on a short rest are back.'), changes: shortRest(pc) })}>
+              <Button variant="outline" size="xs" onClick={() => send({ ...textCard('Short Rest', pc.name, rules.play.shortRest), changes: shortRest(pc) })}>
                 <SunIcon /> Short Rest
               </Button>
-              <Button variant="outline" size="xs" onClick={() => send({ ...textCard('Long Rest', pc.name, 'Hit points, spell slots and every use are back.'), changes: longRest(pc) })}>
+              <Button variant="outline" size="xs" onClick={() => { const rested = longRestBy(rules, pc); send(rested ? { ...textCard('Long Rest', pc.name, rules.play.longRest), changes: rested } : textCard('Long Rest', pc.name, NO_LONG_REST)); }}>
                 <MoonIcon /> Long Rest
               </Button>
             </div>

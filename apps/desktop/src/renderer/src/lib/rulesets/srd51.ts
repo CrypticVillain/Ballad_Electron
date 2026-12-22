@@ -1,19 +1,18 @@
 import { SRD_CREDIT } from '@/lib/compendium/credit';
 import * as classes from '@/lib/compendium/classes';
 import * as multiclass from '@/lib/compendium/multiclass';
-import * as encounters from '@/lib/encounterMath';
 import { CONDITION_TEXT, CONDITIONS, proficiencyBonus } from '@/lib/tabletop';
+import { ENCOUNTERS_2014 } from './srd51/encounters';
+import { CONDITION_EFFECTS_2014, EXHAUSTION_2014, PLAY_2014 } from './srd51/rules';
 import type { Ruleset } from './types';
 
 /**
  * srd51.ts — the 2014 rules (SRD 5.1), as Ballad has always played them: a
  * wrapper over lib/compendium (classes.ts, multiclass.ts, srd-classes.json),
- * lib/tabletop.ts's conditions and lib/encounterMath.ts. Nothing here changes
- * how they behave.
- *
- * Encounter difficulty is the SRD 5.2's XP budgets (Low, Moderate, High), as
- * the app has used for every campaign; the 2014 thresholds and multipliers
- * aren't in yet.
+ * lib/tabletop.ts's conditions. The rules of play are srd51/rules.ts (what
+ * conditions do, exhaustion's six levels, rests, combat actions) and
+ * srd51/encounters.ts (the 2014 XP thresholds, Easy to Deadly, and the
+ * multipliers for numbers).
  */
 export const SRD_51: Ruleset = {
   id: 'srd-5.1',
@@ -32,6 +31,8 @@ export const SRD_51: Ruleset = {
   primaryAbility: classes.PRIMARY,
   conditions: CONDITIONS,
   conditionText: CONDITION_TEXT,
+  conditionEffects: CONDITION_EFFECTS_2014,
+  exhaustion: EXHAUSTION_2014,
 
   classOf: classes.classOf,
   featuresAt: classes.featuresAt,
@@ -81,13 +82,6 @@ export const SRD_51: Ruleset = {
     srdBuild: classes.srdBuild,
   },
 
-  encounters: {
-    difficulties: encounters.DIFFICULTIES,
-    ratingLabel: encounters.RATING_LABEL,
-    crXp: encounters.crXp,
-    xpOf: encounters.xpOf,
-    partyBudget: encounters.partyBudget,
-    rate: encounters.rate,
-    buildEncounter: encounters.buildEncounter,
-  },
+  encounters: ENCOUNTERS_2014,
+  play: PLAY_2014,
 };

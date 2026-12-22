@@ -35,7 +35,7 @@ import { CharacterPlate } from './CharacterPlate';
 import { archiveCharacter, CharactersDialog, deleteCharacter } from './Characters';
 import { LevelUpDialog } from './LevelUp';
 import { CombatActions, FeaturesPanel } from './SheetPanels';
-import { checkCard, initiativeCard, pcInitiative } from '@/play/sheet/cards';
+import { checkCard, forPc, initiativeCard, pcInitiative } from '@/play/sheet/cards';
 import { PlayModeBar, PlayModeButton, PlayModeContext, usePlayModeFor } from '@/play/sheet/playMode';
 import { campaignName, campaignOptions, moveCharacter, useCampaigns } from '@/tabletop/members/campaigns';
 import { useCharacterRuleset } from '@/lib/rulesets/hooks';
@@ -146,7 +146,7 @@ function Sheet({ pc, tab }: { pc: PlayerCharacter; tab: SheetTab }) {
                     <span className="@5xl/abilities:hidden">{ABILITY_NAME[ability].slice(0, 3)}</span>
                     <span className="hidden @5xl/abilities:inline">{ABILITY_NAME[ability]}</span>
                   </span>
-                  <RollValue bonus={modifier(pc.abilities[ability])} label={`${ABILITY_NAME[ability]} Check`} big card={(o) => checkCard(pc.name, ability, pc.abilities[ability], o)} />
+                  <RollValue bonus={modifier(pc.abilities[ability])} label={`${ABILITY_NAME[ability]} Check`} big card={(o) => checkCard(pc.name, ability, pc.abilities[ability], forPc(pc, o, rules))} />
                   <NumberInput
                     label={`${ABILITY_NAME[ability]} score`}
                     value={pc.abilities[ability]}
@@ -174,7 +174,7 @@ function Sheet({ pc, tab }: { pc: PlayerCharacter; tab: SheetTab }) {
               <div className="grid grid-cols-2 gap-2">
                 <div className="flex flex-col items-center gap-1 rounded-2xl border py-2.5">
                   <span className="label text-[9px]">Initiative</span>
-                  <RollValue bonus={initiative(pc)} label={`${pc.name || 'Character'} · Initiative`} big card={(o) => initiativeCard(pc.name, pcInitiative(pc), o)} />
+                  <RollValue bonus={initiative(pc)} label={`${pc.name || 'Character'} · Initiative`} big card={(o) => initiativeCard(pc.name, pcInitiative(pc), forPc(pc, o, rules))} />
                 </div>
                 <div className="flex flex-col items-center gap-1 rounded-2xl border py-2.5">
                   <span className="label text-[9px]">Armor Class</span>

@@ -13,6 +13,8 @@ import type { TableEntry } from './model';
 import type { TableRules } from './rules';
 import { useTargets, viewOf } from './targets';
 import { useFrozen } from './history';
+import { addCondition } from '@/tabletop/battlemap/tokens/actions';
+import { usePlayUi } from '../scenes/ui';
 
 /**
  * Play → what a card in the chat lets the table do (Table Settings turns
@@ -71,6 +73,38 @@ export function CardTargets({ card, ctx }: { card: RollCard; ctx: CardContext })
       })}
     </ul>
   );
+}
+
+/**
+ * A mastered weapon's property on its card (2024), where the table can act
+ * on it: Topple knocks Prone each target that failed its save; Vex gives the
+ * roller Advantage on their next attack (the Sheet's next roll).
+ */
+export function MasteryActions({ card, ctx }: { card: RollCard; ctx: CardContext }) {
+  const m = card.mastery;
+  if (!m) return null;
+  const attack = attackRollOf(card);
+  const hit = (card.targets ?? []).some((t) => attack && hitOrMiss(attack, t.ac) !== 'miss');
+  if (m.property === 'Topple') {
+    const failed = (card.targets ?? []).filter((t) => t.save && !t.save.success).map((t) => viewOf(t.tokenId)).filter((v): v is TokenView => Boolean(v) && (ctx.access.gm || canMove(ctx.access, v!)));
+    if (!failed.length) return null;
+    return (
+      <span className="flex flex-wrap gap-1">
+        {failed.map((v) => (
+          <Button key={v.token.id} variant="outline" size="xs" className="h-5 px-1.5 text-[10.5px]" disabled={v.conditions.includes('Prone')} onClick={() => addCondition(v.token, 'Prone')}>
+            {v.conditions.includes('Prone') ? `${v.name} Is Prone` : `Knock ${v.name} Prone`}
+          </Button>
+        ))}
+      </span>
+    );
+  }
+  if (m.property === 'Vex' && (hit || !card.targets?.length) && ctx.entry.accountId === ctx.access.accountId)
+    return (
+      <Button variant="outline" size="xs" className="h-5 self-start px-1.5 text-[10.5px]" onClick={() => usePlayUi.getState().setNextMode('advantage')}>
+        Vex: Advantage On Your Next Attack
+      </Button>
+    );
+  return null;
 }
 
 /** The tokens Apply would put a roll on: the card's targets, else what's targeted or picked on the board now. */
