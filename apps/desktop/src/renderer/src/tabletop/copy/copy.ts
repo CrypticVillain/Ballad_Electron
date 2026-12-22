@@ -1,4 +1,5 @@
 import { classLine } from '@/lib/multiclass';
+import { rulesetOf } from '@/lib/rulesets';
 import { longRest } from '@/lib/tabletop';
 import { refName, remapCards } from '@/writing/boards/edit';
 import { contentOf } from '@/writing/boards/model';
@@ -246,7 +247,8 @@ export function copyCampaign(vault: Vault, sourceId: string, plan: CopyPlan): Co
   }
   for (const pc of pcs) {
     // The copies are the GM's to keep (the party's sheets), not anyone's own character: a player's calendar and sidebars stay theirs.
-    const rested = plan.restParty ? { ...longRest(pc), conditions: [] } : {};
+    // A long rest by the campaign's rules (2024: every hit die back; 2014: half), and no conditions, exhaustion included.
+    const rested = plan.restParty ? { ...longRest(pc), hitDiceUsed: rulesetOf(source).play.hitDiceAfterLongRest(pc), conditions: [], exhaustion: 0 } : {};
     add('pcs', { ...record(pc, ids.get(pc.id)!), worldId, mine: undefined, folder: undefined, schedule: undefined, layouts: undefined, mapFolders: undefined, ...rested });
     count();
   }

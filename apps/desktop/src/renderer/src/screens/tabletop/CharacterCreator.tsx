@@ -12,9 +12,11 @@ import { levelLabel, sameName, useItems, useSpells } from '@/lib/compendium';
 import type { AbilityMethod, CharacterClass, Draft } from '@/lib/compendium/classes';
 import { RulesetField } from '@/components/shared/RulesetField';
 import { DEFAULT_RULESET, RULESETS, type Ruleset, type RulesetId } from '@/lib/rulesets';
+import { findByRuleset } from '@/lib/rulesets/lookup';
 import {
   ALIGNMENTS,
   backgroundById,
+  draftHasStyle,
   featById,
   GAMING_SETS,
   increaseChoices,
@@ -76,7 +78,8 @@ export function CharacterCreator() {
   const steps: Step[] = rules.creation.steps.filter((s) => s !== 'spells' || casts);
   const [step, setStep] = useState<Step>('basics');
   const at = Math.max(0, steps.indexOf(step));
-  const itemNamed = (name: string) => items.find((i) => !i.hidden && sameName(i.name, name));
+  // Gear by the rules' own version of each item (the SRD 5.2's Shield and Longbow under the 2024 rules).
+  const itemNamed = (name: string) => findByRuleset(items, name, rules);
 
   const finish = (skipped: boolean) => {
     const pc = createMyCharacter({ ...rules.creation.buildCharacter(draft, itemNamed), ruleset: rules.id });
@@ -310,6 +313,18 @@ function ClassStep({ draft, set, rules }: StepProps) {
             ))}
           </Row>
           <TraitList traits={Array.from({ length: draft.level }, (_, i) => rules.featuresAt(cls, i + 1, Boolean(cls.subclass && draft.level >= cls.subclass.level)).map((f) => f.trait)).flat()} title={`Features To Level ${draft.level}`} />
+          {rules.creation.abilityBonuses === 'background' && draftHasStyle(draft, cls) && (
+            <Row label="Fighting Style: A Feat">
+              {rules.feats.filter((f) => f.category === 'Fighting Style').map((f) => {
+                const id = (f as Feat2024).id;
+                return (
+                  <Chip key={id} on={originOf(draft).style?.id === id} onClick={() => setOrigin(draft, set, { style: { id: originOf(draft).style?.id === id ? null : id } })}>
+                    {f.name}
+                  </Chip>
+                );
+              })}
+            </Row>
+          )}
         </section>
       )}
     </>
@@ -472,12 +487,27 @@ function Increases({ draft, set }: { draft: Draft; set: StepProps['set'] }) {
   );
 }
 
-/** An Origin feat and its choices: Magic Initiate's spells, Skilled's proficiencies; the rest just are. */
-function FeatPicks({ feat, list, choices, onChange, sources }: { feat: Feat2024; list?: string; choices: FeatChoices; onChange: (c: FeatChoices) => void; sources: readonly string[] }) {
+/**
+ * A feat and its choices: Magic Initiate's spells, Skilled's proficiencies,
+ * the score Grappler (Strength or Dexterity, to 20) or an Epic Boon (any, to
+ * 30) increases; the rest just are. Level Up uses it too.
+ */
+export function FeatPicks({ feat, list, choices, onChange, sources, title = 'Origin Feat', scores }: { feat: Feat2024; list?: string; choices: FeatChoices; onChange: (c: FeatChoices) => void; sources: readonly string[]; title?: string; scores?: Abilities }) {
   const spellList = list ?? choices.list;
+  const raises: { from: Ability[]; max: number } | null = feat.id === 'grappler' ? { from: ['str', 'dex'], max: 20 } : feat.category === 'Epic Boon' ? { from: [...ABILITIES], max: 30 } : null;
   return (
-    <section data-slot="card" aria-label={`Origin feat: ${feat.name}`} className="flex flex-col gap-3 rounded-2xl border px-5 py-4">
-      <TraitList traits={[{ name: list ? `${feat.name} (${list})` : feat.name, text: feat.text }]} title="Origin Feat" />
+    <section data-slot="card" aria-label={`${title}: ${feat.name}`} className="flex flex-col gap-3 rounded-2xl border px-5 py-4">
+      <TraitList traits={[{ name: list ? `${feat.name} (${list})` : feat.name, text: feat.text }]} title={title} />
+      {raises && (
+        <Row label={`Increase One Score By 1 (To ${raises.max})`}>
+          {raises.from.map((a) => (
+            <Chip key={a} on={choices.ability === a} dim={(scores?.[a] ?? 0) >= raises.max} onClick={() => (scores?.[a] ?? 0) < raises.max && onChange({ ability: a })}>
+              {ABILITY_NAME[a]}
+              {scores && <span className="text-muted-foreground"> {scores[a]}</span>}
+            </Chip>
+          ))}
+        </Row>
+      )}
       {feat.id === 'magic-initiate' && (
         <>
           {!list && (

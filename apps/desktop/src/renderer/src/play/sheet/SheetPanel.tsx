@@ -9,10 +9,10 @@ import { sameName, useItems, useSpells } from '@/lib/compendium';
 import { slotChoices } from '@/lib/compendium/multiclass';
 import { useLive } from '@/lib/hooks';
 import { classLine, hitDice, isMulticlass } from '@/lib/multiclass';
-import { ABILITY_NAME, damage, heal, modifier, saveBonus, shortRest, signed, skillBonus, SKILLS, spellAttack, spellSaveDc } from '@/lib/tabletop';
+import { ABILITY_NAME, damage, heal, modifier, saveBonus, signed, skillBonus, SKILLS, spellAttack, spellSaveDc } from '@/lib/tabletop';
 import { canAct, diedOfExhaustion, effectiveSpeed, exhaustionLevel, withExhaustion } from '@/lib/rulesets/conditions';
 import { attackMastery } from '@/lib/rulesets/mastery';
-import { longRestBy, NO_LONG_REST } from '@/lib/rulesets/rest';
+import { longRestBy, NO_LONG_REST, shortRestBy } from '@/lib/rulesets/rest';
 import { findByRuleset } from '@/lib/rulesets/lookup';
 import type { Ability, Monster, PlayerCharacter, World } from '@/lib/model';
 import { cn } from '@/lib/utils';
@@ -330,7 +330,7 @@ function PcSheet({ pc, world, options: picked, send, speaker }: { pc: PlayerChar
                   <HeartIcon /> Spend A d{die} ({max - used}/{max})
                 </Button>
               ))}
-              <Button variant="outline" size="xs" onClick={() => send({ ...textCard('Short Rest', pc.name, rules.play.shortRest), changes: shortRest(pc) })}>
+              <Button variant="outline" size="xs" onClick={() => send({ ...textCard('Short Rest', pc.name, rules.play.shortRest), changes: shortRestBy(rules, pc) })}>
                 <SunIcon /> Short Rest
               </Button>
               <Button variant="outline" size="xs" onClick={() => { const rested = longRestBy(rules, pc); send(rested ? { ...textCard('Long Rest', pc.name, rules.play.longRest), changes: rested } : textCard('Long Rest', pc.name, NO_LONG_REST)); }}>

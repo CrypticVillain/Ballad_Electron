@@ -206,10 +206,10 @@ export const firstLevelHp = (hitDie: number, con: number) => Math.max(1, hitDie 
 /** A level's hit points taken as the average: half the die plus one, plus CON (at least 1). */
 export const averageLevelHp = (hitDie: number, con: number) => Math.max(1, hitDie / 2 + 1 + modifier(con));
 
-/** Ability score improvements: +1 for each pick (pick one twice for +2), none past 20. */
+/** Ability score improvements: +1 for each pick (pick one twice for +2), none past 20 (a score a feature took past 20 stays). */
 export function improve(scores: Abilities, picks: Ability[]): Abilities {
   const next = { ...scores };
-  for (const a of picks) next[a] = Math.min(20, next[a] + 1);
+  for (const a of picks) next[a] = Math.max(next[a], Math.min(20, next[a] + 1));
   return next;
 }
 
