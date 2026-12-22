@@ -23,6 +23,21 @@ export type Feat = Trait & { category?: string; prerequisite?: string; repeatabl
 /** Every feature and trait of a ruleset's classes, subclasses, species and backgrounds, for picking one onto a sheet. */
 export type FeatureEntry = Trait & { source: string; level?: number; group: 'Class' | 'Subclass' | 'Species' | 'Background' | 'Feat' };
 
+/**
+ * One of a warlock's Eldritch Invocation options (lib/rulesets/warlock.ts).
+ * `level`: the warlock level it needs; `requires`: a feature they must have
+ * (another invocation, or a 2014 Pact Boon: "Pact of the Blade"); `cantrip`:
+ * a cantrip they must know ('damage': a warlock cantrip that deals damage,
+ * 'attack': one that deals it with an attack roll, else a name: "Eldritch
+ * Blast"), and which the invocation improves; `spell`: a spell it casts
+ * without a slot (`uses` times per long rest, else at will); `learns`: a
+ * spell it adds to their list (cast with a slot, once per long rest).
+ */
+export type Invocation = Trait & { level: number; requires?: string; cantrip?: string; repeatable?: boolean; spell?: string; uses?: number; learns?: string };
+
+/** A 2014 warlock's Pact Boon (level 3): its words, a spell it adds to their list, cantrips from any class's list it gives. */
+export type PactBoon = Trait & { learns?: string; cantrips?: number };
+
 /** How a class casts: full, half and third casters share slots; Pact Magic is its own; or not at all. */
 export type CasterKind = 'full' | 'half' | 'third' | 'pact' | null;
 
@@ -216,6 +231,10 @@ export interface Ruleset {
   readonly feats: readonly Feat[];
   /** 'features': every feature and trait, for Add Feature. */
   readonly features: readonly FeatureEntry[];
+  /** 'classes': a warlock's Eldritch Invocation options. */
+  readonly invocations: readonly Invocation[];
+  /** 'classes': the Pact Boons a warlock picks at level 3 (2014); none in 2024, where they're invocations. */
+  readonly pactBoons: readonly PactBoon[];
   /** The ability each class leans on most (the creator's hints). */
   readonly primaryAbility: Readonly<Record<string, Ability>>;
   /** 'conditions': their names, in order, and what each does in short. */

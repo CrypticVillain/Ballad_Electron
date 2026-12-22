@@ -11,12 +11,15 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Textarea } from '@/components/ui/textarea';
 import { updateRecord } from '@/lib/actions';
 import { mergeFeatures, type Trait } from '@/lib/compendium/classes';
+import { sameName, useSpells } from '@/lib/compendium';
+import { arcanumGained, arcanumLevel, heldInvocations, invocationFeature, invocationsKnown, PACT_BOON_SOURCE, pactBoonFeature } from '@/lib/rulesets/warlock';
 import { useCharacterRuleset } from '@/lib/rulesets/hooks';
 import { classesOf, classLine, isMulticlass } from '@/lib/multiclass';
 import { ABILITY_NAME, actionKind, averageLevelHp, improve, modifier, signed, usesFromText } from '@/lib/tabletop';
 import { ABILITIES, newId, type Ability, type ClassEntry, type Feature, type PlayerCharacter } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { SpellPicker } from './CharacterCreator';
+import { ArcanumStep, InvocationStep, PactBoonStep, useCantripFacts, type InvocationPick } from './LevelUpWarlock';
 
 /**
  * LevelUpDialog — leveling up a step at a time: hit points (roll the hit die
@@ -31,9 +34,15 @@ import { SpellPicker } from './CharacterCreator';
  * multiclassing rules apply to (lib/compendium/multiclass.ts): its
  * prerequisites (a table can ignore them), its few proficiencies, its 1st-level
  * features. Subclasses, improvements and spells go by the level in that class.
+ *
+ * Everything follows the character's ruleset (lib/rulesets): its classes'
+ * tables, its subclass level, its Ability Score Improvement levels and (2024)
+ * the Epic Boon at 19, with feats picked from its feats (or named by hand). A
+ * warlock picks Eldritch Invocations (and may swap one), a 2014 Pact Boon at
+ * 3 and a Mystic Arcanum at 11, 13, 15 and 17 (LevelUpWarlock.tsx).
  */
-type Step = 'class' | 'hp' | 'subclass' | 'proficiencies' | 'features' | 'asi' | 'spells' | 'review';
-const STEP_LABEL: Record<Step, string> = { class: 'Class', hp: 'Hit Points', subclass: 'Subclass', proficiencies: 'Proficiencies', features: 'Features', asi: 'Ability Scores', spells: 'Spells', review: 'Review' };
+type Step = 'class' | 'hp' | 'subclass' | 'proficiencies' | 'features' | 'pact' | 'invocations' | 'arcanum' | 'asi' | 'spells' | 'review';
+const STEP_LABEL: Record<Step, string> = { class: 'Class', hp: 'Hit Points', subclass: 'Subclass', proficiencies: 'Proficiencies', features: 'Features', pact: 'Pact Boon', invocations: 'Invocations', arcanum: 'Mystic Arcanum', asi: 'Ability Scores', spells: 'Spells', review: 'Review' };
 const ASI_LEVELS = [4, 8, 12, 16, 19];
 
 /** The level goes in a class they have, one of the SRD's they take up, or another class they name. */
@@ -67,8 +76,12 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
   const gained = settled.gained;
   const [skip, setSkip] = useState<string[]>([]);
   const [custom, setCustom] = useState<Trait>({ name: '', text: '' });
-  const asi = cls ? Boolean(row?.asi) : ASI_LEVELS.includes(classLevel);
-  const [asiMode, setAsiMode] = useState<'two' | 'one' | 'feat'>('two');
+  // 2024: level 19 is an Epic Boon, a feat (no scores in its place).
+  const epic = Boolean((row?.extra as { epic_boon?: number } | undefined)?.epic_boon) && !row?.asi;
+  const asi = cls ? Boolean(row?.asi) || epic : ASI_LEVELS.includes(classLevel);
+  const [asiModeState, setAsiMode] = useState<'two' | 'one' | 'feat'>('two');
+  const asiMode = epic ? 'feat' : asiModeState;
+  const feats = rules.feats.filter((f) => (epic ? f.category === 'Epic Boon' : !f.category || f.category === 'General'));
   const [picks, setPicks] = useState<Ability[]>([]);
   const [feat, setFeat] = useState<Trait>({ name: '', text: '' });
   const scores = asi && asiMode !== 'feat' ? improve(pc.abilities, asiMode === 'one' ? picks.slice(0, 1).flatMap((a) => [a, a]) : picks.slice(0, 2)) : pc.abilities;
@@ -77,6 +90,23 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
   const newCantrips = Math.max(0, after.cantrips - before.cantrips);
   const newSpells = after.prepared ? Math.max(0, after.spells - before.spells) : Math.max(0, after.spells - before.spells);
   const [spells, setSpells] = useState<{ name: string; level: number }[]>([]);
+  // A warlock's choices: a Pact Boon (2014, level 3), invocations (and one swapped), a Mystic Arcanum.
+  const warlock = cls?.id === 'warlock';
+  const arcanum = warlock ? arcanumGained(classLevel) : null;
+  const getsBoon = warlock && classLevel === 3 && rules.pactBoons.length > 0 && !(pc.traits ?? []).some((f) => f.source === PACT_BOON_SOURCE);
+  const held = heldInvocations(pc.traits);
+  const known = warlock ? invocationsKnown(rules, classLevel) : 0;
+  const [invPicks, setInvPicks] = useState<InvocationPick[]>([]);
+  const [replacing, setReplacing] = useState<string | null>(null);
+  const needInvocations = Math.max(0, known - (held.length - (replacing ? 1 : 0)));
+  const [boon, setBoon] = useState<string | null>(null);
+  const [tome, setTome] = useState<{ name: string; level: number }[]>([]);
+  const [arcanumSpell, setArcanumSpell] = useState<string | null>(null);
+  const boonPick = getsBoon ? rules.pactBoons.find((b) => b.name === boon) : undefined;
+  const have = [...(pc.traits ?? []).filter((f) => f.id !== replacing).map((f) => f.name), ...invPicks.map((p) => p.name), ...(boonPick ? [boonPick.name] : [])];
+  const cantripFacts = useCantripFacts(pc, [...spells, ...tome], rules.sources);
+  const allSpells = useSpells();
+  const spellLevel = (name: string) => allSpells.find((s) => sameName(s.name, name))?.level ?? 1;
   const casts = Boolean(cls?.spellcasting && (after.maxLevel > 0 || after.cantrips > 0));
   // A new class's proficiencies: the few it gives to someone joining it, and a skill to pick (a bard's, ranger's or rogue's).
   const gives = joined ? rules.multiclass.multiclassProficiencies(joined) : { proficiencies: [], skills: [] };
@@ -100,11 +130,15 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
     ...(getsSubclass ? (['subclass'] as Step[]) : []),
     ...(joined && (gives.proficiencies.length || skillChoices.length) ? (['proficiencies'] as Step[]) : []),
     'features',
+    ...(getsBoon ? (['pact'] as Step[]) : []),
+    ...(known > 0 ? (['invocations'] as Step[]) : []),
+    ...(arcanum ? (['arcanum'] as Step[]) : []),
     ...(asi ? (['asi'] as Step[]) : []),
     ...(casts ? (['spells'] as Step[]) : []),
     'review',
   ];
   const [step, setStep] = useState<Step>(choosing ? 'class' : 'hp');
+  const label = (s: Step) => (s === 'asi' && epic ? 'Epic Boon' : STEP_LABEL[s]);
   const at = steps.indexOf(step);
   const conChange = modifier(scores.con) - modifier(pc.abilities.con);
   const hpGain = Math.max(1, hp.value) + conChange * level;
@@ -124,6 +158,11 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
     setPicks([]);
     setSpells([]);
     setSkill(null);
+    setInvPicks([]);
+    setReplacing(null);
+    setBoon(null);
+    setTome([]);
+    setArcanumSpell(null);
   };
   const addAnother = () => {
     setChoosing(true);
@@ -131,14 +170,23 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
   };
 
   const apply = () => {
-    const kept = gained.filter((g) => !skip.includes(g.trait.name));
+    // The 2014 Pact Boon's own feature gives way to the boon picked.
+    const kept = gained.filter((g) => !skip.includes(g.trait.name) && !(boonPick && g.trait.name === 'Pact Boon'));
+    const invocations = invPicks.map((p) => ({ inv: rules.invocations.find((i) => i.name === p.name)!, choice: p.choice })).filter((p) => p.inv);
     const added: Feature[] = [
-      ...kept.map(({ trait, source }) => rules.toFeature(trait, source, cls, classLevel, scores)),
+      ...kept.map(({ trait, source }) => {
+        const f = rules.toFeature(trait, source, cls, classLevel, scores);
+        return arcanumSpell && arcanumLevel(f.name) === arcanum ? { ...f, spell: arcanumSpell } : f;
+      }),
+      ...(boonPick ? [pactBoonFeature(boonPick)] : []),
+      ...invocations.map(({ inv, choice }) => invocationFeature(inv, choice)),
       ...(!cls && custom.name.trim() ? [{ id: newId(), name: custom.name.trim(), source: single ? 'Class' : entry.className || 'Class', text: custom.text, uses: usesFromText(custom.text), action: actionKind(custom.text) } as Feature] : []),
       ...(asi && asiMode === 'feat' && feat.name.trim() ? [{ id: newId(), name: feat.name.trim(), source: 'Feat', text: feat.text, uses: usesFromText(feat.text), action: actionKind(feat.text) } as Feature] : []),
     ];
-    const traits = (pc.traits ?? []).filter((f) => !settled.replaced.includes(f.id));
-    const learned = spells.map((s) => ({ ...s, prepared: true, className: entry.className }));
+    const traits = (pc.traits ?? []).filter((f) => !settled.replaced.includes(f.id) && f.id !== replacing);
+    // Spells a boon or invocation adds to their list (Find Familiar, Compulsion), and a Pact of the Tome's cantrips.
+    const granted = [boonPick?.learns, ...invocations.map((p) => p.inv.learns)].filter((n): n is string => Boolean(n)).map((name) => ({ name, level: spellLevel(name) }));
+    const learned = [...spells, ...tome, ...granted].map((s) => ({ ...s, prepared: true, className: entry.className }));
     const known = (s: { name: string }) => pc.spells.some((p) => p.name.toLowerCase() === s.name.toLowerCase() && (single || (p.className ?? classes[0]!.className) === entry.className));
     // Taking up a second class: the spells they have are the first one's (so each is cast with its own ability).
     const theirs = !multi && joining && (rules.multiclass.castingAbility(classes[0]!) || pc.spellcasting) ? pc.spells.map((s) => (s.className ? s : { ...s, className: classes[0]!.className })) : pc.spells;
@@ -208,7 +256,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
             {steps.map((s, i) => (
               <button key={s} type="button" aria-current={s === step ? 'step' : undefined} onClick={() => setStep(s)} className={cn('flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] text-muted-foreground', s === step && 'border-primary text-foreground', i < at && 'text-foreground')}>
                 <span className={cn('flex size-4 items-center justify-center rounded-full font-mono text-[9px]', i < at ? 'bg-primary text-primary-foreground' : 'border')}>{i < at ? <CheckIcon className="size-2.5" strokeWidth={3} /> : i + 1}</span>
-                {STEP_LABEL[s]}
+                {label(s)}
               </button>
             ))}
           </nav>
@@ -387,23 +435,42 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
             </div>
           )}
 
+          {step === 'pact' && <PactBoonStep boons={rules.pactBoons} pick={boon} onPick={setBoon} cantrips={tome} onCantrips={setTome} sources={rules.sources} />}
+
+          {step === 'invocations' && (
+            <InvocationStep rules={rules} level={classLevel} held={held} have={have} need={needInvocations} cantrips={cantripFacts} picks={invPicks} onPicks={setInvPicks} replacing={replacing} onReplacing={setReplacing} />
+          )}
+
+          {step === 'arcanum' && arcanum && <ArcanumStep level={arcanum} pick={arcanumSpell} onPick={setArcanumSpell} sources={rules.sources} />}
+
           {step === 'asi' && (
             <div className="flex flex-col gap-4">
-              <p className="text-[14px] text-muted-foreground">An ability score improvement: +2 to one score or +1 to two (none past 20), or a feat in its place.</p>
-              <div className="grid grid-cols-3 gap-2">
-                <Option on={asiMode === 'two'} onClick={() => setAsiMode('two')} title="+1 And +1">
-                  Two scores, one each
-                </Option>
-                <Option on={asiMode === 'one'} onClick={() => setAsiMode('one')} title="+2">
-                  One score, twice
-                </Option>
-                <Option on={asiMode === 'feat'} onClick={() => setAsiMode('feat')} title="A Feat">
-                  Instead of scores
-                </Option>
-              </div>
+              <p className="text-[14px] text-muted-foreground">{epic ? 'An Epic Boon: a feat of that kind, or another feat you qualify for.' : 'An ability score improvement: +2 to one score or +1 to two (none past 20), or a feat in its place.'}</p>
+              {!epic && (
+                <div className="grid grid-cols-3 gap-2">
+                  <Option on={asiMode === 'two'} onClick={() => setAsiMode('two')} title="+1 And +1">
+                    Two scores, one each
+                  </Option>
+                  <Option on={asiMode === 'one'} onClick={() => setAsiMode('one')} title="+2">
+                    One score, twice
+                  </Option>
+                  <Option on={asiMode === 'feat'} onClick={() => setAsiMode('feat')} title="A Feat">
+                    Instead of scores
+                  </Option>
+                </div>
+              )}
               {asiMode === 'feat' ? (
                 <>
-                  <input aria-label="Feat" value={feat.name} placeholder="Feat name (Grappler, Alert…)" onChange={(e) => setFeat({ ...feat, name: e.target.value })} className="rounded-lg border px-3 py-2 text-[14px] outline-none focus:border-primary" />
+                  {feats.length > 0 && (
+                    <div role="group" aria-label="Feats" className="flex flex-wrap gap-1.5">
+                      {feats.map((f) => (
+                        <Pick key={f.name} on={feat.name === f.name} onClick={() => setFeat(feat.name === f.name ? { name: '', text: '' } : { name: f.name, text: f.text })}>
+                          {f.name}
+                        </Pick>
+                      ))}
+                    </div>
+                  )}
+                  <input aria-label="Feat" value={feat.name} placeholder="Or name a feat (Grappler, Alert…)" onChange={(e) => setFeat({ ...feat, name: e.target.value })} className="rounded-lg border px-3 py-2 text-[14px] outline-none focus:border-primary" />
                   <Textarea aria-label="What the feat does" rows={4} value={feat.text} placeholder="What it does (and any score it raises: change that on the sheet)." onChange={(e) => setFeat({ ...feat, text: e.target.value })} className={cn(AREA, 'text-[13.5px]')} />
                 </>
               ) : (
@@ -467,7 +534,10 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
               {!single && <Line label="Classes">{classLine({ ...pc, ...rules.multiclass.changeClasses(pc, next, false) })}</Line>}
               {getsSubclass && subclass.name && <Line label="Subclass">{subclass.name}</Line>}
               {joined && <Line label="Proficiencies">{[addedProficiencies, skill].filter(Boolean).join(', ') || 'None new'}</Line>}
-              {asi && <Line label={asiMode === 'feat' ? 'Feat' : 'Scores'}>{asiMode === 'feat' ? feat.name || 'Not named yet' : ABILITIES.filter((a) => scores[a] !== pc.abilities[a]).map((a) => `${ABILITY_NAME[a]} ${pc.abilities[a]} → ${scores[a]}`).join(', ') || 'None picked yet'}</Line>}
+              {boonPick && <Line label="Pact Boon">{boonPick.name}</Line>}
+              {known > 0 && (invPicks.length > 0 || replacing) && <Line label="Invocations">{[...invPicks.map((p) => `${p.name}${p.choice ? ` (${p.choice})` : ''}`), ...(replacing ? [`in place of ${held.find((h) => h.id === replacing)?.name}`] : [])].join(', ')}</Line>}
+              {arcanum && <Line label="Mystic Arcanum">{arcanumSpell ?? 'None picked yet'}</Line>}
+              {asi && <Line label={asiMode === 'feat' ? (epic ? 'Epic Boon' : 'Feat') : 'Scores'}>{asiMode === 'feat' ? feat.name || 'Not named yet' : ABILITIES.filter((a) => scores[a] !== pc.abilities[a]).map((a) => `${ABILITY_NAME[a]} ${pc.abilities[a]} → ${scores[a]}`).join(', ') || 'None picked yet'}</Line>}
               <Line label="New Features">{[...gained.filter((g) => !skip.includes(g.trait.name)).map((g) => g.trait.name), ...(custom.name ? [custom.name] : [])].join(', ') || 'None'}</Line>
               {casts && <Line label="New Spells">{spells.map((s) => s.name).join(', ') || 'None'}</Line>}
             </div>
@@ -485,7 +555,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
             </Button>
           ) : (
             <Button disabled={!ready} onClick={() => setStep(steps[at + 1]!)}>
-              Next: {STEP_LABEL[steps[at + 1]!]} <ArrowRightIcon />
+              Next: {label(steps[at + 1]!)} <ArrowRightIcon />
             </Button>
           )}
         </footer>

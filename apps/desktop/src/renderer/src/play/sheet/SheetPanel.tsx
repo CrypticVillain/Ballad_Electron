@@ -22,7 +22,7 @@ import { postCard, putInitiative, type Speaker } from '../table/actions';
 import { checkConcentration, endConcentration, startConcentration } from '../table/apply';
 import { useTableRules } from '../table/rules';
 import { usePlayUi } from '../scenes/ui';
-import { attackCard, damageCard, extraAttackCard, hitCard, spellInfoCard, weaponCard, checkCard, deathSaveCard, featureCard, hitDieCard, initiativeCard, itemCard, monsterActionCard, monsterSaveCard, pcInitiative, saveCard, skillCard, spellCard, textCard, type Sent, type SheetOptions } from './cards';
+import { attackCard, damageCard, extraAttackCard, hitCard, spellInfoCard, weaponCard, checkCard, deathSaveCard, featureCard, hitDieCard, initiativeCard, itemCard, monsterActionCard, monsterSaveCard, pcInitiative, saveCard, skillCard, spellCard, textCard, type Sent, type SheetOptions, featureSpellCard } from './cards';
 import { splitDamage, type RollMode } from './rolls';
 import { useCharacterRuleset } from '@/lib/rulesets/hooks';
 
@@ -372,6 +372,15 @@ function PcSheet({ pc, world, options: picked, send, speaker }: { pc: PlayerChar
               )}
             </div>
           )}
+          {(pc.traits ?? []).some((f) => f.spell) && (
+            <Group title="Without A Slot">
+              {(pc.traits ?? [])
+                .filter((f) => f.spell)
+                .map((f) => (
+                  <FeatureSpellRow key={f.id} pc={pc} f={f} info={spellInfo(f.spell!)} options={options} send={send} />
+                ))}
+            </Group>
+          )}
           {byLevel.length ? (
             byLevel.map(([level, list]) => (
               <Group key={level} title={level === 0 ? 'Cantrips' : `Level ${level}`}>
@@ -446,11 +455,26 @@ function SpellRow({ pc, spell, info, options, send }: { pc: PlayerCharacter; spe
   );
 }
 
-function FeatureRow({ pc, f, options, send }: { pc: PlayerCharacter; f: NonNullable<PlayerCharacter['traits']>[number]; options: SheetOptions; send: (s: Sent) => void }) {
+/** A spell a feature casts without a slot (Mystic Arcanum, an invocation): cast it, spending a use if it has them. */
+function FeatureSpellRow({ pc, f, info, options, send }: { pc: PlayerCharacter; f: NonNullable<PlayerCharacter['traits']>[number]; info: ReturnType<ReturnType<typeof useSpells>['find']>; options: SheetOptions; send: (s: Sent) => void }) {
+  const rules = useCharacterRuleset(pc);
   const left = f.uses ? f.uses.max - f.uses.used : null;
   return (
-    <Row name={f.name || 'Feature'} meta={[f.source, left !== null ? `${left}/${f.uses!.max} uses` : '', f.roll].filter(Boolean).join(' · ')}>
-      {(f.roll || f.uses) && <RollButton label={`Use ${f.name}`} text={f.roll ? 'Roll' : 'Use'} disabled={left !== null && left <= 0} onClick={() => send(featureCard(pc, f, true, options))} />}
+    <Row name={f.spell!} meta={[f.name, left !== null ? `${left}/${f.uses!.max} uses` : 'At will'].join(' · ')}>
+      <RollButton label={`Cast ${f.spell} (${f.name})`} text="Cast" disabled={left !== null && left <= 0} onClick={() => send(featureSpellCard(pc, f, info, options, undefined, rules))} />
+    </Row>
+  );
+}
+
+function FeatureRow({ pc, f, options, send }: { pc: PlayerCharacter; f: NonNullable<PlayerCharacter['traits']>[number]; options: SheetOptions; send: (s: Sent) => void }) {
+  const left = f.uses ? f.uses.max - f.uses.used : null;
+  const rules = useCharacterRuleset(pc);
+  const spells = useSpells();
+  // One that casts a spell (Mystic Arcanum) casts it; the rest roll or tick a use.
+  const use = () => send(f.spell ? featureSpellCard(pc, f, spells.find((s) => !s.hidden && sameName(s.name, f.spell!)), options, undefined, rules) : featureCard(pc, f, true, options));
+  return (
+    <Row name={f.name || 'Feature'} meta={[f.source, f.spell, left !== null ? `${left}/${f.uses!.max} uses` : '', f.roll].filter(Boolean).join(' · ')}>
+      {(f.roll || f.uses || f.spell) && <RollButton label={`Use ${f.name}`} text={f.spell ? 'Cast' : f.roll ? 'Roll' : 'Use'} disabled={left !== null && left <= 0} onClick={use} />}
       <SendButton label={`Send ${f.name} to the chat`} onClick={() => send(featureCard(pc, f, false, options))} />
     </Row>
   );
