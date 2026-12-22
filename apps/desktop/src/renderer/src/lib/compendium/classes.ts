@@ -1,8 +1,10 @@
 /**
  * classes.ts — the SRD 5.1's species, classes (every level's features, spell
  * slots and class counts) and background (srd-classes.json, made by
- * scripts/srd-classes.mjs), for the character creator and leveling up; and
- * how a character is built from the creator's picks.
+ * scripts/srd-classes.mjs, with scripts/srd-classes-fixes.mjs's corrections
+ * by the SRD 5.1's own tables), for the character creator and leveling up;
+ * and how a character is built from the creator's picks. Tests, level by
+ * level: lib/rulesets/srd51/classes.test.ts.
  *
  * The SRD has one background (Acolyte) and one subclass per class; the
  * creator adds a few backgrounds of its own (their two skills only) and a
@@ -98,8 +100,16 @@ export function mechanics(name: string, text: string, cls: CharacterClass | unde
   if (is('Indomitable')) return { uses: uses(extra.indomitable_uses || 1, 'long'), action: 'passive' };
   if (is('Bardic Inspiration')) return { uses: uses(Math.max(1, mod('cha')), level >= 5 ? 'short' : 'long'), roll: `1d${extra.bardic_inspiration_die || 6}`, action: 'bonus' };
   if (is('Channel Divinity')) return { uses: uses(extra.channel_divinity_charges || 1, 'short'), action: 'action' };
-  if (is('Wild Shape')) return { uses: uses(2, 'short'), action: 'action' };
+  // Twice a short rest; as often as they like from Archdruid (a druid's 20th level).
+  if (is('Wild Shape')) return { uses: cls?.id === 'druid' && level >= 20 ? null : uses(2, 'short'), action: 'action' };
   if (is('Ki')) return { uses: uses(extra.ki_points || level, 'short'), action: 'passive' };
+  if (is('Song of Rest')) return { uses: null, roll: `1d${extra.song_of_rest_die || 6}`, action: 'passive' };
+  if (name === 'Divine Smite') return { uses: null, roll: '2d8', action: 'passive' };
+  if (name === 'Improved Divine Smite') return { uses: null, roll: '1d8', action: 'passive' };
+  if (name === 'Cleansing Touch') return { uses: uses(Math.max(1, mod('cha')), 'long'), action: 'action' };
+  if (name === 'Holy Nimbus') return { uses: uses(1, 'long'), action: 'action' };
+  // Two signature spells, each cast once a short rest without a slot.
+  if (name === 'Signature Spell') return { uses: uses(2, 'short'), action: 'passive' };
   if (is('Martial Arts')) return { uses: null, roll: `1d${extra.martial_arts?.dice_value ?? 4}${signedMod(mod('dex'))}`, action: 'bonus' };
   if (is('Sneak Attack')) return { uses: null, roll: `${extra.sneak_attack?.dice_count ?? 1}d6`, action: 'passive' };
   if (is('Lay on Hands')) return { uses: uses(5 * level, 'long'), action: 'action' };
@@ -129,10 +139,11 @@ export function featuresAt(cls: CharacterClass, level: number, withSubclass: boo
 
 /**
  * A feature's name without what grows ("Action Surge (2 uses)", "Bardic
- * Inspiration (d8)", "Extra Attack (2)" → the bare name). Others keep theirs:
- * Mystic Arcanum (6th level) and (7th level) are two features.
+ * Inspiration (d8)", "Extra Attack (2)", "Brutal Critical (2 dice)", "Favored
+ * Enemy (2 types)" → the bare name). Others keep theirs: Mystic Arcanum (6th
+ * level) and (7th level) are two features.
  */
-export const baseName = (name: string) => name.replace(/ \((d\d+|\d+|\d+ uses?|\d+\/rest|CR [^)]*)\)$/, '');
+export const baseName = (name: string) => name.replace(/ \((d\d+|\d+|\d+ (uses?|dice|die|types?|enemies|terrain types?)|\d+\/rest|CR [^)]*)\)$/, '');
 
 /**
  * Adds features to a list; one that grows an earlier one ("Bardic Inspiration
@@ -163,13 +174,18 @@ export function featureOwner(classes: ClassEntry[], f: { name: string; source: s
   return owner ? { cls: classOf(owner), level: owner.level } : { cls: undefined, level: total };
 }
 
+/** Counted features a class's last levels make unlimited (Primal Champion's Rage, Archdruid's Wild Shape). */
+const UNLIMITED = ['Rage', 'Wild Shape'];
+
 /** Brings counted features (Rage's uses, Sneak Attack's dice…) up to the character's new levels; other features are left as they are. */
 export function refreshFeatures(traits: Feature[], classes: ClassEntry[], scores: Abilities): Feature[] {
   return traits.map((f) => {
     const { cls, level } = featureOwner(classes, f);
     const next = mechanics(f.name, f.text, cls, level, scores);
-    if (!next.uses && !next.roll) return f;
-    return { ...f, roll: next.roll ?? f.roll, uses: next.uses ? { ...next.uses, used: Math.min(f.uses?.used ?? 0, next.uses.max) } : f.uses };
+    // Rage at a barbarian's 20th level and Wild Shape at a druid's stop being counted.
+    const unlimited = Boolean(cls && !next.uses && f.uses && UNLIMITED.some((n) => f.name === n || f.name.startsWith(`${n} (`)));
+    if (!next.uses && !next.roll && !unlimited) return f;
+    return { ...f, roll: next.roll ?? f.roll, uses: next.uses ? { ...next.uses, used: Math.min(f.uses?.used ?? 0, next.uses.max) } : unlimited ? null : f.uses };
   });
 }
 
@@ -198,6 +214,9 @@ export function pactAt(cls: CharacterClass | undefined, level: number, used = 0)
   return at < 0 ? undefined : { level: at + 1, max: row[at]!, used: Math.min(used, row[at]!) };
 }
 
+/** The classes that prepare their spells each day (a wizard from a spellbook). */
+const PREPARES = ['cleric', 'druid', 'paladin', 'wizard'];
+
 /**
  * How many spells a caster picks at a level: cantrips known, spells known (or
  * prepared, or a wizard's spellbook), and the highest spell level they can cast.
@@ -207,12 +226,12 @@ export function spellCounts(cls: CharacterClass | undefined, level: number, scor
   if (!cls?.spellcasting || !row?.slots) return { cantrips: 0, spells: 0, maxLevel: 0, prepared: false };
   const maxLevel = row.slots.reduce((m, n, i) => (n > 0 ? i + 1 : m), 0);
   const mod = modifier(scores[cls.spellcasting]);
+  // Clerics, druids, paladins and wizards prepare theirs; the rest know a number from their table (a ranger's 0 at 1st level).
+  const prepared = PREPARES.includes(cls.id);
   let spells = row.spellsKnown;
-  let prepared = false;
-  if (!spells) {
-    prepared = true;
+  if (prepared) {
     if (cls.id === 'wizard') spells = 6 + 2 * (level - 1);
-    else if (cls.id === 'paladin' || cls.id === 'ranger') spells = level >= 2 ? Math.max(1, mod + Math.floor(level / 2)) : 0;
+    else if (cls.id === 'paladin') spells = level >= 2 ? Math.max(1, mod + Math.floor(level / 2)) : 0;
     else spells = Math.max(1, mod + level);
   }
   return { cantrips: row.cantrips, spells: maxLevel ? spells : 0, maxLevel, prepared };

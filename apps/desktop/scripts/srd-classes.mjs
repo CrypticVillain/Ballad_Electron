@@ -3,6 +3,7 @@
 // node scripts/srd-classes.mjs <5e-database/src/2014/en> src/renderer/src/lib/compendium
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fixClasses } from './srd-classes-fixes.mjs';
 
 const [src, out] = process.argv.slice(2);
 const load = (f) => JSON.parse(readFileSync(join(src, `5e-SRD-${f}.json`), 'utf8'));
@@ -95,6 +96,9 @@ const outBackgrounds = backgrounds.map((b) => ({
   gold: b.starting_gold?.quantity ?? 0,
   feature: b.feature ? { name: b.feature.name, text: text(b.feature.desc) } : null,
 }));
+
+// What the data has wrong by the SRD 5.1's class tables (srd-classes-fixes.mjs).
+fixClasses(outClasses);
 
 writeFileSync(join(out, 'srd-classes.json'), JSON.stringify({ species: outSpecies, classes: outClasses, backgrounds: outBackgrounds }));
 console.log('species', outSpecies.length, 'classes', outClasses.length, 'backgrounds', outBackgrounds.length);
