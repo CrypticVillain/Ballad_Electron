@@ -2,7 +2,7 @@ import { mergeFeatures, type CharacterClass, type Trait } from '@/lib/compendium
 import { classesOf, isMulticlass, withClasses } from '@/lib/multiclass';
 import { newId, type Ability, type ClassEntry, type Feature, type ItemInfo, type PlayerCharacter } from '@/lib/model';
 import { actionKind, averageLevelHp, improve, modifier, usesFromText } from '@/lib/tabletop';
-import { applyOrder, expertiseAt, masteryOptions, ordersOf, withExpertise, withMasteries, type OrderId } from './building';
+import { applyOrder, expertiseAt, languagesAt, masteryOptions, ordersOf, withExpertise, withLanguages, withMasteries, type OrderId } from './building';
 import { masteryCount } from './mastery';
 import { featureHp, sheetArmorClass, withFeatureIncreases } from './sheet';
 import { featAllowed, featById, FEATS_2024, originLevelUp, takeFeat, type Feat2024, type FeatChoices } from './srd52/origins';
@@ -24,8 +24,10 @@ import { arcanumGained, arcanumLevel, invocationFeature, invocationsKnown, PACT_
  * feature takes past 20 (Primal Champion) stay, and Armor Class follows the
  * scores and features (Unarmored Defense): by the change they make, so an
  * Armor Class set by hand keeps its difference. The class's picks
- * (building.ts): Expertise, new weapons to master when the count rises, a
- * 2024 Divine or Primal Order; each can be left for the sheet.
+ * (building.ts): Expertise, languages (2024 Deft Explorer, 2014 Favored
+ * Enemy), new weapons to master when the count rises, a 2024 Divine or
+ * Primal Order; each can be left for the sheet. The level's new spells
+ * (newSpellCounts) are counted the same way here and in the creator.
  */
 
 /** Ability score improvement levels for a class of the table's own. */
@@ -60,11 +62,25 @@ export type LevelChoices = {
   instrument?: string;
   /** Expertise picked (skills, or "Thieves' Tools" where allowed), for the level's Expertise feature. */
   expertise?: string[];
+  /** Languages learned, for the level's languages (2024 Deft Explorer, 2014 Favored Enemy). */
+  languages?: string[];
   /** 2024: weapons to master, for the Weapon Mastery count's rise. */
   masteries?: string[];
   /** 2024: a Divine or Primal Order, for the feature gained. */
   order?: OrderId | null;
 };
+
+/**
+ * The spells a level brings to pick: new cantrips, and new spells known (or
+ * prepared, or for a wizard's spellbook) up to the highest level the class's
+ * table gives at its new level. `scores`: after the level's improvement (a
+ * 2014 cleric prepares more with more Wisdom).
+ */
+export function newSpellCounts(rules: Ruleset, cls: CharacterClass | undefined, fromLevel: number, toLevel: number, before: PlayerCharacter['abilities'], after: PlayerCharacter['abilities']) {
+  const was = rules.spellCounts(cls, fromLevel, before);
+  const now = rules.spellCounts(cls, toLevel, after);
+  return { cantrips: Math.max(0, now.cantrips - was.cantrips), spells: Math.max(0, now.spells - was.spells), maxLevel: now.maxLevel, prepared: now.prepared, total: now };
+}
 
 /** Everything that follows from where the level goes (and whether the subclass taken is the SRD's). */
 export function levelPlan(rules: Ruleset, pc: PlayerCharacter, target: LevelTarget, subclassSrd = true) {
@@ -117,6 +133,7 @@ export function levelPlan(rules: Ruleset, pc: PlayerCharacter, target: LevelTarg
     invocationsKnown: warlock ? invocationsKnown(rules, classLevel) : 0,
     getsBoon: warlock && classLevel === 3 && rules.pactBoons.length > 0 && !(pc.traits ?? []).some((f) => f.source === PACT_BOON_SOURCE),
     expertise: expertiseAt(rules, cls, classLevel),
+    languages: languagesAt(rules, cls, classLevel),
     masteries,
     newMasteries: masteries.after > masteries.before ? Math.max(0, masteries.after - (pc.masteries ?? []).length) : 0,
     orders,
@@ -249,6 +266,7 @@ export function levelUp(
   if (taking.length) sheet = { ...sheet, traits: rules.refreshFeatures(sheet.traits ?? [], next, sheet.abilities) };
   // The class's picks: Expertise, weapons mastered, an order (each only if picked).
   if (choices.expertise?.length) sheet = { ...sheet, expertise: withExpertise(sheet, plan.expertise, choices.expertise) };
+  if (choices.languages?.length) sheet = { ...sheet, proficiencies: withLanguages(sheet.proficiencies, plan.languages, choices.languages) };
   if (choices.masteries?.length) sheet = { ...sheet, masteries: withMasteries(rules, sheet.masteries, choices.masteries.filter((w) => masteryOptions(rules, sheet).includes(w)), plan.masteries.after) };
   const order = choices.order ? plan.orders.find((o) => o.id === choices.order) : undefined;
   if (order) sheet = { ...sheet, ...applyOrder(sheet, order.feature, order.id) };

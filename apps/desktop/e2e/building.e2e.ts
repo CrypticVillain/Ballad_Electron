@@ -4,7 +4,12 @@
  * improvement at 4 and the weapons they master; a 2024 cleric with the
  * Thaumaturge order (one more cantrip, Wisdom on Arcana and Religion); and
  * every pick skipped, then set by hand on the sheet (Expertise, a mastery,
- * the order, Armor Class).
+ * the order, Armor Class). A 2014 red dragonborn's Draconic Ancestry picked
+ * in the creator and changed on the sheet; a 2024 warlock made at level 11
+ * with its invocations, Mystic Arcanum and each level's spells; and a
+ * dragonborn ranger and a warlock with every pick skipped, then the
+ * ancestry, Deft Explorer's languages, an invocation, the arcanum's spell
+ * and a spell set by hand.
  */
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
@@ -131,6 +136,139 @@ describe('Building', () => {
     await chip(group('Divine Order role'), 'Protector');
     await t.saved();
     assert.doesNotMatch(pc('Brother Hale').proficiencies, /Protector/);
+  });
+
+  test('a 2014 red dragonborn: the ancestry picked in the creator gives fire resistance; changed on the sheet', async () => {
+    await go(t.win, '/create');
+    await t.win.getByRole('textbox', { name: 'Character name' }).fill('Kriv Ashscale');
+    await choose(t.win, 'Campaign', 'No Campaign');
+    await choose(t.win, 'Ruleset', '5e 2014 Rules (SRD 5.1)');
+    await step('Species');
+    await main().getByRole('button', { name: /^Dragonborn/ }).click();
+    await chip(group('Draconic Ancestry'), /^Red Fire · 15 ft\. cone, Dex/);
+    await step('Class');
+    await main().getByRole('button', { name: /^Fighter/ }).click();
+    await main().getByRole('button', { name: 'Skip, Fill In The Sheet' }).click();
+    await t.saved();
+
+    const kriv = pc('Kriv Ashscale');
+    assert.equal(kriv.ruleset, 'srd-5.1');
+    assert.equal(kriv.lineageId, 'red');
+    const text = (name: string) => pc('Kriv Ashscale').traits.find((f: any) => f.name === name).text as string;
+    assert.match(text('Damage Resistance'), /Draconic Ancestry: Red \(Fire\)\.$/);
+    assert.match(text('Breath Weapon'), /Red dragon: Fire damage, 15 ft\. cone, Dexterity saving throw\.$/);
+
+    // On the sheet: the dragon on the feature, and the words.
+    await go(t.win, '/sheet/features');
+    const dragon = group('Draconic Ancestry dragon');
+    assert.equal(await dragon.getByRole('button', { name: 'Red', exact: true }).getAttribute('aria-pressed'), 'true');
+    await main().getByText('Red dragon: Fire damage, 15 ft. cone, Dexterity saving throw.').first().waitFor();
+    await chip(dragon, 'Silver');
+    await t.saved();
+    assert.equal(pc('Kriv Ashscale').lineageId, 'silver');
+    assert.match(text('Breath Weapon'), /Silver dragon: Cold damage, 15 ft\. cone, Constitution saving throw\.$/);
+    assert.doesNotMatch(text('Damage Resistance'), /Red/);
+  });
+
+  test('a 2024 warlock made at level 11: an invocation at 1, more as the table gives them, a Mystic Arcanum, each level’s spells', async () => {
+    await start('Mara Quill', 11, /^Warlock/, ['Arcana', 'Deception']);
+    await step('Spells');
+    await main().getByText(/^Cantrips · 0 \/ 2$/).waitFor();
+    await main().getByRole('button', { name: 'Eldritch Blast', exact: true }).click();
+    await step('Class Choices');
+    const first = main().getByRole('region', { name: 'Eldritch Invocations at 1st level' });
+    await first.getByRole('button', { name: 'Pact of the Blade', exact: true }).click();
+    const level = (n: number) => main().getByRole('region', { name: `Level ${n}`, exact: true });
+    // Level 2: two more (three known), Agonizing Blast on the Eldritch Blast they know.
+    const two = level(2).getByRole('region', { name: 'Eldritch Invocations' });
+    await two.getByRole('button', { name: 'Agonizing Blast', exact: true }).click();
+    await two.getByRole('button', { name: 'Armor of Shadows', exact: true }).click();
+    // Thirsting Blade needs level 5: offered at 5, not before.
+    assert.equal(await two.getByRole('button', { name: 'Thirsting Blade', exact: true }).getAttribute('aria-disabled'), 'true');
+    await level(5).getByRole('region', { name: 'Eldritch Invocations' }).getByRole('button', { name: 'Thirsting Blade', exact: true }).click();
+    // Level 2's new spell, up to the level the table gives.
+    await level(2).getByRole('region', { name: 'New Spells' }).getByRole('button', { name: 'Hellish Rebuke', exact: true }).click();
+    // Level 11: the arcanum, a level 6 warlock spell.
+    await level(11).getByRole('group', { name: 'Level 6 Warlock Spells' }).getByRole('button', { name: 'Circle of Death', exact: true }).click();
+    await step('Review');
+    await main().getByRole('button', { name: 'Create Character' }).click();
+    await t.saved();
+
+    const mara = pc('Mara Quill');
+    assert.equal(mara.ruleset, 'srd-5.2');
+    assert.equal(mara.level, 11);
+    const invocations = mara.traits.filter((f: any) => f.source === 'Eldritch Invocation');
+    assert.deepEqual(invocations.map((f: any) => f.name).sort(), ['Agonizing Blast', 'Armor of Shadows', 'Pact of the Blade', 'Thirsting Blade']);
+    assert.equal(invocations.find((f: any) => f.name === 'Agonizing Blast').choice, 'Eldritch Blast');
+    const arcanum = mara.traits.find((f: any) => f.name === 'Mystic Arcanum (Level 6)');
+    assert.equal(arcanum.spell, 'Circle of Death');
+    assert.deepEqual(mara.pact, { level: 5, max: 3, used: 0 });
+    assert.ok(mara.spells.some((s: any) => s.name === 'Hellish Rebuke' && s.className === 'Warlock'));
+    await go(t.win, '/sheet/features');
+    await main().getByRole('button', { name: 'Cast Circle of Death (Mystic Arcanum (Level 6))' }).waitFor();
+  });
+
+  test('every pick skipped, then set by hand: a dragonborn’s ancestry, Deft Explorer’s languages, an invocation, the arcanum’s spell, a spell', async () => {
+    await start('Wren Talloway', 2, /^Ranger/, ['Survival', 'Perception', 'Stealth']);
+    await step('Species');
+    await main().getByRole('button', { name: /^Dragonborn/ }).click();
+    await step('Class Choices');
+    await main().getByRole('region', { name: 'Deft Explorer languages' }).waitFor();
+    await main().getByRole('button', { name: 'Skip, Fill In The Sheet' }).click();
+    await t.saved();
+    const tamsin = pc('Wren Talloway');
+    assert.equal(tamsin.lineageId, undefined, 'no ancestry picked');
+    // Only the species step's languages (Common and two): Deft Explorer's two weren't picked.
+    const line = /^Languages: .*$/m.exec(tamsin.proficiencies)![0];
+    assert.ok(line.split(',').length <= 3, `no Deft Explorer languages: ${line}`);
+    assert.doesNotMatch(line, /Sylvan|Undercommon/);
+    assert.ok(tamsin.traits.some((f: any) => f.name === 'Deft Explorer'), 'the feature, to read');
+
+    await go(t.win, '/sheet/features');
+    await chip(group('Draconic Ancestry dragon'), 'Red');
+    await t.saved();
+    assert.equal(pc('Wren Talloway').lineageId, 'red');
+    assert.match(pc('Wren Talloway').traits.find((f: any) => f.name === 'Damage Resistance').text, /Draconic Ancestry: Red \(Fire\)\.$/);
+    await t.win.getByRole('button', { name: 'Locked' }).click();
+    const proficiencies = main().getByRole('textbox', { name: 'Proficiencies and training' });
+    await proficiencies.fill(tamsin.proficiencies.replace(line, `${line}, Sylvan, Undercommon`));
+    await t.win.getByRole('button', { name: 'Unlocked' }).click();
+    await t.saved();
+    assert.ok(pc('Wren Talloway').proficiencies.includes(`${line}, Sylvan, Undercommon`));
+
+    // A warlock made at 11 with nothing picked: an invocation, the arcanum's spell and a spell, by hand.
+    await start('Oren Vask', 11, /^Warlock/, ['Arcana', 'Deception']);
+    await main().getByRole('button', { name: 'Skip, Fill In The Sheet' }).click();
+    await t.saved();
+    assert.deepEqual(pc('Oren Vask').traits.filter((f: any) => f.source === 'Eldritch Invocation'), []);
+    assert.equal(pc('Oren Vask').traits.find((f: any) => f.name === 'Mystic Arcanum (Level 6)').spell, undefined);
+    await go(t.win, '/sheet/features');
+    await main().getByRole('button', { name: 'Add Feature' }).click();
+    const dialog = t.win.getByRole('dialog');
+    await dialog.getByRole('textbox', { name: 'Search the library' }).fill('Armor of Shadows');
+    await dialog.getByRole('button', { name: /^Armor of Shadows\s*Eldritch Invocation/ }).click();
+    await dialog.getByRole('button', { name: 'Add Feature' }).click();
+    await dialog.waitFor({ state: 'detached' });
+    await main().getByRole('button', { name: 'Edit Mystic Arcanum (Level 6)' }).click({ force: true });
+    await dialog.getByRole('textbox', { name: 'Spell it casts' }).fill('Circle of Death');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await dialog.waitFor({ state: 'detached' });
+    await t.saved();
+    const oren = pc('Oren Vask');
+    const armor = oren.traits.find((f: any) => f.name === 'Armor of Shadows');
+    assert.equal(armor.source, 'Eldritch Invocation');
+    assert.equal(armor.spell, 'Mage Armor');
+    assert.equal(oren.traits.find((f: any) => f.name === 'Mystic Arcanum (Level 6)').spell, 'Circle of Death');
+    await main().getByRole('button', { name: 'Cast Circle of Death (Mystic Arcanum (Level 6))' }).waitFor();
+
+    await go(t.win, '/sheet/spells');
+    await main().getByRole('button', { name: 'Add spell' }).click();
+    await dialog.getByRole('textbox', { name: 'Search the library' }).fill('Hellish Rebuke');
+    await dialog.getByRole('button', { name: /^Hellish Rebuke/ }).first().click();
+    await dialog.getByRole('button', { name: 'Add Spell' }).click();
+    await dialog.waitFor({ state: 'detached' });
+    await t.saved();
+    assert.ok(pc('Oren Vask').spells.some((s: any) => s.name === 'Hellish Rebuke'));
   });
 
   test('no errors', () => {

@@ -3,6 +3,7 @@ import * as classes from '@/lib/compendium/classes';
 import * as multiclass from '@/lib/compendium/multiclass';
 import type { ItemInfo, PlayerCharacter } from '@/lib/model';
 import { CONDITION_TEXT, CONDITIONS, modifier, proficiencyBonus } from '@/lib/tabletop';
+import { ancestryById, applyAncestry } from './ancestry';
 import { featureHp, sheetArmorClass, weaponAttacks, withFeatureIncreases } from './sheet';
 import { ENCOUNTERS_2014 } from './srd51/encounters';
 import { CONDITION_EFFECTS_2014, EXHAUSTION_2014, PLAY_2014 } from './srd51/rules';
@@ -13,16 +14,24 @@ import type { Ruleset } from './types';
  * The 2014 creator's sheet (lib/compendium's buildCharacter), finished with
  * what the sheet's features add (lib/rulesets/sheet.ts): Unarmored Defense's
  * and Draconic Resilience's Armor Class, a hill dwarf's and a draconic
- * sorcerer's extra hit points, a level 20 barbarian's Primal Champion.
+ * sorcerer's extra hit points, a level 20 barbarian's Primal Champion; a
+ * dragonborn's Draconic Ancestry (the draft's `subraceId`: 'red') written
+ * into their traits and kept as `lineageId` (ancestry.ts).
  */
 export function buildCharacter2014(d: classes.Draft, item: (name: string) => ItemInfo | undefined): Partial<PlayerCharacter> {
-  const pc = classes.buildCharacter(d, item);
+  const pc = withAncestry(classes.buildCharacter(d, item), d.speciesId, d.subraceId);
   const level = pc.level ?? 1;
   const traits = pc.traits ?? [];
   const abilities = withFeatureIncreases(pc.abilities!, traits);
   const inventory = pc.inventory ?? [];
   const hp = pc.hp!.max + featureHp({ className: pc.className ?? '', classId: pc.classId, level, traits }) + (modifier(abilities.con) - modifier(pc.abilities!.con)) * level;
   return { ...pc, abilities, hp: { max: hp, current: hp, temp: 0 }, ac: sheetArmorClass({ abilities, inventory, traits }, item), attacks: weaponAttacks(inventory, abilities, level, item) };
+}
+
+/** A dragonborn's ancestry (an id from the 2014 table) on a sheet made for them; any other sheet as it is. */
+function withAncestry<T extends Partial<PlayerCharacter>>(pc: T, speciesId: string | null | undefined, ancestry: string | null | undefined): T {
+  if (speciesId !== 'dragonborn' || !ancestryById('srd-5.1', ancestry)) return pc;
+  return { ...pc, ...applyAncestry({ traits: pc.traits ?? [], species: pc.species ?? 'Dragonborn' }, 'srd-5.1', ancestry!) };
 }
 
 /**
@@ -100,7 +109,7 @@ export const SRD_51: Ruleset = {
     draftSkills: classes.draftSkills,
     draftEquipment: classes.draftEquipment,
     buildCharacter: buildCharacter2014,
-    srdBuild: classes.srdBuild,
+    srdBuild: (speciesId, subraceId, classId, level, scores, srdSubclass) => withAncestry(classes.srdBuild(speciesId, subraceId, classId, level, scores, srdSubclass), speciesId, subraceId),
   },
 
   encounters: ENCOUNTERS_2014,

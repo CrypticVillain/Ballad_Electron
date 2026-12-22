@@ -5,6 +5,7 @@ import { levelUp, type LevelChoices } from './levelUp';
 import { masteryCount } from './mastery';
 import { FINESSE_WEAPONS, LIGHT_WEAPONS, WEAPON_MASTERY } from './srd52/rules';
 import type { Ruleset } from './types';
+import { invocationFeature, invocationsKnown } from './warlock';
 
 /**
  * building.ts — the picks a character's class asks for as it's built, in
@@ -26,9 +27,18 @@ import type { Ruleset } from './types';
  *                   Order (Magician: a cantrip and Wisdom to Arcana and
  *                   Nature; Warden: Martial weapons and Medium armor), kept
  *                   on the feature (`choice`, `skillBonus`).
+ *   Languages       a class level's languages, on the proficiencies'
+ *                   "Languages:" line: 2024 Ranger 2 (Deft Explorer, two from
+ *                   the language tables); 2014 Ranger 1, 6 and 14 (Favored
+ *                   Enemy, one their favored enemy speaks).
  *   Past level 1    a character made at a higher level is made at level 1
- *                   and taken up a level at a time by Level Up's own logic
- *                   (levelUp.ts), with the picks made for each level.
+ *                   (with level 1's picks: Expertise, an order, a 2024
+ *                   warlock's invocation, a 2014 ranger's language) and taken
+ *                   up a level at a time by Level Up's own logic (levelUp.ts),
+ *                   with the picks made for each level: hit points, subclass,
+ *                   Fighting Style, Expertise, languages, a 2014 Pact Boon,
+ *                   invocations, a Mystic Arcanum, ability scores or a feat,
+ *                   and the level's new spells (newSpellCounts).
  */
 
 // ── Expertise ──────────────────────────────────────────────────────────────
@@ -81,6 +91,57 @@ export function withExpertise(pc: Pick<PlayerCharacter, 'skills' | 'expertise' |
   if (!grant || !picks?.length) return have;
   const allowed = expertiseOptions(pc, grant);
   return [...have, ...[...new Set(picks)].filter((p) => allowed.includes(p)).slice(0, grant.count)];
+}
+
+// ── Languages ──────────────────────────────────────────────────────────────
+
+/** What a class level's languages are: how many, and the feature that gives them. */
+export type LanguageGrant = { count: number; feature: string };
+
+/**
+ * By ruleset, class and class level: 2024 Ranger 2 (Deft Explorer, two of
+ * the player's choice); 2014 Ranger 1, 6 and 14 (Favored Enemy: a language
+ * the favored enemy speaks, if it speaks one).
+ */
+const LANGUAGE_GRANTS: Record<string, Record<string, Record<number, LanguageGrant>>> = {
+  'srd-5.2': { ranger: { 2: { count: 2, feature: 'Deft Explorer' } } },
+  'srd-5.1': { ranger: { 1: { count: 1, feature: 'Favored Enemy' }, 6: { count: 1, feature: 'Favored Enemy' }, 14: { count: 1, feature: 'Favored Enemy' } } },
+};
+
+/** The SRD's language tables: standard, then rare (2024) or exotic (2014). */
+const LANGUAGE_TABLES: Record<string, readonly string[]> = {
+  'srd-5.2': ['Common', 'Common Sign Language', 'Draconic', 'Dwarvish', 'Elvish', 'Giant', 'Gnomish', 'Goblin', 'Halfling', 'Orc', 'Abyssal', 'Celestial', 'Deep Speech', 'Druidic', 'Infernal', 'Primordial', 'Sylvan', "Thieves' Cant", 'Undercommon'],
+  'srd-5.1': ['Common', 'Dwarvish', 'Elvish', 'Giant', 'Gnomish', 'Goblin', 'Halfling', 'Orc', 'Abyssal', 'Celestial', 'Draconic', 'Deep Speech', 'Infernal', 'Primordial', 'Sylvan', 'Undercommon'],
+};
+
+/** The languages a class level brings (null: none). */
+export function languagesAt(rules: Pick<Ruleset, 'id'>, cls: Pick<CharacterClass, 'id'> | undefined, classLevel: number): LanguageGrant | null {
+  return (cls && LANGUAGE_GRANTS[rules.id]?.[cls.id]?.[classLevel]) || null;
+}
+
+const LANGUAGES_LINE = /^\s*Languages?\s*:\s*(.*)$/im;
+
+/** The languages a proficiencies text says they know (its "Languages: …" line). */
+export const knownLanguages = (proficiencies: string | undefined): string[] =>
+  (LANGUAGES_LINE.exec(proficiencies ?? '')?.[1] ?? '')
+    .split(',')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+/** The languages they can learn: the ruleset's tables, less those they know. */
+export function languageOptions(rules: Pick<Ruleset, 'id'>, pc: Pick<PlayerCharacter, 'proficiencies'>): string[] {
+  const have = knownLanguages(pc.proficiencies).map((l) => l.toLowerCase());
+  return (LANGUAGE_TABLES[rules.id] ?? LANGUAGE_TABLES['srd-5.2']!).filter((l) => !have.includes(l.toLowerCase()));
+}
+
+/** A proficiencies text with languages learned (up to the grant's count, none twice): on its "Languages:" line, or a new one. */
+export function withLanguages(proficiencies: string | undefined, grant: LanguageGrant | null, picks: string[] | undefined): string {
+  const text = proficiencies ?? '';
+  const have = knownLanguages(text);
+  const adding = [...new Set((picks ?? []).map((l) => l.trim()).filter(Boolean))].filter((l) => !have.some((h) => h.toLowerCase() === l.toLowerCase())).slice(0, grant?.count ?? 0);
+  if (!adding.length) return text;
+  const line = `Languages: ${[...have, ...adding].join(', ')}`;
+  return LANGUAGES_LINE.test(text) ? text.replace(LANGUAGES_LINE, line) : [text.trimEnd(), line].filter(Boolean).join('\n');
 }
 
 // ── Weapon Mastery (2024) ──────────────────────────────────────────────────
@@ -251,7 +312,18 @@ export function buildSteps(rules: Ruleset, d: Draft, item: (name: string) => Ite
     const applied = order ? applyOrder(pc, order.feature, order.id) : null;
     if (applied) pc = { ...pc, ...applied };
   }
-  pc = { ...pc, expertise: withExpertise(pc, expertiseAt(rules, cls, 1), picks.levels?.[1]?.expertise) };
+  const first = picks.levels?.[1];
+  pc = { ...pc, expertise: withExpertise(pc, expertiseAt(rules, cls, 1), first?.expertise), proficiencies: withLanguages(pc.proficiencies, languagesAt(rules, cls, 1), first?.languages) };
+  // A 2024 warlock's first invocation (and Pact of the Tome's book), as Level Up adds them.
+  const invocations = cls?.id === 'warlock' ? (first?.invocations ?? []).map((p) => ({ inv: rules.invocations.find((i) => i.name === p.name && i.level <= 1), choice: p.choice })).filter((p) => p.inv).slice(0, invocationsKnown(rules, 1)) : [];
+  if (invocations.length) {
+    const learned = [...invocations.flatMap(({ inv }) => (inv!.learns ? [{ name: inv!.learns, level: spellLevel?.(inv!.learns) ?? 1 }] : [])), ...(invocations.some(({ inv }) => inv!.name === 'Pact of the Tome') ? (first?.tome ?? []) : [])];
+    pc = {
+      ...pc,
+      traits: [...(pc.traits ?? []), ...invocations.map(({ inv, choice }) => invocationFeature(inv!, choice))],
+      spells: [...pc.spells, ...learned.filter((s) => !pc.spells.some((p) => p.name.toLowerCase() === s.name.toLowerCase())).map((s) => ({ ...s, prepared: true, className: pc.className }))],
+    };
+  }
   const steps = [pc];
   for (let level = 2; level <= target; level++) {
     const pick = picks.levels?.[level];

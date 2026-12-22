@@ -44,6 +44,7 @@ export function InvocationStep({
   onPicks,
   replacing,
   onReplacing,
+  swap = true,
 }: {
   rules: Ruleset;
   level: number;
@@ -55,6 +56,8 @@ export function InvocationStep({
   onPicks: (p: InvocationPick[]) => void;
   replacing: string | null;
   onReplacing: (id: string | null) => void;
+  /** Whether one they have can be swapped (Level Up's; the creator just picks another). */
+  swap?: boolean;
 }) {
   const kept = held.filter((h) => h.id !== replacing);
   const ctx = { level, have, held: [...kept, ...picks], cantrips };
@@ -62,9 +65,9 @@ export function InvocationStep({
   return (
     <div className="flex flex-col gap-4">
       <p className="text-[14px] text-muted-foreground">
-        {need > 0 ? `Pick ${need} Eldritch Invocation${need > 1 ? 's' : ''} (${picks.length} of ${need}).` : 'No new invocations at this level.'} At each warlock level you can also swap one you have for another you qualify for.
+        {need > 0 ? `Pick ${need} Eldritch Invocation${need > 1 ? 's' : ''} (${picks.length} of ${need}).` : 'No new invocations at this level.'}{swap && ' At each warlock level you can also swap one you have for another you qualify for.'}
       </p>
-      {held.length > 0 && (
+      {swap && held.length > 0 && (
         <div className="flex flex-col gap-1.5">
           <Label>Swap One They Have</Label>
           <div role="group" aria-label="Invocations they have" className="flex flex-wrap gap-1.5">
