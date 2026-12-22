@@ -8,6 +8,7 @@
  *   contextMenu.ts right-clicking text: spelling suggestions, Cut, Copy, Paste
  *   ipc.ts         answers the renderer's `window.api` calls (contract: src/shared/ipc.ts)
  *   accounts.ts    the signed-in accounts (each its own vault folder) and which one is open
+ *   cloud/         the Monospace account: signing in, linked to one local account (none without a cloud in the build)
  *   vault.ts       reads and writes the open account's vault file
  *   media.ts       images beside the vault (maps), served as ballad-media://
  *   appUpdates.ts  newer versions of Ballad: found, checked, put in
@@ -17,6 +18,7 @@
 import { app, BrowserWindow } from 'electron';
 import { initAppIcon } from './appIcon';
 import { startAppUpdates } from './appUpdates';
+import { startCloud } from './cloud';
 import { applyAppIdentity } from './identity';
 import { registerIpcHandlers } from './ipc';
 import { handleMedia, registerMediaScheme } from './media';
@@ -45,6 +47,7 @@ if (!app.requestSingleInstanceLock()) {
     applyAppIdentity();
     initAppIcon();
     registerIpcHandlers();
+    startCloud();
     handleMedia();
     openWindow();
     // Only an installed copy on Windows looks for them.

@@ -60,6 +60,30 @@ const api: BalladBridge = {
     openManuscript: () => ipcRenderer.invoke(IPC.openManuscript),
     openBackup: () => ipcRenderer.invoke(IPC.openBackup),
   },
+  cloud: {
+    status: () => ipcRenderer.invoke(IPC.cloudStatus),
+    onStatus: (listener) => {
+      const handler = (_event: unknown, status: Parameters<typeof listener>[0]) => listener(status);
+      ipcRenderer.on(IPC.cloudChanged, handler);
+      return () => ipcRenderer.removeListener(IPC.cloudChanged, handler);
+    },
+    signInWithGoogle: (localId) => ipcRenderer.invoke(IPC.cloudGoogle, localId),
+    sendCode: (email, localId) => ipcRenderer.invoke(IPC.cloudSendCode, email, localId),
+    waitForLink: () => ipcRenderer.invoke(IPC.cloudWaitForLink),
+    verifyCode: (email, code) => ipcRenderer.invoke(IPC.cloudVerifyCode, email, code),
+    cancelSignIn: () => ipcRenderer.invoke(IPC.cloudCancelSignIn),
+    signOut: () => ipcRenderer.invoke(IPC.cloudSignOut),
+    check: () => ipcRenderer.invoke(IPC.cloudCheck),
+    beginKey: () => ipcRenderer.invoke(IPC.cloudBeginKey),
+    finishKey: (lastFour) => ipcRenderer.invoke(IPC.cloudFinishKey, lastFour),
+    cancelKey: () => ipcRenderer.invoke(IPC.cloudCancelKey),
+    unlock: (recoveryKey) => ipcRenderer.invoke(IPC.cloudUnlock, recoveryKey),
+    deletionCode: () => ipcRenderer.invoke(IPC.cloudDeletionCode),
+    deletionLink: () => ipcRenderer.invoke(IPC.cloudDeletionLink),
+    deleteAccount: (code) => ipcRenderer.invoke(IPC.cloudDeleteAccount, code),
+    endDeletion: () => ipcRenderer.invoke(IPC.cloudEndDeletion),
+    cancelDeletion: () => ipcRenderer.invoke(IPC.cloudCancelDeletion),
+  },
   table: {
     campaigns: () => ipcRenderer.invoke(IPC.tableCampaigns),
     open: (ownerId, worldId) => ipcRenderer.invoke(IPC.tableOpen, ownerId, worldId),

@@ -84,6 +84,14 @@ const NO_THROTTLING = ['--disable-renderer-backgrounding', '--disable-background
 const SUITE_APPDATA = mkdtempSync(path.join(tmpdir(), 'ballad-e2e-appdata-'));
 process.on('exit', () => rmSync(SUITE_APPDATA, { recursive: true, force: true }));
 
+/**
+ * The Monospace account's cloud, as the app sees it (src/main/cloud/config.ts): none, whatever a
+ * developer's apps/desktop/.env.local names, so no test ever reaches a real project.
+ * BALLAD_E2E_SUPABASE_URL and BALLAD_E2E_SUPABASE_PUBLISHABLE_KEY name one for a test that sets
+ * them (account.e2e.ts: an address where nothing answers, so the sign-in shows and nothing's sent).
+ */
+const cloudEnv = () => ({ BALLAD_SUPABASE_URL: process.env.BALLAD_E2E_SUPABASE_URL ?? '', BALLAD_SUPABASE_PUBLISHABLE_KEY: process.env.BALLAD_E2E_SUPABASE_PUBLISHABLE_KEY ?? '' });
+
 /** The first account's vault (src/main/accounts.ts: userData/vault). */
 const vaultFile = () => path.join(userDataDir(), 'vault', 'vault.json');
 
@@ -125,7 +133,7 @@ export async function launch(vault?: object, keep = false): Promise<Launched> {
     executablePath: ELECTRON,
     args: [DESKTOP, `--profile=${PROFILE}`, FOCUS, ...(DISPLAY && DISPLAY !== '0' ? [`--display=${DISPLAY}`] : []), ...NO_THROTTLING],
     cwd: ROOT,
-    env: { ...process.env, APPDATA: SUITE_APPDATA } as Record<string, string>,
+    env: { ...process.env, APPDATA: SUITE_APPDATA, ...cloudEnv() } as Record<string, string>,
   });
   const win = await app.firstWindow();
   // A step that can't happen fails in 10 s, not 30.
