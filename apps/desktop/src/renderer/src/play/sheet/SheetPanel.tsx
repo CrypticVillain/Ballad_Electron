@@ -5,7 +5,7 @@ import { SelectField } from '@/components/shared/SelectField';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { updateRecord } from '@/lib/actions';
-import { useItems, useSpells } from '@/lib/compendium';
+import { sameName, useItems, useSpells } from '@/lib/compendium';
 import { slotChoices } from '@/lib/compendium/multiclass';
 import { useLive } from '@/lib/hooks';
 import { classLine, hitDice, isMulticlass } from '@/lib/multiclass';

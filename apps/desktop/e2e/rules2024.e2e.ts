@@ -1,9 +1,9 @@
 /**
  * The rules of play by ruleset (lib/rulesets: conditions.ts, mastery.ts,
  * srd51/encounters.ts, srd52/rules.ts): the Sunken Lantern sample under the
- * 2014 rules, then switched to the 2024 rules. The Library starts on the
- * campaign's SRD; an encounter is rated Easy to Deadly (2014) then Low to
- * High (2024); exhaustion set on a sheet takes 2 a level off a roll in Play;
+ * 2024 rules, switched to the 2014 rules and back. The Library starts on the
+ * campaign's SRD; an encounter is rated Low to High (2024) then Easy to
+ * Deadly (2014); exhaustion set on a sheet takes 2 a level off a roll in Play;
  * a mastered weapon's property (Vex) is on its attack card in Play.
  */
 import assert from 'node:assert/strict';
@@ -25,37 +25,44 @@ describe('Rules by ruleset', () => {
   const lantern = () => live<any>(t.vault().worlds).find((w) => w.name === 'The Sunken Lantern');
   const brin = () => live<any>(t.vault().pcs).find((p) => p.name === 'Brin Ashvale');
 
-  test('the Library starts on the campaign’s SRD: the 2014 one', async () => {
-    await go(t.win, '/library/spells');
-    const book = t.win.getByRole('combobox', { name: 'Book' });
-    await book.waitFor();
-    assert.equal(await book.inputValue(), 'srd-2014');
-    // Every book is still a pick away.
-    await book.selectOption('');
-    assert.equal(await book.inputValue(), '');
-  });
-
-  test('an encounter under the 2014 rules: Easy to Deadly, with the multiplier', async () => {
-    await go(t.win, '/library/encounters');
-    await t.win.getByText('Build One', { exact: false }).first().click();
-    for (const d of ['Easy', 'Medium', 'Hard', 'Deadly']) await main().getByText(new RegExp(`^${d} · [\\d,]+ XP$`)).waitFor();
-    assert.equal(await main().getByText(/^Moderate · /).count(), 0);
-  });
-
-  test('switched to the 2024 rules: the Library and encounters follow', async () => {
-    await rail(t.win, 'Campaign Home');
-    await choose(t.win, 'Ruleset', '5e 2024');
-    await t.win.getByRole('alertdialog').getByRole('button', { name: 'Change Ruleset' }).click();
-    await t.saved();
+  test('the Library starts on the campaign’s SRD: the 2024 one (the sample plays by it)', async () => {
     assert.equal(lantern().tabletop.ruleset, 'srd-5.2');
     await go(t.win, '/library/spells');
     const book = t.win.getByRole('combobox', { name: 'Book' });
     await book.waitFor();
     assert.equal(await book.inputValue(), 'srd-2024');
+    // Every book is still a pick away.
+    await book.selectOption('');
+    assert.equal(await book.inputValue(), '');
+  });
+
+  test('an encounter under the 2024 rules: Low to High', async () => {
     await go(t.win, '/library/encounters');
     await t.win.getByText('Build One', { exact: false }).first().click();
     for (const d of ['Low', 'Moderate', 'High']) await main().getByText(new RegExp(`^${d} · [\\d,]+ XP$`)).waitFor();
     assert.equal(await main().getByText(/^Deadly · /).count(), 0);
+  });
+
+  test('switched to the 2014 rules: the Library and encounters follow (Easy to Deadly, with the multiplier); then back', async () => {
+    await rail(t.win, 'Campaign Home');
+    await choose(t.win, 'Ruleset', '5e 2014');
+    await t.win.getByRole('alertdialog').getByRole('button', { name: 'Change Ruleset' }).click();
+    await t.saved();
+    assert.equal(lantern().tabletop.ruleset, 'srd-5.1');
+    await go(t.win, '/library/spells');
+    const book = t.win.getByRole('combobox', { name: 'Book' });
+    await book.waitFor();
+    assert.equal(await book.inputValue(), 'srd-2014');
+    await go(t.win, '/library/encounters');
+    await t.win.getByText('Build One', { exact: false }).first().click();
+    for (const d of ['Easy', 'Medium', 'Hard', 'Deadly']) await main().getByText(new RegExp(`^${d} · [\\d,]+ XP$`)).waitFor();
+    assert.equal(await main().getByText(/^Moderate · /).count(), 0);
+    // Back to the 2024 rules, for Weapon Mastery below.
+    await rail(t.win, 'Campaign Home');
+    await choose(t.win, 'Ruleset', '5e 2024');
+    await t.win.getByRole('alertdialog').getByRole('button', { name: 'Change Ruleset' }).click();
+    await t.saved();
+    assert.equal(lantern().tabletop.ruleset, 'srd-5.2');
   });
 
   test('on Brin’s sheet: two levels of exhaustion, and the shortsword mastered', async () => {
@@ -66,7 +73,7 @@ describe('Rules by ruleset', () => {
     await t.saved();
     assert.equal(brin().exhaustion, 2);
     assert.ok(brin().conditions.includes('Exhaustion'));
-    // Unlocked, the class's count is only a guide (the 2014 class data has none).
+    // Unlocked: picked by hand (the count is the class's, a guide).
     await t.win.getByRole('button', { name: 'Locked' }).click();
     const mastery = main().getByRole('region', { name: 'Weapon Mastery' });
     await mastery.getByRole('button', { name: /^Shortsword · Vex/ }).click();

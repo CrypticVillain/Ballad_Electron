@@ -45,7 +45,8 @@ const kira = {
 test('how many they master: the class’s count at their level, through the ruleset; 0 without one, and in 2014', () => {
   assert.equal(masteryCount(withCount(3), kira), 4, 'level 5: the count past level 4');
   assert.equal(masteryCount(withCount(3), { ...kira, level: 1 }), 3);
-  assert.equal(masteryCount(R24, kira), 0, 'class data without a count: none');
+  assert.equal(masteryCount(R24, kira), 4, 'the SRD 5.2 Fighter at level 5: four');
+  assert.equal(masteryCount(R24, { ...kira, level: 16 }), 6);
   assert.equal(masteryCount(R14, kira), 0);
   assert.deepEqual(masteredWeapons(R24, kira).length, 8, 'only weapons the rules know');
   assert.deepEqual(masteredWeapons(R14, kira), []);
