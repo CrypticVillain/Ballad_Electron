@@ -171,7 +171,8 @@ describe('Play: the rules at the table', () => {
     await attack.getByText(/Savage Attacker/).first().waitFor();
     await t.saved();
     const card = cards(/^Greataxe$/).at(-1).card;
-    assert.equal(card.rolls[1].expression, '1d12+8', 'Strength 18 (+4) and Rage +4');
+    // A critical doubles the dice (one roll in twenty): the modifiers stay as they are.
+    assert.equal(card.rolls[1].expression, card.rolls[1].crit ? '2d12+8' : '1d12+8', 'Strength 18 (+4) and Rage +4');
     assert.match(card.rolls[1].label, /Great Weapon Fighting/);
     assert.ok(card.rolls[1].dice.groups[0].kept.every((v: number) => v >= 3), 'no 1 or 2 left');
     assert.equal(card.rolls.length, 3, 'to hit, damage, and Savage Attacker’s second roll');
@@ -213,7 +214,8 @@ describe('Play: the rules at the table', () => {
     await attack.getByRole('button', { name: 'Undo Great Weapon Fighting' }).waitFor();
     await t.saved();
     const card = cards(/^Greataxe$/).at(-1).card;
-    assert.equal(card.rolls[1].expression, '1d12+8', 'Strength 18 (+4) and Rage +4, as Play’s Sheet');
+    // A critical doubles the dice (one roll in twenty): the modifiers stay as they are.
+    assert.equal(card.rolls[1].expression, card.rolls[1].crit ? '2d12+8' : '1d12+8', 'Strength 18 (+4) and Rage +4, as Play’s Sheet');
     assert.match(card.rolls[1].label, /Great Weapon Fighting/);
     assert.equal(card.by.pcId, kael().id, 'whose it is: for what a hit does');
     // Play Mode off again: the sheet rolls in Tabletop.
@@ -236,13 +238,14 @@ describe('Play: the rules at the table', () => {
     await attack.getByText('+4 damage (not added: add it by hand)').waitFor();
     await t.saved();
     let card = cards(/^Greataxe$/).at(-1).card;
-    assert.equal(card.rolls[1].expression, '1d12+4');
-    assert.equal(card.rolls[1].label, 'Damage');
+    // A critical (one roll in twenty) doubles the dice and says so.
+    assert.equal(card.rolls[1].expression, card.rolls[1].crit ? '2d12+4' : '1d12+4');
+    assert.equal(card.rolls[1].label, card.rolls[1].crit ? 'Critical Damage' : 'Damage');
     await attack.getByRole('button', { name: 'Great Weapon Fighting', exact: true }).click();
     await attack.getByRole('button', { name: 'Undo Great Weapon Fighting' }).waitFor();
     await t.saved();
     card = cards(/^Greataxe$/).at(-1).card;
-    assert.equal(card.rolls[1].label, 'Damage · Great Weapon Fighting');
+    assert.equal(card.rolls[1].label, `${card.rolls[1].crit ? 'Critical Damage' : 'Damage'} · Great Weapon Fighting`);
     // The Strength save as picked (Advantage only if they pick it).
     await sheet.getByRole('tab', { name: 'checks' }).click();
     await sheet.getByRole('button', { name: 'Strength save' }).click();
