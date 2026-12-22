@@ -11,7 +11,7 @@ import { useUi } from '@/stores/ui';
 import { useVault } from '@/stores/vault';
 import type { RollCard } from '../sheet/rolls';
 import { logRoll, type Speaker } from './actions';
-import { AppliedLine, ApplyMenu, CardTargets, ConcentrationCheck, MasteryActions, type CardContext } from './CardActions';
+import { AppliedLine, ApplyMenu, ArmorAction, CardTargets, ConcentrationCheck, MasteryActions, type CardContext } from './CardActions';
 import { CardDice } from './CardDice';
 import { appliable } from './combat';
 import { prepareCommand } from './run';
@@ -228,6 +228,7 @@ function Card({ card, ctx }: { card: RollCard; ctx: CardContext }) {
         />
       ))}
       <MasteryActions card={card} ctx={ctx} />
+      <ArmorAction card={card} ctx={ctx} />
       <AppliedLine card={card} />
       <ConcentrationCheck card={card} ctx={ctx} />
       {card.text && (

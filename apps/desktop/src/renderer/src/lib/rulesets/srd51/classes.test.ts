@@ -188,7 +188,8 @@ test('Armor of Shadows: its Mage Armor sets the Armor Class to 13 + Dexterity wh
   const pc = { id: 'w', name: 'Vex', ruleset: 'srd-5.1', className: 'Warlock', classId: 'warlock', subclass: '', level: 2, abilities: { ...scores, dex: 16 }, ac: 13, inventory: [], spellcasting: 'cha', slots: Array.from({ length: 9 }, () => [0, 0]), traits: [armor], spells: [] } as unknown as PlayerCharacter;
   const sent = featureSpellCard(pc, armor, SRD_SPELLS.find((s) => s.name === 'Mage Armor'), { mode: 'normal', d20Extra: '', damageExtra: '' }, () => 0.5, r);
   assert.equal(sent.card.facts?.find((f) => f.label === 'Armor Class')?.value, '13 → 16');
-  assert.equal(sent.changes?.ac, 16);
+  assert.equal(sent.changes?.ac, undefined, 'offered, not set');
+  assert.equal(sent.card.armor?.ac, 16);
 });
 
 test('2014 features that grow: uses, dice and what brings them back', () => {

@@ -15,6 +15,9 @@ import { useTargets, viewOf } from './targets';
 import { useFrozen } from './history';
 import { addCondition } from '@/tabletop/battlemap/tokens/actions';
 import { usePlayUi } from '../scenes/ui';
+import { useState } from 'react';
+import { updateRecord } from '@/lib/actions';
+import { useVault } from '@/stores/vault';
 
 /**
  * Play → what a card in the chat lets the table do (Table Settings turns
@@ -105,6 +108,27 @@ export function MasteryActions({ card, ctx }: { card: RollCard; ctx: CardContext
       </Button>
     );
   return null;
+}
+
+/**
+ * Mage Armor on a card: the Armor Class it gives the caster, for them to use
+ * (only the one who cast it sees the button). Never set by itself: it may be
+ * on someone else, and anyone can type an Armor Class on the sheet instead.
+ */
+export function ArmorAction({ card, ctx }: { card: RollCard; ctx: CardContext }) {
+  const armor = card.armor;
+  const current = useVault((s) => (armor ? s.vault.pcs[armor.pcId]?.ac : undefined));
+  const [used, setUsed] = useState(false);
+  if (!armor || current === undefined || ctx.entry.accountId !== ctx.access.accountId) return null;
+  const done = used || current === armor.ac;
+  return (
+    <Button variant="outline" size="xs" className="h-5 self-start px-1.5 text-[10.5px]" disabled={done} onClick={() => {
+      updateRecord('pcs', armor.pcId, { ac: armor.ac });
+      setUsed(true);
+    }}>
+      {done ? `Armor Class ${armor.ac}` : `Use As Your Armor Class (${armor.ac})`}
+    </Button>
+  );
 }
 
 /** The tokens Apply would put a roll on: the card's targets, else what's targeted or picked on the board now. */

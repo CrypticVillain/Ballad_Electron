@@ -244,13 +244,14 @@ test('Mage Armor cast as a spell: Armor Class 13 + Dex unarmored, as Armor of Sh
   assert.equal(mageArmorAc(wizard), 16);
   assert.equal(shadowArmorAc(wizard, { name: 'Armor of Shadows' }), 16, 'the same calculation');
   const sent = spellCard(wizard, 'Mage Armor', info, 1, { mode: 'normal', d20Extra: '', damageExtra: '' });
-  assert.equal(sent.changes?.ac, 16);
+  assert.equal(sent.changes?.ac, undefined, 'never set by itself: offered on the card');
+  assert.deepEqual(sent.card.armor, { pcId: wizard.id, ac: 16 });
   assert.ok(sent.card.facts?.some((f) => f.label === 'Armor Class' && f.value.startsWith('13 → 16')));
   assert.deepEqual(sent.changes?.slots, [[2, 1]], 'a slot spent');
-  assert.equal(spellCard({ ...wizard, inventory: [{ name: 'Leather Armor', qty: 1, equipped: true }] }, 'Mage Armor', info, 1, { mode: 'normal', d20Extra: '', damageExtra: '' }).changes?.ac, undefined, 'in armor: nothing');
-  assert.equal(spellCard({ ...wizard, ac: 18 }, 'Mage Armor', info, 1, { mode: 'normal', d20Extra: '', damageExtra: '' }).changes?.ac, undefined, 'an Armor Class set by hand that’s higher stays');
-  assert.equal(spellCard(wizard, 'Shield', SPELLS.find((s) => s.name === 'Shield'), 1, { mode: 'normal', d20Extra: '', damageExtra: '' }).changes?.ac, undefined, 'only Mage Armor');
-  assert.equal(spellCard({ ...wizard, inventory: [{ name: 'Shield', qty: 1, equipped: true }] }, 'Mage Armor', info, 1, { mode: 'normal', d20Extra: '', damageExtra: '' }).changes?.ac, 18, 'a shield’s +2 on top');
+  assert.equal(spellCard({ ...wizard, inventory: [{ name: 'Leather Armor', qty: 1, equipped: true }] }, 'Mage Armor', info, 1, { mode: 'normal', d20Extra: '', damageExtra: '' }).card.armor, undefined, 'in armor: nothing');
+  assert.equal(spellCard({ ...wizard, ac: 18 }, 'Mage Armor', info, 1, { mode: 'normal', d20Extra: '', damageExtra: '' }).card.armor, undefined, 'an Armor Class set by hand that’s higher stays');
+  assert.equal(spellCard(wizard, 'Shield', SPELLS.find((s) => s.name === 'Shield'), 1, { mode: 'normal', d20Extra: '', damageExtra: '' }).card.armor, undefined, 'only Mage Armor');
+  assert.equal(spellCard({ ...wizard, inventory: [{ name: 'Shield', qty: 1, equipped: true }] }, 'Mage Armor', info, 1, { mode: 'normal', d20Extra: '', damageExtra: '' }).card.armor?.ac, 18, 'a shield’s +2 on top');
 });
 
 // ── Manual edits survive ───────────────────────────────────────────────────

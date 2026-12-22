@@ -197,12 +197,10 @@ export function spellCard(sheet: PlayerCharacter, name: string, info: SpellInfo 
   if (info.duration) facts.push({ label: 'Duration', value: `${info.concentration ? 'Concentration, ' : ''}${info.duration}` });
   const subtitle = `${level === 0 ? `${pc.name} · Cantrip` : `${pc.name} · ${ord(level)}-level ${info.school}${cast > level ? ` · cast at ${ord(cast)} level` : ''}`}${how.free ? ` · ${how.free}` : ''}`;
   const dc = spellSaveDc(pc);
-  // Mage Armor cast with a slot (Armor of Shadows' is featureSpellCard's): their Armor Class up to 13 + Dex, unarmored.
+  // Mage Armor cast with a slot (Armor of Shadows' is featureSpellCard's): the Armor Class it would give the caster
+  // (13 + Dex, unarmored), offered on the card (CardActions: Use As Your Armor Class), not set: it may be on someone else.
   const armored = !how.free && (slot > 0 || how.pact) && info.name.toLowerCase() === 'mage armor' ? mageArmorAc(pc) : null;
-  if (armored) {
-    facts.push({ label: 'Armor Class', value: `${pc.ac} → ${armored} (on yourself)` });
-    changes.ac = armored;
-  }
+  if (armored) facts.push({ label: 'Armor Class', value: `${pc.ac} → ${armored} on yourself (13 + Dex, unarmored)` });
   return {
     card: {
       kind: 'spell',
@@ -213,6 +211,7 @@ export function spellCard(sheet: PlayerCharacter, name: string, info: SpellInfo 
       text: [info.text, info.higher && `At Higher Levels. ${info.higher}`].filter(Boolean).join('\n\n'),
       ...(fx.save && dc ? { save: { ability: fx.save, dc } } : {}),
       ...(info.concentration ? { concentration: info.name } : {}),
+      ...(armored ? { armor: { pcId: pc.id, ac: armored } } : {}),
     },
     changes,
   };
@@ -228,10 +227,10 @@ export function featureSpellCard(pc: PlayerCharacter, feature: Feature, info: Sp
   const owner = rules.featureOwner(classesOf(pc), feature).cls?.name;
   const sent = spellCard(pc, feature.spell ?? '', info, 0, o, rng, { rules, free: feature.name, ...(owner ? { className: owner } : {}) });
   const traits = feature.uses ? (pc.traits ?? []).map((t) => (t.id === feature.id ? { ...t, uses: { ...feature.uses!, used: feature.uses!.used + 1 } } : t)) : undefined;
-  // Armor of Shadows: Mage Armor on themselves, their Armor Class up to 13 + Dex.
+  // Armor of Shadows: Mage Armor on themselves, their Armor Class up to 13 + Dex: offered on the card (Use As Your Armor Class), not set.
   const ac = shadowArmorAc(pc, feature);
-  const card = ac ? { ...sent.card, facts: [...(sent.card.facts ?? []), { label: 'Armor Class', value: `${pc.ac} → ${ac}` }] } : sent.card;
-  return { card, changes: { ...sent.changes, ...(traits ? { traits } : {}), ...(ac ? { ac } : {}) } };
+  const card = ac ? { ...sent.card, facts: [...(sent.card.facts ?? []), { label: 'Armor Class', value: `${pc.ac} → ${ac}` }], armor: { pcId: pc.id, ac } } : sent.card;
+  return { card, changes: { ...sent.changes, ...(traits ? { traits } : {}) } };
 }
 
 /** A feature: its text; used (`use`), a use ticked and its roll (Second Wind's 1d10 + level), and what it gives back (Magical Cunning's Pact Magic slots). */

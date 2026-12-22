@@ -167,8 +167,9 @@ test('Armor of Shadows: Mage Armor on themselves at will, Armor Class 13 + Dex (
   assert.equal(shadowArmorAc(vex([], 16), armor), null, 'no better than now');
   assert.equal(shadowArmorAc(vex([]), inv('Fiendish Vigor')), null);
   assert.equal(shadowArmorAc(vex([]), inv('Armor of Shadows', undefined, OLD)), 15, 'the 2014 invocation too');
-  // Cast from the sheet: the card says so, and the Armor Class changes.
+  // Cast from the sheet: the card says so, and offers the Armor Class (never set by itself).
   const sent = featureSpellCard(vex([]), armor, SRD_SPELLS.find((s) => s.name === 'Mage Armor'), o, () => 0.5, NEW);
-  assert.equal(sent.changes?.ac, 15);
+  assert.equal(sent.changes?.ac, undefined);
+  assert.equal(sent.card.armor?.ac, 15);
   assert.ok(sent.card.facts?.some((f) => f.label === 'Armor Class' && f.value === '12 → 15'));
 });
