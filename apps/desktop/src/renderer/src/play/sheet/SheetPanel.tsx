@@ -401,10 +401,10 @@ function PcSheet({ pc, world, options: picked, send, speaker }: { pc: PlayerChar
                   <HeartIcon /> Spend A d{die} ({max - used}/{max})
                 </Button>
               ))}
-              <Button variant="outline" size="xs" onClick={() => send({ ...textCard('Short Rest', pc.name, rules.play.shortRest), changes: shortRestBy(rules, pc) })}>
+              <Button variant="outline" size="xs" onClick={() => send({ ...textCard('Short Rest', pc.name, rules.play.shortRest), changes: shortRestBy(rules, pc, auto) })}>
                 <SunIcon /> Short Rest
               </Button>
-              <Button variant="outline" size="xs" onClick={() => { const rested = longRestBy(rules, pc); send(rested ? { ...textCard('Long Rest', pc.name, rules.play.longRest), changes: rested } : textCard('Long Rest', pc.name, NO_LONG_REST)); }}>
+              <Button variant="outline" size="xs" onClick={() => { const rested = longRestBy(rules, pc, auto); send(rested ? { ...textCard('Long Rest', pc.name, rules.play.longRest), changes: rested } : textCard('Long Rest', pc.name, NO_LONG_REST)); }}>
                 <MoonIcon /> Long Rest
               </Button>
             </div>

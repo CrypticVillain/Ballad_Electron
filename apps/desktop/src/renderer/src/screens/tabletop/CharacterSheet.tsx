@@ -1,4 +1,6 @@
 import { useNavigate } from '@tanstack/react-router';
+import { tableRules } from '@/play/table/rules';
+import { useVault } from '@/stores/vault';
 import { AlertTriangleIcon, MessageSquareShareIcon, CircleIcon, CircleCheckIcon, CircleDotIcon, EyeIcon, GemIcon, HeartIcon, LockIcon, LockOpenIcon, MoonIcon, PencilIcon, PlusIcon, ShieldCheckIcon, SparklesIcon, SwordIcon, Trash2Icon, XIcon } from 'lucide-react';
 import { createContext, Fragment, useContext, useEffect, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
@@ -888,7 +890,8 @@ function WeightInput({ value, onChange }: { value: number; onChange: (value: num
 
 /** A long rest by their rules (lib/rulesets/rest.ts: hit dice, exhaustion), with Undo. In Play Mode, the table's told too. Not at 0 hit points. */
 export function takeLongRest(pc: PlayerCharacter, play?: PlayMode | null, rules: Ruleset = characterRulesetNow(pc)) {
-  const rested = longRestBy(rules, pc);
+  // Table Settings → Apply Rules Automatically, the campaign's (none: on).
+  const rested = longRestBy(rules, pc, tableRules(useVault.getState().vault.worlds[pc.worldId ?? '']).applyRules);
   if (!rested) {
     if (play) return play.send(textCard('Long Rest', pc.name, NO_LONG_REST));
     return void toast('No Long Rest', { description: NO_LONG_REST });

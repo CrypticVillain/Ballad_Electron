@@ -13,19 +13,24 @@ import type { Ruleset } from './types';
  * (uses that come back on one), and a 2024 ranger's Tireless takes a level
  * of exhaustion off.
  */
-export function longRestBy(rules: Ruleset, pc: PlayerCharacter): Partial<PlayerCharacter> | null {
+/**
+ * `auto`: Table Settings → Apply Rules Automatically. Off, a rest is only the rest itself (hit points, hit dice,
+ * slots, uses, exhaustion); what features would add to it (Rage ending, Resourceful's Heroic Inspiration, Tireless)
+ * is left for the player to do by hand.
+ */
+export function longRestBy(rules: Ruleset, pc: PlayerCharacter, auto = true): Partial<PlayerCharacter> | null {
   if (pc.hp.current <= 0) return null;
   // Rage lasts minutes at most: a rest ends it.
-  const rested: Partial<PlayerCharacter> = { ...longRest(pc), hitDiceUsed: rules.play.hitDiceAfterLongRest(pc), ...(pc.raging ? { raging: false } : {}) };
-  const resourceful = rules.feats.length > 0 && (pc.traits ?? []).some((t) => t.name === 'Resourceful') ? { inspiration: true } : {};
+  const rested: Partial<PlayerCharacter> = { ...longRest(pc), hitDiceUsed: rules.play.hitDiceAfterLongRest(pc), ...(auto && pc.raging ? { raging: false } : {}) };
+  const resourceful = auto && rules.feats.length > 0 && (pc.traits ?? []).some((t) => t.name === 'Resourceful') ? { inspiration: true } : {};
   return exhaustionLevel(pc, rules.exhaustion.max) > 0 ? { ...rested, ...resourceful, ...exhaustionAfterLongRest(rules, pc) } : { ...rested, ...resourceful };
 }
 
 /** A short rest: uses back; Tireless (2024 ranger, level 10) takes one level of exhaustion off. */
-export function shortRestBy(rules: Ruleset, pc: PlayerCharacter): Partial<PlayerCharacter> {
-  const rested: Partial<PlayerCharacter> = { ...shortRest(pc), ...(pc.raging ? { raging: false } : {}) };
+export function shortRestBy(rules: Ruleset, pc: PlayerCharacter, auto = true): Partial<PlayerCharacter> {
+  const rested: Partial<PlayerCharacter> = { ...shortRest(pc), ...(auto && pc.raging ? { raging: false } : {}) };
   const level = exhaustionLevel(pc, rules.exhaustion.max);
-  const tireless = rules.feats.length > 0 && (pc.traits ?? []).some((t) => t.name === 'Tireless');
+  const tireless = auto && rules.feats.length > 0 && (pc.traits ?? []).some((t) => t.name === 'Tireless');
   return tireless && level > 0 ? { ...rested, ...withExhaustion(pc, level - 1, rules.exhaustion.max) } : rested;
 }
 
