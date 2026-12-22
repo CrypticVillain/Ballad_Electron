@@ -36,6 +36,8 @@ import { useBoardUi } from '@/tabletop/battlemap/ui';
 import { afterRoll, rollEffects, rollerToken, type RollEffects } from '../table/effects';
 import { useTargets } from '../table/targets';
 import { EffectsList } from '../table/EffectsList';
+import { favoredRoll, type FavoredCheck } from '@/lib/rulesets/ranger';
+import { FavoredToggles, useFavoredArmed } from '@/screens/tabletop/RangerPicks';
 
 const ABILITIES: Ability[] = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
 const MODES: { value: RollMode; label: string }[] = [
@@ -166,6 +168,15 @@ function PcSheet({ pc, world, options: picked, send, speaker, fx, tokenId, acces
   // Raging: Advantage on Strength checks and saves (with automation on).
   const strength = (o: SheetOptions): SheetOptions => (raging && auto ? { ...o, mode: combineEdges([o.mode === 'normal' ? null : o.mode, 'advantage']) } : o);
   const [tab, setTab] = useState<Tab>('actions');
+  // A ranger's options for their next check (2014 Favored Enemy, Natural Explorer): turned on by the player, off after the roll it changed.
+  const favored = useFavoredArmed(pc);
+  const sendCheck = (check: FavoredCheck, o: SheetOptions, make: (o: SheetOptions) => Sent) => {
+    const f = favoredRoll(pc, check, favored.armed);
+    const changed = f.advantage || f.bonus > 0;
+    const sent = make(changed ? { ...o, mode: f.advantage ? combineEdges([o.mode === 'normal' ? null : o.mode, 'advantage']) : o.mode, d20Extra: f.bonus ? `${o.d20Extra}+${f.bonus}` : o.d20Extra } : o);
+    send(changed ? { ...sent, card: { ...sent.card, facts: [...(sent.card.facts ?? []), { label: 'Options', value: f.notes.join(' · ') }] } } : sent);
+    if (changed) favored.used();
+  };
   const spells = useSpells();
   const items = useItems();
   const [amount, setAmount] = useState('');
@@ -310,15 +321,16 @@ function PcSheet({ pc, world, options: picked, send, speaker, fx, tokenId, acces
             {ABILITIES.map((a) => (
               <div key={a} className="flex items-center gap-1 rounded-lg border bg-background px-2 py-1.5">
                 <span className="w-10 font-mono text-[11px] uppercase">{a}</span>
-                <RollButton label={`${ABILITY_NAME[a]} check`} text={signed(modifier(pc.abilities[a]))} onClick={() => send(checkCard(pc.name, a, pc.abilities[a], a === 'str' ? strength(options) : options))} />
+                <RollButton label={`${ABILITY_NAME[a]} check`} text={signed(modifier(pc.abilities[a]))} onClick={() => sendCheck({ ability: a }, a === 'str' ? strength(options) : options, (o) => checkCard(pc.name, a, pc.abilities[a], o))} />
                 <RollButton label={`${ABILITY_NAME[a]} save`} text={`Save ${signed(saveBonus(pc, a))}`} onClick={() => send(saveCard(pc, a, a === 'str' ? strength(options) : options))} strong={pc.saves.includes(a)} />
               </div>
             ))}
           </div>
+          <FavoredToggles pc={pc} />
           <ul aria-label="Skills" className="flex flex-col">
             {SKILLS.map((s) => (
               <li key={s.name}>
-                <button type="button" aria-label={`${s.name} check`} onClick={() => send(skillCard(pc, s.name, s.ability === 'str' ? strength(options) : options))} className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left text-[13px] hover:bg-muted">
+                <button type="button" aria-label={`${s.name} check`} onClick={() => sendCheck({ skill: s.name }, s.ability === 'str' ? strength(options) : options, (o) => skillCard(pc, s.name, o))} className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left text-[13px] hover:bg-muted">
                   <span className={cn('size-1.5 rounded-full', pc.expertise.includes(s.name) ? 'bg-primary' : pc.skills.includes(s.name) ? 'bg-foreground' : 'border border-muted-foreground')} />
                   <span className="flex-1">{s.name}</span>
                   <span className="font-mono text-[10.5px] text-muted-foreground uppercase">{s.ability}</span>
