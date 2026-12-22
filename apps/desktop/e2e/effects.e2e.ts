@@ -100,9 +100,9 @@ describe('Timed effects, pushes and damage defenses', () => {
   };
   /** The chat, open. */
   const openChat = async () => {
-    // Beside the sheet, the GM's side panel leaves the chat no room: folded away while rolling.
-    await sidePanel(false);
-    if (!(await chat().count())) await play.getByRole('button', { name: 'Chat', exact: true }).click();
+    // (By the header's button: just after a dropdown, the page is hidden from the accessibility tree a moment.)
+    const button = play.getByRole('button', { name: 'Chat', exact: true });
+    if ((await button.getAttribute('aria-pressed')) !== 'true') await button.click();
     await chat().waitFor();
   };
   const sent = (title: string) => of('tableLog').filter((e) => e.card?.title === title);
@@ -127,12 +127,13 @@ describe('Timed effects, pushes and damage defenses', () => {
   };
   const next = async () => {
     const before = road().combat.turn + road().combat.round * 10;
-    // (Beside the sheet, the chat and the token panel, the board's tools sit over it: a click straight on the button.)
-    await order().getByRole('button', { name: 'Next' }).dispatchEvent('click');
+    await order().getByRole('button', { name: 'Next' }).click();
     await until('the next turn', () => road().combat.turn + road().combat.round * 10 !== before);
   };
   const pick = async (id: string) => {
     await sidePanel(true);
+    // The whole map in view, beside the panels: the token's there to click.
+    await play.getByRole('button', { name: 'Fit The Map' }).click();
     await play.locator(`[data-token="${id}"]`).click();
     await play.getByRole('complementary', { name: 'Picked token' }).waitFor();
   };

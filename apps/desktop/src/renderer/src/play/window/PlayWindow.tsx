@@ -1,5 +1,5 @@
-import { BookOpenIcon, DicesIcon, MessageSquareIcon, ScrollTextIcon, NotebookPenIcon, EyeIcon, EyeOffIcon, ImageIcon, MusicIcon, StickyNoteIcon, PanelRightIcon, PlayIcon, ScrollIcon, SquareIcon, Volume2Icon, VolumeXIcon } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { BookOpenIcon, DicesIcon, MessageSquareIcon, ScrollTextIcon, NotebookPenIcon, EyeIcon, EyeOffIcon, ImageIcon, MusicIcon, StickyNoteIcon, PanelRightIcon, PlayIcon, ScrollIcon, SlidersHorizontalIcon, SquareIcon, Volume2Icon, VolumeXIcon } from 'lucide-react';
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Toaster } from 'sonner';
 import { Empty } from '@/components/shared/bits';
 import { ConfirmHost } from '@/components/shared/Confirm';
@@ -35,10 +35,11 @@ import { afterRoll } from '../table/effects';
 import { startConcentration } from '../table/apply';
 import { thrownOf, type RollCard } from '../sheet/rolls';
 import { PING_MS } from '../table/logic';
-import { TableSettingsRow } from '../table/TableSettings';
+import { TableSettingsDialog, TableSettingsRow } from '../table/TableSettings';
 import { GameLog, UndoRedo } from '../table/GameLog';
 import { setHistorySpeaker, startHistory } from '../table/history';
 import { setMuted, setVolume, useMuted, useTableMusic, useTableSounds, useVolume, type TableSound } from './music';
+import { arrange, bringBack, DOCK_WIDTH, PANEL_RAIL, rememberLayout, STAGE_MIN, useDock, useRowSize, type DockPanel } from './dock';
 
 /**
  * Play's window (#/play-window?owner=…&world=…): one campaign at the table, a
@@ -85,6 +86,8 @@ export function PlayWindow() {
       }
     };
     window.addEventListener('storage', onStorage);
+    // What this account had open at the table last time comes back (play/window/dock.ts).
+    const forget = rememberLayout();
     let stop = () => {};
     void window.api.table.load(owner, worldId).then((text) => {
       if (!text) return setState('gone');
@@ -96,18 +99,18 @@ export function PlayWindow() {
     });
     return () => {
       stop();
+      forget();
       window.removeEventListener('storage', onStorage);
     };
   }, [owner, worldId]);
 
-  // The dice (Ctrl+D), as in the main window: the tray pops out, or docks beside the board when pinned.
-  const dice = useUi((s) => s.dice);
-  const pinned = usePreferences((s) => s.dicePinned);
+  // The dice (Ctrl+D), as in the main window: the tray pops out, or docks beside the board when pinned (a column of
+  // the table's, play/window/dock.ts: folded onto the rail, Ctrl+D brings it back).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'd') {
         e.preventDefault();
-        useUi.getState().setDice(!useUi.getState().dice);
+        toggleDice();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -115,17 +118,13 @@ export function PlayWindow() {
   }, []);
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
-      <div className="flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col">
-          {state === 'ready' ? (
-            <Table owner={owner} />
-          ) : (
-            <div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">{state === 'loading' ? 'Setting the table…' : 'This campaign isn’t there any more.'}</div>
-          )}
-        </div>
-        {dice && pinned && <DockedDiceTray />}
-      </div>
+    // (Clipped, not a scroller: nothing, scrolling something into view included, can shift the window's columns out of it.)
+    <div className="flex h-screen flex-col overflow-clip bg-background text-foreground">
+      {state === 'ready' ? (
+        <Table owner={owner} />
+      ) : (
+        <div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">{state === 'loading' ? 'Setting the table…' : 'This campaign isn’t there any more.'}</div>
+      )}
       <DiceTray />
       <DiceOverlay />
       <ThemeSync />
@@ -133,6 +132,13 @@ export function PlayWindow() {
       <ConfirmHost />
     </div>
   );
+}
+
+/** The dice, opened or closed (the header's Dice, Ctrl+D): docked but folded onto the rail, it comes back instead. */
+function toggleDice() {
+  const open = useUi.getState().dice;
+  if (open && usePreferences.getState().dicePinned && bringBack('dice')) return;
+  useUi.getState().setDice(!open);
 }
 
 function Table({ owner }: { owner: string }) {
@@ -159,14 +165,15 @@ function Seated({ world, access, owner }: { world: World; access: BoardAccess; o
   useEffect(() => startHistory(speaker), [speaker.worldId, speaker.accountId]);
   useEffect(() => setHistorySpeaker(speaker), [speaker]);
   useTabletopSheets(world, speaker);
-  // Beside the board, under the header: the sheet, then the chat.
-  const panels = (
-    <>
-      {sheet && <SheetPanel world={world} access={access} speaker={speaker} onClose={() => setSheet(false)} />}
-      {log && <TableLog speaker={speaker} gm={access.gm} people={people} onClose={() => setLog(false)} />}
-      {events && <GameLog speaker={speaker} gm={access.gm} onClose={() => setEvents(false)} />}
-    </>
-  );
+  // Beside the board, under the header: the sheet, then the chat, the game log and the docked dice (each a column: Row).
+  const dice = useUi((s) => s.dice);
+  const pinned = usePreferences((s) => s.dicePinned);
+  const panels: Panels = {
+    sheet: sheet && <SheetPanel world={world} access={access} speaker={speaker} onClose={() => setSheet(false)} />,
+    chat: log && <TableLog speaker={speaker} gm={access.gm} people={people} onClose={() => setLog(false)} />,
+    log: events && <GameLog speaker={speaker} gm={access.gm} onClose={() => setEvents(false)} />,
+    dice: dice && pinned && <DockedDiceTray />,
+  };
   // The GM's window clears pings left behind (one whose window closed before it went).
   useEffect(() => {
     if (!access.gm) return;
@@ -211,14 +218,28 @@ function useTabletopSheets(world: World, speaker: Speaker) {
   );
 }
 
+/**
+ * How much the header leaves out to fit the window (Header measures it):
+ * 0 everything, 1 no track names, 2 the panel buttons as icons, 3 the scene's
+ * buttons as icons too. Every button stays, its name in its tooltip and label.
+ */
+const Compact = createContext(0);
+
+/** A header button's label: shown, or only its tooltip's and screen readers' once the header is tight. */
+function Label({ children, from }: { children: ReactNode; from: number }) {
+  return <span className={cn(useContext(Compact) >= from && 'sr-only')}>{children}</span>;
+}
+
+const HEADER_BUTTON = 'shrink-0 rounded-full font-mono text-xs tracking-[0.08em] uppercase';
+
 /** The header's Sheet button: your character's sheet beside the board, rolling into the chat. */
 function SheetButton() {
   const open = usePlayUi((s) => s.sheet);
   const setSheet = usePlayUi((s) => s.setSheet);
   return (
     <Hint label={open ? 'Close The Sheet' : 'Your Sheet: roll checks, attacks, spells and more into the chat'}>
-      <Button variant="outline" size="sm" aria-label="Sheet" aria-pressed={open} className="rounded-full font-mono text-xs tracking-[0.08em] uppercase" onClick={() => setSheet(!open)}>
-        <ScrollTextIcon /> Sheet
+      <Button variant="outline" size="sm" aria-label="Sheet" aria-pressed={open} className={HEADER_BUTTON} onClick={() => (open && bringBack('sheet')) || setSheet(!open)}>
+        <ScrollTextIcon /> <Label from={2}>Sheet</Label>
       </Button>
     </Hint>
   );
@@ -237,8 +258,8 @@ function LogButton({ world, access }: { world: World; access: BoardAccess }) {
   const unread = !open && count > seen;
   return (
     <Hint label={open ? 'Close The Chat' : 'The Table’s Chat: messages, private messages, rolls'}>
-      <Button variant="outline" size="sm" aria-label="Chat" aria-pressed={open} data-unread={unread || undefined} className="relative rounded-full font-mono text-xs tracking-[0.08em] uppercase" onClick={() => setLog(!open)}>
-        <MessageSquareIcon /> Chat
+      <Button variant="outline" size="sm" aria-label="Chat" aria-pressed={open} data-unread={unread || undefined} className={cn(HEADER_BUTTON, 'relative')} onClick={() => (open && bringBack('chat')) || setLog(!open)}>
+        <MessageSquareIcon /> <Label from={2}>Chat</Label>
         {unread && <span aria-hidden className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-primary" />}
       </Button>
     </Hint>
@@ -251,8 +272,8 @@ function EventsButton() {
   const setEvents = usePlayUi((s) => s.setEvents);
   return (
     <Hint label={open ? 'Close The Log' : 'The Game Log: everything that happens at the table'}>
-      <Button variant="outline" size="sm" aria-label="Log" aria-pressed={open} className="rounded-full font-mono text-xs tracking-[0.08em] uppercase" onClick={() => setEvents(!open)}>
-        <ScrollIcon /> Log
+      <Button variant="outline" size="sm" aria-label="Log" aria-pressed={open} className={HEADER_BUTTON} onClick={() => (open && bringBack('log')) || setEvents(!open)}>
+        <ScrollIcon /> <Label from={2}>Log</Label>
       </Button>
     </Hint>
   );
@@ -286,16 +307,18 @@ function MusicControls({ scene }: { scene: PlayScene | undefined }) {
   const tracks = useVault((s) => s.vault.music);
   const muted = useMuted();
   const volume = useVolume();
+  const compact = useContext(Compact) >= 1;
   const playing = scene?.nowPlaying ? tracks[scene.nowPlaying.trackId] : undefined;
   const layers = (scene?.ambience ?? []).filter((l) => scene?.ambiencePlaying?.[l.trackId] && tracks[l.trackId] && !tracks[l.trackId]!.deletedAt).map((l) => tracks[l.trackId]!.name || 'Untitled Track');
+  const now = playing ? playing.name || 'Untitled Track' : 'No music';
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex shrink-0 items-center gap-2" title={compact ? [now, ...layers].join(' + ') : undefined}>
       <MusicIcon className={cn('size-4', (playing || layers.length) && !muted ? 'text-primary' : 'text-muted-foreground')} />
-      <span aria-label="Now playing" className="max-w-48 truncate text-[12.5px] text-muted-foreground">
-        {playing ? playing.name || 'Untitled Track' : 'No music'}
+      <span aria-label="Now playing" className={cn('max-w-48 truncate text-[12.5px] text-muted-foreground', compact && 'sr-only')}>
+        {now}
       </span>
       {layers.length > 0 && (
-        <span aria-label="Ambience playing" title={layers.join(', ')} className="max-w-36 truncate text-[12px] text-muted-foreground">
+        <span aria-label="Ambience playing" title={layers.join(', ')} className={cn('max-w-36 truncate text-[12px] text-muted-foreground', compact && 'sr-only')}>
           + {layers.length === 1 ? layers[0] : `${layers.length} layers`}
         </span>
       )}
@@ -309,116 +332,247 @@ function MusicControls({ scene }: { scene: PlayScene | undefined }) {
   );
 }
 
+/**
+ * The window's header: the campaign and scene, the scene's buttons (`children`), the music, and the
+ * buttons for what's beside the board. Too narrow for it all, it leaves out the track names, then
+ * the buttons' words (Compact): it never runs out of the window.
+ */
 function Header({ world, scene, access, children }: { world: World; scene: PlayScene | undefined; access: BoardAccess; children?: React.ReactNode }) {
+  const ref = useRef<HTMLElement>(null);
+  const [compact, setCompact] = useState(0);
+  // Wider again: start from everything, and leave out only what still doesn't fit (below).
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth > width) setCompact(0);
+      width = el.clientWidth;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  // After every render (what's in it changes: the scene's buttons, the track's name), before it's painted.
+  useLayoutEffect(() => {
+    const fit = () => {
+      const el = ref.current;
+      if (el && el.scrollWidth > el.clientWidth + 1) setCompact((c) => Math.min(3, c + 1));
+    };
+    fit();
+  });
+  const dice = useUi((s) => s.dice);
   return (
-    <header className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
-      <span className="font-display text-lg font-black tracking-wide uppercase">Play</span>
-      <span className="truncate text-[13px] text-muted-foreground">
-        {world.name || 'Untitled Campaign'}
-        {scene ? ` · ${scene.name || 'Untitled Scene'}` : ''}
-      </span>
-      <span className="flex-1" />
-      {children}
-      <MusicControls scene={scene} />
-      {access.gm && <UndoRedo worldId={world.id} />}
-      <SheetButton />
-      <LogButton world={world} access={access} />
-      <EventsButton />
-      <Hint label="Dice (Ctrl+D)">
-        <Button variant="outline" size="sm" className="rounded-full font-mono text-xs tracking-[0.08em] uppercase" onClick={() => useUi.getState().setDice(!useUi.getState().dice)}>
-          <DicesIcon /> Dice
-        </Button>
-      </Hint>
-    </header>
+    <Compact.Provider value={compact}>
+      <header ref={ref} className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
+        <span className="shrink-0 font-display text-lg font-black tracking-wide uppercase">Play</span>
+        <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground" title={`${world.name || 'Untitled Campaign'}${scene ? ` · ${scene.name || 'Untitled Scene'}` : ''}`}>
+          {world.name || 'Untitled Campaign'}
+          {scene ? ` · ${scene.name || 'Untitled Scene'}` : ''}
+        </span>
+        {children}
+        <MusicControls scene={scene} />
+        {access.gm && (
+          <span className="flex shrink-0 items-center">
+            <UndoRedo worldId={world.id} />
+          </span>
+        )}
+        <SheetButton />
+        <LogButton world={world} access={access} />
+        <EventsButton />
+        <Hint label="Dice (Ctrl+D)">
+          <Button variant="outline" size="sm" aria-label="Dice" aria-pressed={dice} className={HEADER_BUTTON} onClick={toggleDice}>
+            <DicesIcon /> <Label from={2}>Dice</Label>
+          </Button>
+        </Hint>
+      </header>
+    </Compact.Provider>
   );
 }
 
-function GmTable({ world, access, panels }: { world: World; access: BoardAccess; panels: React.ReactNode }) {
+/** What can sit beside the board, each in a column of its own (a falsy one isn't open). */
+type Panels = Partial<Record<Exclude<DockPanel, 'side'>, ReactNode>>;
+
+const PANEL_INFO: Record<DockPanel, { label: string; icon: typeof MusicIcon }> = {
+  side: { label: 'Scene Settings', icon: PanelRightIcon },
+  sheet: { label: 'The Sheet', icon: ScrollTextIcon },
+  chat: { label: 'The Chat', icon: MessageSquareIcon },
+  log: { label: 'The Log', icon: ScrollIcon },
+  dice: { label: 'The Dice', icon: DicesIcon },
+};
+
+/**
+ * The row under the header (play/window/dock.ts): the Scenes sidebar (the GM's: `scenes`, open or
+ * folded to a rail), the board or what's in its place (`stage`, told whether the GM's side panel
+ * has room beside the board), the panels, and the rail of those folded for want of room. The
+ * row's columns are panes (data-panes: the suite's styles may set them apart).
+ */
+function Row({ gm, stage, side, scenes, board, panels }: { gm: boolean; stage: number; side: boolean; scenes?: (rail: boolean) => ReactNode; board: (side: boolean, least: number) => ReactNode; panels: Panels }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const { width, gap } = useRowSize(ref);
+  const recent = useDock((s) => s.recent);
+  const open = { side, sheet: Boolean(panels.sheet), chat: Boolean(panels.chat), log: Boolean(panels.log), dice: Boolean(panels.dice) };
+  const { scenes: left, shown, folded, stage: least } = arrange({ width, gap, gm, stage, open, recent });
+  const key = folded.join(' ');
+  useLayoutEffect(() => {
+    if (useDock.getState().folded.join(' ') !== key) useDock.setState({ folded: key ? (key.split(' ') as DockPanel[]) : [] });
+  }, [key]);
+  return (
+    <div ref={ref} data-panes="" className="flex min-h-0 flex-1">
+      {left !== 'none' && scenes?.(left === 'rail')}
+      {board(shown.has('side'), least)}
+      {(['sheet', 'chat', 'log', 'dice'] as const).map((p) => shown.has(p) && <Fragment key={p}>{panels[p]}</Fragment>)}
+      {folded.length > 0 && <FoldedRail folded={folded} />}
+    </div>
+  );
+}
+
+/** The panels open but folded for want of room, at the right edge: a click brings one back (folding another). */
+function FoldedRail({ folded }: { folded: DockPanel[] }) {
+  const touch = useDock((s) => s.touch);
+  return (
+    <nav aria-label="Folded panels" className="flex shrink-0 flex-col items-center gap-1.5 border-l bg-sidebar py-2" style={{ width: PANEL_RAIL }}>
+      {folded.map((p) => {
+        const { label, icon: Icon } = PANEL_INFO[p];
+        return (
+          <Hint key={p} label={`Show ${label} (no room for it beside the others)`} side="left">
+            <Button variant="ghost" size="icon" aria-label={`Show ${label}`} data-folded={p} onClick={() => touch(p)}>
+              <Icon />
+            </Button>
+          </Hint>
+        );
+      })}
+    </nav>
+  );
+}
+
+function GmTable({ world, access, panels }: { world: World; access: BoardAccess; panels: Panels }) {
   const { scene, liveId, scenes } = useOpenScene(world);
   const panel = usePlayUi((s) => s.panel);
   const setPanel = usePlayUi((s) => s.setPanel);
   const setSceneId = usePlayUi((s) => s.setSceneId);
   const page = usePlayUi((s) => s.page);
   const setPage = usePlayUi((s) => s.setPage);
+  const handoutId = usePlayUi((s) => s.handoutId);
+  const handout = useVault((s) => (handoutId ? s.vault.handouts[handoutId] : undefined));
+  const handoutOpen = Boolean(handout && !handout.deletedAt && handout.sceneId === scene?.id);
+  const [settings, setSettings] = useState(false);
+  // A token picked: its panel comes forward (if it was folded for want of room).
+  const picking = useBoardUi((s) => s.selected.length > 0);
+  useEffect(() => {
+    if (picking && usePlayUi.getState().panel) useDock.getState().touch('side');
+  }, [picking]);
   const pageRow = (value: 'music' | 'library' | 'scratchpad', label: string, Icon: typeof MusicIcon) => (
     <button type="button" onClick={() => setPage(value)} aria-current={page === value ? 'page' : undefined} className={cn(SIDEBAR_ROW, page === value && SIDEBAR_ROW_ON)}>
       <Icon className="size-4 shrink-0" strokeWidth={1.75} />
       <span className="min-w-0 flex-1 truncate">{label}</span>
     </button>
   );
+  const pageIcon = (value: 'music' | 'library' | 'scratchpad', label: string, Icon: typeof MusicIcon) => (
+    <Hint key={value} label={label} side="right">
+      <Button variant="ghost" size="icon" aria-label={label} aria-current={page === value ? 'page' : undefined} onClick={() => setPage(value)} className={cn(page === value && 'bg-sidebar-accent text-sidebar-accent-foreground')}>
+        <Icon strokeWidth={1.75} />
+      </Button>
+    </Hint>
+  );
   const live = scenes.find((s) => s.id === liveId);
   const shownOnly = Boolean(world.tabletop?.live?.shownOnly);
+  const sideOpen = panel && !page && Boolean(scene) && !handoutOpen;
   return (
     <>
       <TableMusic scene={live} />
       <Header world={world} scene={scene} access={access}>
         {scene &&
           (scene.id === liveId && !shownOnly ? (
-            <Button size="sm" variant="outline" className="rounded-full font-mono text-xs tracking-[0.08em] uppercase" onClick={() => stopScene(world)}>
-              <SquareIcon /> Stop The Scene
-            </Button>
+            <Hint label="Stop The Scene">
+              <Button size="sm" variant="outline" aria-label="Stop The Scene" className={HEADER_BUTTON} onClick={() => stopScene(world)}>
+                <SquareIcon /> <Label from={3}>Stop The Scene</Label>
+              </Button>
+            </Hint>
           ) : (
             <>
               {scene.id === liveId ? (
-                <Hint label="The players stop seeing it">
-                  <Button size="sm" variant="outline" className="rounded-full font-mono text-xs tracking-[0.08em] uppercase" onClick={() => stopScene(world)}>
-                    <EyeOffIcon /> Hide Scene
+                <Hint label="Hide Scene: the players stop seeing it">
+                  <Button size="sm" variant="outline" aria-label="Hide Scene" className={HEADER_BUTTON} onClick={() => stopScene(world)}>
+                    <EyeOffIcon /> <Label from={3}>Hide Scene</Label>
                   </Button>
                 </Hint>
               ) : (
-                <Hint label="The players see it, before it starts: no music yet">
-                  <Button size="sm" variant="outline" className="rounded-full font-mono text-xs tracking-[0.08em] uppercase" onClick={() => showScene(world, scene)}>
-                    <EyeIcon /> Show Scene
+                <Hint label="Show Scene: the players see it, before it starts (no music yet)">
+                  <Button size="sm" variant="outline" aria-label="Show Scene" className={HEADER_BUTTON} onClick={() => showScene(world, scene)}>
+                    <EyeIcon /> <Label from={3}>Show Scene</Label>
                   </Button>
                 </Hint>
               )}
-              <Button size="sm" className="rounded-full font-mono text-xs tracking-[0.08em] uppercase" onClick={() => startScene(world, scene)}>
-                <PlayIcon /> Start {live && scene.id !== liveId ? 'This Scene' : 'The Scene'}
-              </Button>
+              <Hint label={`Start ${live && scene.id !== liveId ? 'This Scene' : 'The Scene'}`}>
+                <Button size="sm" aria-label={`Start ${live && scene.id !== liveId ? 'This Scene' : 'The Scene'}`} className={HEADER_BUTTON} onClick={() => startScene(world, scene)}>
+                  <PlayIcon /> <Label from={3}>Start {live && scene.id !== liveId ? 'This Scene' : 'The Scene'}</Label>
+                </Button>
+              </Hint>
             </>
           ))}
         {!page && (
           <Hint label={panel ? 'Hide Settings' : 'Show Settings'}>
-            <Button variant="ghost" size="icon" aria-label="Scene Settings" aria-pressed={panel} onClick={() => setPanel(!panel)} className={cn(panel && 'text-primary')}>
+            <Button variant="ghost" size="icon" aria-label="Scene Settings" aria-pressed={panel} onClick={() => (panel && bringBack('side')) || setPanel(!panel)} className={cn('shrink-0', panel && 'text-primary')}>
               <PanelRightIcon />
             </Button>
           </Hint>
         )}
       </Header>
-      <div className="flex min-h-0 flex-1">
-        <ScenesSidebar
-          world={world}
-          sceneId={scene?.id}
-          picked={!page}
-          footer={
-            <>
-              {pageRow('music', 'Music', MusicIcon)}
-              {pageRow('library', 'Library', BookOpenIcon)}
-              {pageRow('scratchpad', 'Scratchpad', NotebookPenIcon)}
-              <TableSettingsRow world={world} />
-            </>
-          }
-        />
-        {page === 'library' ? (
-          <PlayLibrary world={world} access={access} />
-        ) : page === 'music' ? (
-          <PlayMusic world={world} />
-        ) : page === 'scratchpad' ? (
-          <PlayScratchpad world={world} />
-        ) : (
-          // The table: a map-and-board surface (the style's effects lie under the board). It keeps some width with
-          // every panel open (Sheet, Chat and Log give way: they narrow to fit the window).
-          <div data-surface="map" className="flex min-w-[480px] flex-1 bg-background">
-            {scene ? <SceneStage key={scene.id} world={world} scene={scene} access={access} panel={panel} session onDeleted={() => setSceneId(null)} /> : <NoScenes />}
-          </div>
+      <Row
+        gm
+        stage={page === 'library' ? STAGE_MIN.library : page === 'music' ? STAGE_MIN.music : page || handoutOpen ? STAGE_MIN.page : STAGE_MIN.board}
+        side={sideOpen}
+        panels={panels}
+        scenes={(rail) => (
+          <ScenesSidebar
+            world={world}
+            sceneId={scene?.id}
+            picked={!page}
+            rail={rail}
+            railFooter={
+              <>
+                {pageIcon('music', 'Music', MusicIcon)}
+                {pageIcon('library', 'Library', BookOpenIcon)}
+                {pageIcon('scratchpad', 'Scratchpad', NotebookPenIcon)}
+                <Hint label="Table Settings" side="right">
+                  <Button variant="ghost" size="icon" aria-label="Table Settings" onClick={() => setSettings(true)}>
+                    <SlidersHorizontalIcon strokeWidth={1.75} />
+                  </Button>
+                </Hint>
+              </>
+            }
+            footer={
+              <>
+                {pageRow('music', 'Music', MusicIcon)}
+                {pageRow('library', 'Library', BookOpenIcon)}
+                {pageRow('scratchpad', 'Scratchpad', NotebookPenIcon)}
+                <TableSettingsRow world={world} />
+              </>
+            }
+          />
         )}
-        {panels}
-      </div>
+        board={(side, least) =>
+          page === 'library' ? (
+            <PlayLibrary world={world} access={access} />
+          ) : page === 'music' ? (
+            <PlayMusic world={world} />
+          ) : page === 'scratchpad' ? (
+            <PlayScratchpad world={world} />
+          ) : (
+            // The table: a map-and-board surface (the style's effects lie under the board). It keeps some width with
+            // every panel open (the panels narrow, then fold onto a rail: Row).
+            <div data-surface="map" className="flex min-w-0 flex-1 bg-background" style={{ minWidth: least + (side ? DOCK_WIDTH.side.width : 0) }}>
+              {scene ? <SceneStage key={scene.id} world={world} scene={scene} access={access} panel={side} session onDeleted={() => setSceneId(null)} /> : <NoScenes />}
+            </div>
+          )
+        }
+      />
+      {settings && <TableSettingsDialog world={world} onClose={() => setSettings(false)} />}
     </>
   );
 }
 
-function PlayerTable({ world, access, panels }: { world: World; access: BoardAccess; panels: React.ReactNode }) {
+function PlayerTable({ world, access, panels }: { world: World; access: BoardAccess; panels: Panels }) {
   const liveId = world.tabletop?.live?.sceneId ?? null;
   const scene = useRecord('playScenes', liveId);
   const pcs = useLive('pcs');
@@ -436,11 +590,14 @@ function PlayerTable({ world, access, panels }: { world: World; access: BoardAcc
   );
   useEffect(() => setSelected([]), [scene?.id, setSelected]);
   const open = handouts.find((h) => h.id === handoutId);
+  const playing = mine.length ? `Playing ${mine.join(', ')}` : 'At the table';
   return (
     <>
       <TableMusic scene={scene} />
       <Header world={world} scene={scene} access={access}>
-        <span className="font-mono text-[11px] tracking-wide text-muted-foreground uppercase">{mine.length ? `Playing ${mine.join(', ')}` : 'At the table'}</span>
+        <span title={playing} className="max-w-56 min-w-0 shrink truncate font-mono text-[11px] tracking-wide text-muted-foreground uppercase">
+          {playing}
+        </span>
       </Header>
       {scene && handouts.length > 0 && (
         <nav aria-label="Handouts" className="flex shrink-0 items-center gap-1 overflow-x-auto border-b px-3 py-1.5">
@@ -457,19 +614,24 @@ function PlayerTable({ world, access, panels }: { world: World; access: BoardAcc
           })}
         </nav>
       )}
-      <div className="flex min-h-0 flex-1">
-        {/* The table: a map-and-board surface (the style's effects lie under the board). */}
-        <div data-surface="map" className="flex min-w-[480px] flex-1 bg-background">
-          {scene ? (
-            <SceneStage key={scene.id} world={world} scene={scene} access={access} panel={false} session onDeleted={() => {}} />
-          ) : (
-            <main className="flex min-w-0 flex-1 items-center justify-center">
-              <Empty title="Waiting For The GM">The GM hasn’t shown a scene yet. When they do, it shows here.</Empty>
-            </main>
-          )}
-        </div>
-        {panels}
-      </div>
+      <Row
+        gm={false}
+        stage={open ? STAGE_MIN.page : STAGE_MIN.board}
+        side={false}
+        panels={panels}
+        board={(_, least) => (
+          // The table: a map-and-board surface (the style's effects lie under the board).
+          <div data-surface="map" className="flex min-w-0 flex-1 bg-background" style={{ minWidth: least }}>
+            {scene ? (
+              <SceneStage key={scene.id} world={world} scene={scene} access={access} panel={false} session onDeleted={() => {}} />
+            ) : (
+              <main className="flex min-w-0 flex-1 items-center justify-center">
+                <Empty title="Waiting For The GM">The GM hasn’t shown a scene yet. When they do, it shows here.</Empty>
+              </main>
+            )}
+          </div>
+        )}
+      />
     </>
   );
 }

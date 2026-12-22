@@ -28,7 +28,7 @@ export function GameLog({ speaker, gm, onClose }: { speaker: Speaker; gm: boolea
     list.current?.scrollTo({ top: list.current.scrollHeight });
   }, [events.length]);
   return (
-    <aside aria-label="Game log" className="flex w-[300px] min-w-[200px] shrink flex-col overflow-hidden border-l bg-sidebar">
+    <aside aria-label="Game log" className="flex w-[300px] min-w-[220px] shrink flex-col overflow-hidden border-l bg-sidebar">
       <header className="flex items-center gap-1 border-b px-3 py-2">
         <span className="font-display text-lg font-black tracking-wide uppercase">Log</span>
         <span className="flex-1" />

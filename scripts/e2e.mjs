@@ -88,6 +88,8 @@ const AREAS = [
   { when: /film\/|lib\/film/, files: ['film'] },
   // Play (play/) has its own files; Copy Campaign carries its scenes, so Tabletop's file too.
   { when: /src\/renderer\/src\/play\//, files: ['play', 'play-board', 'tabletop'] },
+  // Play's window laid out at every size: its panels, the Scenes sidebar's rail, the board's toolbars and the turn order over it.
+  { when: /play\/(window|scenes\/Workspace|table\/(TurnOrder|TableLog|GameLog)|sheet\/SheetPanel)|tabletop\/battlemap\/board\/Board|components\/tabletop\/DiceTray/, files: ['play-layout', 'effects'] },
   // Play's extras: random tables, macros, a scene's ambience and sound effects; the server's part of who sees what.
   { when: /play\/(macros|table\/(run|commands)|scenes\/sound|window\/music)|tabletop\/(tables|music\/(layers|LayersPicker|TrackChooser))\/?|src\/main\/tableAccess|e2e\/demo-game\.ts$/, files: ['play-extras'] },
   { when: /screens\/(tabletop|library)\/|components\/tabletop\/|tabletop\/|lib\/(tabletop|dice|encounterMath|compendium|library)/, files: ['tabletop'] },

@@ -51,13 +51,16 @@ export function PlayLibrary({ world, access }: { world: World; access: BoardAcce
   const post = useCallback((result: TableResult, hidden: boolean) => postTableRoll(speaker, result, hidden), [speaker]);
   const chat = useMemo(() => ({ post }), [post]);
   return (
-    <div className="flex min-w-0 flex-1">
-      <NoSidebarSearch>
-        <TableChat.Provider value={chat}>
-          {/* The Library's routes are the main router's too (the same ids): its hooks are typed against that one. */}
-          <RouterProvider router={router as never} />
-        </TableChat.Provider>
-      </NoSidebarSearch>
+    // (Its sidebar, list and entry need about 880px: squeezed narrower beside the chat, it scrolls sideways rather than cut the entry off.)
+    <div className="flex min-w-0 flex-1 overflow-x-auto">
+      <div className="flex min-w-[880px] flex-1">
+        <NoSidebarSearch>
+          <TableChat.Provider value={chat}>
+            {/* The Library's routes are the main router's too (the same ids): its hooks are typed against that one. */}
+            <RouterProvider router={router as never} />
+          </TableChat.Provider>
+        </NoSidebarSearch>
+      </div>
     </div>
   );
 }

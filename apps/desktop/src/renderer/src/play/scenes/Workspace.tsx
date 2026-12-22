@@ -1,5 +1,6 @@
-import { ChevronRightIcon, EyeIcon, EyeOffIcon, Grid3x3Icon, PlusIcon } from 'lucide-react';
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { ChevronRightIcon, EyeIcon, EyeOffIcon, Grid3x3Icon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { Empty } from '@/components/shared/bits';
 import { Hint } from '@/components/shared/Hint';
@@ -57,8 +58,13 @@ export function useOpenScene(world: World): { scenes: PlayScene[]; scene: PlaySc
   return { scenes, scene, liveId };
 }
 
-/** `picked`: the open scene's row shows it's open (not while Music or the Library is in the board's place). */
-export function ScenesSidebar({ world, sceneId, picked = true, footer }: { world: World; sceneId: string | undefined; picked?: boolean; footer?: ReactNode }) {
+/**
+ * `picked`: the open scene's row shows it's open (not while Music or the Library is in the board's place).
+ * `rail` (Play's window, too narrow for it all: play/window/dock.ts): folded to a rail of icons, `railFooter`
+ * at its foot; its Scenes button opens the sidebar over the board (Esc, a scene picked or a click
+ * elsewhere puts it away).
+ */
+export function ScenesSidebar({ world, sceneId, picked = true, footer, rail = false, railFooter }: { world: World; sceneId: string | undefined; picked?: boolean; footer?: ReactNode; rail?: boolean; railFooter?: ReactNode }) {
   const { layout, scenes, editable, save } = usePlayLayout();
   const setSceneId = usePlayUi((s) => s.setSceneId);
   const setCreating = usePlayUi((s) => s.setCreating);
@@ -92,18 +98,57 @@ export function ScenesSidebar({ world, sceneId, picked = true, footer }: { world
       </>
     );
   };
-  return (
-    <>
-      <aside aria-label="Scenes" className="flex w-[240px] shrink-0 flex-col gap-3 overflow-y-auto border-r bg-sidebar px-3 py-4 text-sidebar-foreground">
-        <div className="flex items-center justify-between gap-2 px-1.5">
-          <span className="font-display text-xl font-black tracking-wide uppercase">Scenes</span>
-          <Hint label="New Scene">
-            <Button variant="ghost" size="icon" aria-label="New Scene" onClick={() => setCreating(true)}>
-              <PlusIcon />
+  const [flyout, setFlyout] = useState(false);
+  const railRef = useRef<HTMLElement>(null);
+  const flyoutRef = useRef<HTMLDivElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  // Folded: a scene or handout picked (or the rail gone) puts the flyout away; so does a click outside it (not in a menu or dialog of its own).
+  const handoutId = usePlayUi((s) => s.handoutId);
+  useEffect(() => setFlyout(false), [sceneId, picked, rail, handoutId]);
+  // Where it opens: beside the rail, as tall as it (over the board, outside the panes: the suite's styles don't touch it).
+  const [at, setAt] = useState<{ top: number; left: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!flyout) return;
+    const place = () => {
+      const r = railRef.current?.getBoundingClientRect();
+      if (r) setAt({ top: r.top, left: r.right, height: r.height });
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [flyout]);
+  useEffect(() => {
+    if (!flyout) return;
+    flyoutRef.current?.focus();
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || railRef.current?.contains(target) || flyoutRef.current?.contains(target) || target.closest('[role="menu"], [role="dialog"], [role="listbox"], [data-radix-popper-content-wrapper]')) return;
+      setFlyout(false);
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    return () => window.removeEventListener('pointerdown', onDown, true);
+  }, [flyout]);
+  const title = (
+    <div className="flex items-center justify-between gap-2 px-1.5">
+      <span className="font-display text-xl font-black tracking-wide uppercase">Scenes</span>
+      <span className="flex items-center">
+        <Hint label="New Scene">
+          <Button variant="ghost" size="icon" aria-label="New Scene" onClick={() => setCreating(true)}>
+            <PlusIcon />
+          </Button>
+        </Hint>
+        {rail && (
+          <Hint label="Put The Scenes Away (Esc)">
+            <Button variant="ghost" size="icon" aria-label="Put The Scenes Away" onClick={() => (setFlyout(false), toggle.current?.focus())}>
+              <PanelLeftCloseIcon />
             </Button>
           </Hint>
-        </div>
-        <Spaces
+        )}
+      </span>
+    </div>
+  );
+  const list = (
+    <Spaces
           scope={`${world.id}:play`}
           layout={layout}
           items={byId}
@@ -122,9 +167,9 @@ export function ScenesSidebar({ world, sceneId, picked = true, footer }: { world
             );
           }}
         />
-        {footer && <div className="sticky bottom-0 -mx-3 -mb-4 mt-auto border-t bg-sidebar px-3 py-2">{footer}</div>}
-      </aside>
-      <NewSceneDialog
+  );
+  const dialog = (
+    <NewSceneDialog
         worldId={world.id}
         open={creating}
         onClose={() => setCreating(false)}
@@ -137,6 +182,60 @@ export function ScenesSidebar({ world, sceneId, picked = true, footer }: { world
           }
         }}
       />
+  );
+  if (rail)
+    return (
+      <>
+        <aside ref={railRef} aria-label="Scenes" className="flex w-[52px] shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-r bg-sidebar py-3 text-sidebar-foreground">
+          <Hint label={flyout ? 'Put The Scenes Away' : 'The Scenes'} side="right">
+            <Button ref={toggle} variant="ghost" size="icon" aria-label="Show The Scenes" aria-expanded={flyout} onClick={() => setFlyout(!flyout)} className={cn(flyout && 'bg-sidebar-accent text-sidebar-accent-foreground')}>
+              <PanelLeftOpenIcon />
+            </Button>
+          </Hint>
+          <Hint label="New Scene" side="right">
+            <Button variant="ghost" size="icon" aria-label="New Scene" onClick={() => setCreating(true)}>
+              <PlusIcon />
+            </Button>
+          </Hint>
+          <span className="flex-1" />
+          {railFooter}
+        </aside>
+        {flyout &&
+          at &&
+          createPortal(
+            // (A popover, to the suite's styles: glass where the style floats things over the window.)
+            <div
+              ref={flyoutRef}
+              tabIndex={-1}
+              role="dialog"
+              aria-label="Scenes"
+              data-slot="popover-content"
+              onKeyDown={(e) => {
+                if (e.key !== 'Escape' || e.defaultPrevented) return;
+                e.stopPropagation();
+                setFlyout(false);
+                toggle.current?.focus();
+              }}
+              style={{ top: at.top, left: at.left, height: at.height }}
+              className="fixed z-40 flex w-[260px] flex-col gap-3 overflow-y-auto rounded-r-xl border bg-popover px-3 pt-4 text-popover-foreground shadow-xl outline-none"
+            >
+              {title}
+              {list}
+              {footer && <div className="sticky bottom-0 -mx-3 mt-auto border-t bg-popover px-3 py-2">{footer}</div>}
+            </div>,
+            document.body,
+          )}
+        {dialog}
+      </>
+    );
+  return (
+    <>
+      <aside aria-label="Scenes" className="flex w-[240px] shrink-0 flex-col gap-3 overflow-y-auto border-r bg-sidebar px-3 py-4 text-sidebar-foreground">
+        {title}
+        {list}
+        {footer && <div className="sticky bottom-0 -mx-3 -mb-4 mt-auto border-t bg-sidebar px-3 py-2">{footer}</div>}
+      </aside>
+      {dialog}
     </>
   );
 }
