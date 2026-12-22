@@ -405,7 +405,7 @@ export function FeatureDialog({ pc, id, onClose }: { pc: PlayerCharacter; id?: s
       rows={rows}
       filters={
         <span className="flex flex-wrap gap-1.5">
-          {[null, 'Class', 'Subclass', 'Species', 'Background'].map((g) => (
+          {[null, 'Class', 'Subclass', 'Species', 'Background', 'Feat'].map((g) => (
             <Toggle key={g ?? 'all'} on={group === g} onClick={() => setGroup(g)}>
               {g ?? 'All'}
             </Toggle>

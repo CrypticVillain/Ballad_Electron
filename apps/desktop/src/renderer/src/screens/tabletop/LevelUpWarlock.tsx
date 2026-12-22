@@ -140,6 +140,18 @@ export function PactBoonStep({ boons, pick, onPick, cantrips, onCantrips, source
   );
 }
 
+/** 2024: Pact of the Tome (an invocation) puts three cantrips and two level 1 rituals, from any class's list, in the Book of Shadows. */
+export function TomeChoice({ picked, onChange, sources }: { picked: { name: string; level: number }[]; onChange: (p: { name: string; level: number }[]) => void; sources: readonly string[] }) {
+  const cantrips = picked.filter((s) => s.level === 0);
+  const rituals = picked.filter((s) => s.level === 1);
+  return (
+    <section aria-label="Book of Shadows" className="flex flex-col gap-3">
+      <SpellChoice label={`Book Of Shadows Cantrips · ${cantrips.length} / 3`} level={0} count={3} picked={cantrips} onChange={(c) => onChange([...c, ...rituals])} sources={sources} />
+      <SpellChoice label={`Book Of Shadows Rituals · ${rituals.length} / 2`} level={1} count={2} ritual picked={rituals} onChange={(r) => onChange([...cantrips, ...r])} sources={sources} />
+    </section>
+  );
+}
+
 export function ArcanumStep({ level, pick, onPick, sources }: { level: number; pick: string | null; onPick: (name: string | null) => void; sources: readonly string[] }) {
   return (
     <div className="flex flex-col gap-4">
@@ -149,18 +161,18 @@ export function ArcanumStep({ level, pick, onPick, sources }: { level: number; p
   );
 }
 
-/** Spells of one level to pick up to `count` of: from a class's list (`className`), or any class's. */
-export function SpellChoice({ label, className, level, count, picked, onChange, sources }: { label: string; className?: string; level: number; count: number; picked: { name: string; level: number }[]; onChange: (p: { name: string; level: number }[]) => void; sources: readonly string[] }) {
+/** Spells of one level to pick up to `count` of: from a class's list (`className`), or any class's; `ritual`, only those with the Ritual tag. */
+export function SpellChoice({ label, className, level, count, picked, onChange, sources, ritual }: { label: string; className?: string; level: number; count: number; picked: { name: string; level: number }[]; onChange: (p: { name: string; level: number }[]) => void; sources: readonly string[]; ritual?: boolean }) {
   const all = useSpells();
   const [query, setQuery] = useState('');
   const list = useMemo(() => {
     const seen = new Set<string>();
     return all
-      .filter((s) => !s.hidden && s.level === level && (!className || s.classes.includes(className)) && s.name.toLowerCase().includes(query.toLowerCase()))
+      .filter((s) => !s.hidden && s.level === level && (!ritual || s.ritual) && (!className || s.classes.includes(className)) && s.name.toLowerCase().includes(query.toLowerCase()))
       .sort((a, b) => Number(sources.includes(b.book ?? '')) - Number(sources.includes(a.book ?? '')))
       .filter((s) => !seen.has(s.name.toLowerCase()) && Boolean(seen.add(s.name.toLowerCase())))
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [all, className, level, query, sources]);
+  }, [all, className, level, query, sources, ritual]);
   const full = picked.length >= count;
   return (
     <div className="flex flex-col gap-2">

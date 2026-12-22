@@ -315,11 +315,11 @@ test('a 2024 character end to end: a human soldier fighter with Skilled', () => 
   assert.ok(sheet.traits!.some((t) => t.name === 'Resourceful' && t.source === 'Human'));
   assert.ok(sheet.inventory!.some((it) => it.name === 'Dice Set'), 'the gaming set picked, in package A');
   assert.ok(sheet.inventory!.some((it) => it.name === 'Spear'));
-  assert.equal(sheet.currency!.gp, 14);
+  assert.equal(sheet.currency!.gp, 14 + 4, 'the Soldier’s package A, and the Fighter’s option A’s 4 GP');
   assert.equal(sheet.ruleset, undefined, 'the caller stamps it');
   // Package B: 50 GP and none of the background's gear.
   const b = R.creation.buildCharacter({ ...d, origin: { ...d.origin!, gear: 'B' } }, item);
-  assert.equal(b.currency!.gp, 50);
+  assert.equal(b.currency!.gp, 50 + 4);
   assert.ok(!b.inventory!.some((it) => it.name === 'Spear'));
 });
 

@@ -6,6 +6,7 @@ import * as encounters from '@/lib/encounterMath';
 import { SOURCES } from '@/lib/library';
 import { CONDITIONS, proficiencyBonus } from '@/lib/tabletop';
 import { asRulesetId, DEFAULT_RULESET, getRuleset, isRulesetId, LEGACY_RULESET, RULESET_IDS, RULESET_LIST, RULESETS, rulesetIdOf, rulesetOf, rulesetOptions, type Ruleset, type RulesetHook } from './index';
+import { buildCharacter2014 } from './srd51';
 import { FALLBACKS } from './srd52';
 
 test('the registry: every ruleset by id, newest first, named without trademarks, its Library sources real ones', () => {
@@ -73,7 +74,7 @@ test('the 2014 rules are the compendium’s, unchanged', () => {
   assert.equal(r.proficiencyBonus, proficiencyBonus);
   assert.equal(r.multiclass.casterLevel, multiclass.casterLevel);
   assert.equal(r.multiclass.changeClasses, multiclass.changeClasses);
-  assert.equal(r.creation.buildCharacter, classes.buildCharacter);
+  assert.equal(r.creation.buildCharacter, buildCharacter2014, 'the compendium’s, finished with Unarmored Defense and the like (lib/rulesets/sheet.ts)');
   assert.equal(r.creation.abilityBonuses, 'species');
   assert.deepEqual(r.creation.steps, ['basics', 'species', 'class', 'background', 'abilities', 'equipment', 'spells', 'review']);
   assert.notEqual(r.encounters.partyBudget, encounters.partyBudget, 'the 2014 thresholds, not the 2024 budgets');

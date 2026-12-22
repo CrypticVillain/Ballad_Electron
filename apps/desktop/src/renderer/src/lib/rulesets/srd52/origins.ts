@@ -1,6 +1,7 @@
 import { emptyDraft as emptyDraft2014, mergeFeatures, type Background, type CharacterClass, type Draft, type Species, type Trait } from '@/lib/compendium/classes';
 import { ABILITIES, newId, type Abilities, type Ability, type Feature, type Item, type ItemInfo, type PlayerCharacter } from '@/lib/model';
-import { ABILITY_NAME, actionKind, armorClass, averageLevelHp, firstLevelHp, modifier, proficiencyBonus, signed, SKILLS, usesFromText } from '@/lib/tabletop';
+import { ABILITY_NAME, actionKind, averageLevelHp, firstLevelHp, modifier, proficiencyBonus, signed, SKILLS, usesFromText } from '@/lib/tabletop';
+import { featureHp, isBodyArmor, isRangedWeapon, sheetArmorClass, weaponAttacks, withFeatureIncreases } from '../sheet';
 import type { CreationRules, Feat, FeatureEntry, Ruleset } from '../types';
 import data from './origins.json';
 
@@ -157,9 +158,22 @@ export function originMechanics(name: string, text: string, level: number, score
 /** A species trait or feat for the sheet, with its mechanics. */
 export const originFeature = (trait: Trait, source: string, level: number, scores: Abilities): Feature => ({ id: newId(), name: trait.name, source, text: trait.text, ...originMechanics(trait.name, trait.text, level, scores) });
 
-/** Counted species traits and feats (Breath Weapon's dice and uses…) brought up to a character level; others are left as they are. */
+/** The species traits and feats whose uses or dice grow with the character (Breath Weapon, a lineage's free spells…), by name. */
+const COUNTED = new Set(['Breath Weapon', 'Stonecunning', 'Adrenaline Rush', "Cloud's Jaunt", "Fire's Burn", "Frost's Chill", "Hill's Tumble", "Stone's Endurance", "Storm's Thunder"]);
+export function countedOrigin(name: string): boolean {
+  const spell = /^(.+) \((.+)\)$/.exec(name);
+  return COUNTED.has(name) || Boolean(spell && LINEAGE_NAMES.has(spell[2]!));
+}
+
+/**
+ * Counted species traits (Breath Weapon's dice and uses, Stonecunning's and
+ * Giant Ancestry's uses, a Forest Gnome's free Speak with Animals…) brought
+ * up to a character level; every other feature (a class's Action Surge, read
+ * from its words here, would lose its second use) is left as it is.
+ */
 export function refreshOriginFeatures(traits: Feature[], level: number, scores: Abilities): Feature[] {
   return traits.map((f) => {
+    if (!countedOrigin(f.name)) return f;
     const next = originMechanics(f.name, f.text, level, scores);
     if (!next.uses && !next.roll) return f;
     return { ...f, roll: next.roll ?? f.roll, uses: next.uses ? { ...next.uses, used: Math.min(f.uses?.used ?? 0, next.uses.max) } : f.uses };
@@ -355,13 +369,10 @@ export function takeFeat(pc: PlayerCharacter, feat: Feat2024, c: FeatChoices = {
     changes.spells = uniqueSpells([...pc.spells, ...spells.map((s) => ({ ...s, prepared: true }))]);
     if (!pc.spellcasting && c.ability) changes.spellcasting = c.ability;
   }
-  if (item && feat.id === 'defense' && pc.inventory.some((it) => it.equipped && isArmor(item(it.name)))) changes.ac = pc.ac + 1;
-  if (item && feat.id === 'archery') changes.attacks = pc.attacks.map((a) => (isRanged(item(a.name)) ? { ...a, bonus: a.bonus + 2 } : a));
+  if (item && feat.id === 'defense' && pc.inventory.some((it) => it.equipped && isBodyArmor(item(it.name)))) changes.ac = pc.ac + 1;
+  if (item && feat.id === 'archery') changes.attacks = pc.attacks.map((a) => (isRangedWeapon(item(a.name)) ? { ...a, bonus: a.bonus + 2 } : a));
   return changes;
 }
-
-const isArmor = (info: ItemInfo | undefined) => info?.category === 'Armor' && !/shield/i.test(`${info.type} ${info.name}`);
-const isRanged = (info: ItemInfo | undefined) => info?.category === 'Weapon' && /Ranged/.test(info.type);
 
 // ── Leveling up ─────────────────────────────────────────────────────────
 
@@ -426,9 +437,11 @@ export type OriginPicks = {
   feat: { id: string | null } & FeatChoices;
   /** A human's Versatile Origin feat and its choices. */
   versatile: { id: string | null } & FeatChoices;
+  /** The Fighting Style feat a class's Fighting Style feature gives (a fighter's at 1, a paladin's or ranger's at 2). */
+  style?: { id: string | null };
 };
 
-export const emptyOrigin = (): OriginPicks => ({ increases: {}, gear: 'A', tool: '', size: '', lineageAbility: null, languages: [], alignment: '', feat: { id: null }, versatile: { id: null } });
+export const emptyOrigin = (): OriginPicks => ({ increases: {}, gear: 'A', tool: '', size: '', lineageAbility: null, languages: [], alignment: '', feat: { id: null }, versatile: { id: null }, style: { id: null } });
 export const originOf = (d: Pick<Draft, 'origin'>): OriginPicks => ({ ...emptyOrigin(), ...d.origin });
 
 /** The abilities a draft's background lets increase: its three, or any for a background of your own. */
@@ -471,6 +484,15 @@ export function versatileFeat(d: Pick<Draft, 'speciesId' | 'origin'>): { feat: F
   return { feat: d.speciesId === 'human' ? featById(o.versatile.id) : undefined, choices: o.versatile };
 }
 
+/** Whether a draft's class has its Fighting Style feature by the draft's level (2024: a feat to pick). */
+export const draftHasStyle = (d: Pick<Draft, 'level'>, cls: CharacterClass | undefined) => Boolean(cls?.levels.slice(0, Math.max(1, d.level)).some((l) => l.features.some((t) => t.name === 'Fighting Style')));
+
+/** The Fighting Style feat a draft picked, if its class has the feature by its level. */
+export function styleFeat(d: Pick<Draft, 'level' | 'origin'>, cls: CharacterClass | undefined): Feat2024 | undefined {
+  const feat = featById(originOf(d).style?.id);
+  return feat?.category === 'Fighting Style' && draftHasStyle(d, cls) ? feat : undefined;
+}
+
 /** The draft's Origin feats, the background's first. */
 const draftFeats = (d: Draft) => [backgroundFeat(d), versatileFeat(d)].filter((f): f is { feat: Feat2024; choices: FeatChoices } => Boolean(f.feat));
 
@@ -486,21 +508,20 @@ export function originSpells(d: Draft): { name: string; level: number }[] {
   return uniqueSpells([...speciesSpells(speciesById(d.speciesId), d.subraceId, level), ...draftFeats(d).flatMap(({ feat, choices }) => featSpells(feat, choices))]);
 }
 
-/** The gear on a sheet as attacks and Armor Class (`item` finds an item in the compendium). */
-export function gearStats(inventory: Item[], scores: Abilities, level: number, item: (name: string) => ItemInfo | undefined): { ac: number; attacks: PlayerCharacter['attacks'] } {
-  const armor = inventory.filter((it) => it.equipped !== false).map((it) => item(it.name)).filter((info): info is ItemInfo => info?.category === 'Armor').map((info) => info.stats);
-  const prof = proficiencyBonus(level);
-  const attacks = inventory
-    .map((it) => ({ it, info: item(it.name) }))
-    .filter(({ info }) => info?.category === 'Weapon')
-    .map(({ it, info }) => {
-      const dice = /^(\d+d\d+)/.exec(info!.stats)?.[1] ?? '1';
-      const finesse = /Finesse/.test(info!.stats);
-      const ranged = /Ranged/.test(info!.type);
-      const mod = finesse ? Math.max(modifier(scores.str), modifier(scores.dex)) : ranged ? modifier(scores.dex) : modifier(scores.str);
-      return { name: it.name, bonus: prof + mod, damage: `${dice}${signedMod(mod)}` };
-    });
-  return { ac: armorClass(scores.dex, armor), attacks };
+/** The gear on a sheet as attacks and Armor Class (`item` finds an item in the compendium; `traits` for Unarmored Defense and the like). */
+export function gearStats(inventory: Item[], scores: Abilities, level: number, item: (name: string) => ItemInfo | undefined, traits: Feature[] = []): { ac: number; attacks: PlayerCharacter['attacks'] } {
+  return { ac: sheetArmorClass({ abilities: scores, inventory, traits }, item), attacks: weaponAttacks(inventory, scores, level, item) };
+}
+
+/**
+ * The gold a class's starting equipment comes with: its option's "and 15 GP",
+ * or the option that's only gold ("(B) 75 GP"), from the choice's words.
+ */
+export function classGold(choice: { desc?: string; options: unknown[] } | undefined, picked: number): number {
+  if (!choice?.desc) return 0;
+  const letter = String.fromCharCode(65 + picked);
+  const part = new RegExp(`\\(${letter}\\)(.*?)(?=\\([A-Z]\\)|$)`).exec(choice.desc)?.[1] ?? '';
+  return Number(/(\d+) GP/.exec(part)?.[1] ?? 0);
 }
 
 /**
@@ -555,27 +576,30 @@ export function originCreation(rules: () => Ruleset): CreationRules {
     const bg = draftBackground(d);
     const o = originOf(d);
     const level = Math.max(1, Math.min(20, d.level));
-    const scores = finalScores(d);
     const hitDie = cls?.hitDie ?? 8;
     const withSubclass = Boolean(cls?.subclass && level >= cls.subclass.level);
     const feats = draftFeats(d);
-    const traits = features(species, { lineageId: d.subraceId, lineageAbility: o.lineageAbility, size: o.size }, cls, level, scores, feats, withSubclass);
+    const picks = { lineageId: d.subraceId, lineageAbility: o.lineageAbility, size: o.size };
+    // A level 20 barbarian's or monk's scores go past 20 (Primal Champion, Body and Mind).
+    const scores = withFeatureIncreases(finalScores(d), features(species, picks, cls, level, finalScores(d), feats, withSubclass));
+    const traits = features(species, picks, cls, level, scores, feats, withSubclass);
 
     const inventory: Item[] = draftEquipment(d).map((it) => {
       const info = item(it.name);
       return { name: it.name, qty: it.qty, weight: info?.weight || undefined, equipped: info?.category === 'Armor' || info?.category === 'Weapon' ? true : undefined };
     });
-    const gear = gearStats(inventory, scores, level, item);
+    const gear = gearStats(inventory, scores, level, item, traits);
     const featProfs = draftFeatProficiencies(d);
     const tools = [bg ? (bg.toolChoice ? o.tool || bg.tool : bg.tool) : '', ...featProfs.filter((p) => !SKILL_NAMES.includes(p))].filter(Boolean);
     const languages = species || o.languages.length ? `Languages: ${['Common', ...o.languages].join(', ')}` : '';
     const proficiencies = [cls?.proficiencies.length ? cls.proficiencies.join(', ') : '', tools.join(', '), languages].filter(Boolean).join('\n');
     const classSpells = d.spells.map((s) => ({ ...s, prepared: true, ...(cls ? { className: cls.name } : {}) }));
     const spells = uniqueSpells([...classSpells, ...originSpells(d).map((s) => ({ ...s, prepared: true }))]);
-    const hp = firstLevelHp(hitDie, scores.con) + (level - 1) * averageLevelHp(hitDie, scores.con) + toughnessHp(species, level);
+    const hp = firstLevelHp(hitDie, scores.con) + (level - 1) * averageLevelHp(hitDie, scores.con) + featureHp({ className: cls?.name ?? '', classId: cls?.id, level, traits });
     const alert = feats.some(({ feat }) => feat.id === 'alert');
 
-    return {
+    const classGp = (cls?.equipmentChoices ?? []).reduce((sum, choice, i) => sum + classGold(choice, d.equipment[i] ?? 0), 0);
+    const built: Partial<PlayerCharacter> = {
       worldId: d.worldId,
       name: d.name.trim(),
       player: d.player.trim(),
@@ -600,7 +624,7 @@ export function originCreation(rules: () => Ruleset): CreationRules {
       spells,
       attacks: gear.attacks,
       inventory,
-      currency: { cp: 0, sp: 0, ep: 0, gp: bg ? (o.gear === 'A' ? bg.gold : bg.otherGold) : 0, pp: 0 },
+      currency: { cp: 0, sp: 0, ep: 0, gp: (bg ? (o.gear === 'A' ? bg.gold : bg.otherGold) : 0) + classGp, pp: 0 },
       proficiencies,
       traits,
       speciesId: species?.id,
@@ -609,6 +633,9 @@ export function originCreation(rules: () => Ruleset): CreationRules {
       subclassId: withSubclass ? cls!.subclass!.id : undefined,
       hitDie,
     };
+    // The Fighting Style feat, taken on the finished sheet (Defense's +1 in armor, Archery's +2 to ranged attacks).
+    const style = styleFeat(d, cls);
+    return style ? { ...built, ...takeFeat({ ...built, expertise: [], deathSaves: { successes: 0, failures: 0 }, conditions: [] } as unknown as PlayerCharacter, style, {}, item) } : built;
   };
 
   return {

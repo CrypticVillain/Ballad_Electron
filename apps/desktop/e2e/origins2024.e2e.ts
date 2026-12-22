@@ -79,7 +79,7 @@ describe('Origins (2024)', () => {
     assert.ok(mira.traits.some((f: any) => f.name === 'Magic Initiate (Cleric)' && f.source === 'Feat'));
     assert.deepEqual(mira.spells.map((s: any) => s.name).sort(), ['Bless', 'Guidance', 'Light']);
     assert.equal(mira.spellcasting, 'wis', 'a fighter casts the feat’s spells with its ability');
-    assert.equal(mira.currency.gp, 50);
+    assert.equal(mira.currency.gp, 50 + 4, 'the background’s 50 GP, and the Fighter’s option A’s 4 GP');
     assert.match(mira.proficiencies, /Calligrapher's Supplies\nLanguages: Common, Dwarvish, Giant$/);
   });
 

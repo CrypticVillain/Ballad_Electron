@@ -1,11 +1,29 @@
 import { SRD_CREDIT } from '@/lib/compendium/credit';
 import * as classes from '@/lib/compendium/classes';
 import * as multiclass from '@/lib/compendium/multiclass';
-import { CONDITION_TEXT, CONDITIONS, proficiencyBonus } from '@/lib/tabletop';
+import type { ItemInfo, PlayerCharacter } from '@/lib/model';
+import { CONDITION_TEXT, CONDITIONS, modifier, proficiencyBonus } from '@/lib/tabletop';
+import { featureHp, sheetArmorClass, weaponAttacks, withFeatureIncreases } from './sheet';
 import { ENCOUNTERS_2014 } from './srd51/encounters';
 import { CONDITION_EFFECTS_2014, EXHAUSTION_2014, PLAY_2014 } from './srd51/rules';
 import { INVOCATIONS_2014, PACT_BOONS_2014 } from './srd51/warlock';
 import type { Ruleset } from './types';
+
+/**
+ * The 2014 creator's sheet (lib/compendium's buildCharacter), finished with
+ * what the sheet's features add (lib/rulesets/sheet.ts): Unarmored Defense's
+ * and Draconic Resilience's Armor Class, a hill dwarf's and a draconic
+ * sorcerer's extra hit points, a level 20 barbarian's Primal Champion.
+ */
+export function buildCharacter2014(d: classes.Draft, item: (name: string) => ItemInfo | undefined): Partial<PlayerCharacter> {
+  const pc = classes.buildCharacter(d, item);
+  const level = pc.level ?? 1;
+  const traits = pc.traits ?? [];
+  const abilities = withFeatureIncreases(pc.abilities!, traits);
+  const inventory = pc.inventory ?? [];
+  const hp = pc.hp!.max + featureHp({ className: pc.className ?? '', classId: pc.classId, level, traits }) + (modifier(abilities.con) - modifier(pc.abilities!.con)) * level;
+  return { ...pc, abilities, hp: { max: hp, current: hp, temp: 0 }, ac: sheetArmorClass({ abilities, inventory, traits }, item), attacks: weaponAttacks(inventory, abilities, level, item) };
+}
 
 /**
  * srd51.ts — the 2014 rules (SRD 5.1), as Ballad has always played them: a
@@ -81,7 +99,7 @@ export const SRD_51: Ruleset = {
     finalScores: classes.finalScores,
     draftSkills: classes.draftSkills,
     draftEquipment: classes.draftEquipment,
-    buildCharacter: classes.buildCharacter,
+    buildCharacter: buildCharacter2014,
     srdBuild: classes.srdBuild,
   },
 

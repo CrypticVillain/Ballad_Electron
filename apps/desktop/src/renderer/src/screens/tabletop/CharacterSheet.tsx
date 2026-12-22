@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { restore, trash, updateRecord } from '@/lib/actions';
-import { natural, ABILITY_NAME, ATTUNEMENT_SLOTS, carriedWeight, carryingCapacity, COIN_NAME, coinsInGold, damage, heal, initiative, modifier, passivePerception, saveBonus, signed, SKILLS, skillBonus, spellAttack, spellSaveDc } from '@/lib/tabletop';
+import { natural, ABILITY_NAME, ATTUNEMENT_SLOTS, carriedWeight, COIN_NAME, coinsInGold, damage, heal, initiative, modifier, passivePerception, saveBonus, signed, SKILLS, skillBonus, spellAttack, spellSaveDc } from '@/lib/tabletop';
 import { ABILITIES, COINS, type Ability, type Coin, type Item, type PlayerCharacter, type World } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { CharacterPlate } from './CharacterPlate';
@@ -28,6 +28,7 @@ import { useUi } from '@/stores/ui';
 import { FeaturesPanel } from './SheetPanels';
 import { useItems, useSpells } from '@/lib/compendium';
 import { slotChoices } from '@/lib/compendium/multiclass';
+import { carryingCapacityOf } from '@/lib/rulesets/sheet';
 import { isMulticlass } from '@/lib/multiclass';
 import { HitDiceRow } from './HitDiceRow';
 import { forPc, attackCard, bonusCard, checkCard, damageCard, deathSaveCard, hitCard, initiativeCard, itemCard, pcInitiative, saveCard, skillCard, spellCard, spellInfoCard, textCard, weaponCard, type Sent, type SheetOptions } from '@/play/sheet/cards';
@@ -688,7 +689,7 @@ const COIN_TINT: Record<Coin, string> = { cp: 'bg-[#b87333]', sp: 'bg-[#c4c7cc]'
 
 /**
  * Inventory: coins (and their worth in gold), the weight carried against
- * Strength × 15 lb, magic items attuned (three at most), then the equipment:
+ * Strength × 15 lb (by size; Powerful Build counts one larger), magic items attuned (three at most), then the equipment:
  * what's worn or in hand first, the backpack after.
  */
 export function InventoryPanel({ pc }: { pc: PlayerCharacter }) {
@@ -696,7 +697,7 @@ export function InventoryPanel({ pc }: { pc: PlayerCharacter }) {
   const change = (i: number, changes: Partial<Item>) => setItems(pc.inventory.map((it, j) => (j === i ? { ...it, ...changes } : it)));
   const currency: Record<Coin, number> = { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, ...pc.currency };
   const weight = carriedWeight(pc.inventory);
-  const capacity = carryingCapacity(pc.abilities.str);
+  const capacity = carryingCapacityOf(pc);
   const attuned = pc.inventory.filter((it) => it.attuned).length;
   const rows = [...pc.inventory.entries()];
   const groups = [

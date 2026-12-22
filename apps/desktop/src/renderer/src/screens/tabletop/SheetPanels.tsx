@@ -11,7 +11,8 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { updateRecord } from '@/lib/actions';
 import { classesOf, isMulticlass } from '@/lib/multiclass';
-import { backOnShortRest, shortRest } from '@/lib/tabletop';
+import { backOnShortRest } from '@/lib/tabletop';
+import { shortRestBy } from '@/lib/rulesets/rest';
 import type { Feature, PlayerCharacter } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { featureCard, featureSpellCard, textCard } from '@/play/sheet/cards';
@@ -147,8 +148,9 @@ export function FeaturesPanel({ pc }: { pc: PlayerCharacter }) {
     setDialog({});
   };
   const rest = () => {
-    const before = { traits: pc.traits, ...(pc.pact ? { pact: pc.pact } : {}) };
-    updateRecord('pcs', pc.id, shortRest(pc));
+    const rested = shortRestBy(rules, pc);
+    const before = Object.fromEntries(Object.keys(rested).map((k) => [k, pc[k as keyof PlayerCharacter]])) as Partial<PlayerCharacter>;
+    updateRecord('pcs', pc.id, rested);
     toast('Short Rest', { description: rules.play.shortRest, action: { label: 'Undo', onClick: () => updateRecord('pcs', pc.id, before) } });
   };
 

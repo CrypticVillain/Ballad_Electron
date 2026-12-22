@@ -1,7 +1,7 @@
 import { SRD_52_CREDIT } from '@/lib/compendium/credit';
 import { SRD_51 } from './srd51';
 import { CONDITION_EFFECTS_2024, CONDITION_TEXT_2024, CONDITIONS_2024, ENCOUNTERS_2024, EXHAUSTION_2024, PLAY_2024 } from './srd52/rules';
-import { BACKGROUNDS_2024, FEATS_2024, originCreation, SPECIES_2024 } from './srd52/origins';
+import { BACKGROUNDS_2024, FEATS_2024, originCreation, originFeature, refreshOriginFeatures, SPECIES_2024 } from './srd52/origins';
 import * as classes from './srd52/classes';
 import { SRD52_MULTICLASS } from './srd52/multiclass';
 import type { FeatureEntry, Ruleset, RulesetHook } from './types';
@@ -24,6 +24,20 @@ import type { FeatureEntry, Ruleset, RulesetHook } from './types';
 export const FALLBACKS: readonly RulesetHook[] = [];
 
 let features: FeatureEntry[] | null = null;
+
+/** Where a species trait or feat comes from: a 2024 species, or a feat ("Feat", "Origin Feat"…). */
+const ORIGIN_SOURCES = new Set([...SPECIES_2024.map((s) => s.name), 'Feat', ...FEATS_2024.map((f) => `${f.category} Feat`)]);
+
+/**
+ * A feature for the sheet: a species trait or feat by the origins' mechanics
+ * (Stonecunning's uses are the Proficiency Bonus, at the character's level),
+ * a class's by the class tables'.
+ */
+const toFeature: Ruleset['toFeature'] = (trait, source, cls, level, scores) => (ORIGIN_SOURCES.has(source) ? originFeature(trait, source, level, scores) : classes.toFeature(trait, source, cls, level, scores));
+
+/** Counted features brought up to the character's levels: a class's by its tables, then a species' (Breath Weapon, Giant Ancestry…) by the total level. */
+const refreshFeatures: Ruleset['refreshFeatures'] = (traits, list, scores) =>
+  refreshOriginFeatures(classes.refreshFeatures(traits, list, scores), list.reduce((sum, c) => sum + c.level, 0), scores);
 
 export const SRD_52: Ruleset = {
   ...SRD_51,
@@ -55,9 +69,9 @@ export const SRD_52: Ruleset = {
   // ── Rules ──
   classOf: classes.classOf,
   featuresAt: classes.featuresAt,
-  toFeature: classes.toFeature,
+  toFeature,
   featureOwner: classes.featureOwner,
-  refreshFeatures: classes.refreshFeatures,
+  refreshFeatures,
   // Unchanged in 2024: +2 at 1, +1 every four levels.
   proficiencyBonus: (level: number) => SRD_51.proficiencyBonus(level),
   isPactCaster: classes.isPactCaster,
