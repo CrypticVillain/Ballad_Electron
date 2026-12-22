@@ -1,0 +1,54 @@
+/**
+ * transport.ts — how Play's table reaches accounts other than the open one
+ * (docs/shared-table.md, phase 0: the seam). The referee (referee.ts) and this
+ * account's side of the table (side.ts) never touch another account's data
+ * but through a TableTransport:
+ *
+ *   LocalTransport (local.ts)   today: the other accounts' vault files on this computer
+ *   FakeTransport (fake.ts)     the tests: computers in memory, each with its accounts' vaults
+ *   a cloud transport           later: the suite's cloud, sealed records and a live channel
+ *
+ * What a transport carries is the protocol's (shared/table/protocol.ts): a
+ * `records` view into an account's vault. Reading another account's records
+ * stands, for now, for the GM's side answering from the campaign it holds.
+ */
+import type { TableChange } from '../../shared/ipc';
+import type { RecordsView } from '../../shared/table/protocol';
+
+/** An account the table can reach. */
+export type TableAccount = { id: string; name: string; email: string };
+
+export type Invite = { email: string; sentAt: string };
+export type WorldFile = { id: string; name: string; section?: string; deletedAt?: string | null; tabletop?: { members?: { accountId: string }[]; invites?: Invite[]; declined?: Invite[]; ruleset?: unknown }; dnd?: unknown };
+/** An account's vault, as stored: its records by collection, then id. */
+export type VaultFile = { version?: number; worlds?: Record<string, WorldFile> } & Record<string, unknown>;
+
+export interface TableTransport {
+  /** Every account the table can reach (on one computer: its accounts), in the order the app lists them. */
+  accounts(): TableAccount[];
+  /** An account's records as stored (its vault), or null: none yet, or unreadable. Not what's still owed to it (`owed`). A copy: changing it changes nothing. */
+  read(accountId: string): VaultFile | null;
+  /** Changes delivered to an account that it hasn't taken in yet (oldest first): the referee counts them as the campaign's. */
+  owed(accountId: string): TableChange[];
+  /**
+   * Records into an account's vault (never the open account's: that one's
+   * the main window's to save). One that has no vault yet gets one, at the
+   * view's `version`. Nothing's written if nothing changes. Never throws:
+   * what can't be taken just now is owed and delivered with the next, or a
+   * moment later.
+   */
+  deliver(view: RecordsView): void;
+}
+
+/** Changes applied to a vault, in place: whether anything changed. */
+export function applyChanges(vault: VaultFile, changes: TableChange[]): boolean {
+  let changed = false;
+  for (const { collection, id, record } of changes) {
+    const records = (vault[collection] ??= {}) as Record<string, unknown>;
+    if (JSON.stringify(records[id] ?? null) === JSON.stringify(record ?? null)) continue;
+    if (record) records[id] = record;
+    else delete records[id];
+    changed = true;
+  }
+  return changed;
+}

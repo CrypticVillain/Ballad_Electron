@@ -1,0 +1,278 @@
+/**
+ * The table's contract: the referee run through a transport, between two
+ * computers (fake.ts): a GM's and a player's, each with its own vaults.
+ * Written against TableSide and TableTransport only, so any transport (the
+ * one-computer table's, the cloud's) has to pass the same.
+ */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { TableChange } from '../../shared/ipc';
+import { changeKind, isTableMessage, TABLE_PROTOCOL, tableMessage, type TableMessage } from '../../shared/table/protocol';
+import { FakeNet, type FakeComputer } from './fake';
+import { applyChanges } from './transport';
+import type { VaultFile } from './transport';
+
+const GM = { id: 'gm', name: 'Gwen', email: 'gwen@table.test' };
+const SAM = { id: 'sam', name: 'Sam', email: 'sam@table.test' };
+const BRIN_AT = '2026-12-20T00:00:00.000Z';
+const brin = { id: 'pc1', worldId: 'w1', ownerAccountId: 'sam', name: 'Brin', hp: 30, updatedAt: BRIN_AT };
+
+const gmVault = (): VaultFile => ({
+  version: 7,
+  worlds: {
+    w1: { id: 'w1', name: 'The Sunken Lantern', section: 'tabletop', tabletop: { members: [{ accountId: 'sam' }], live: { sceneId: 's1' } } as never },
+    w2: { id: 'w2', name: 'Another Table', section: 'tabletop', tabletop: { invites: [{ email: 'Sam@Table.test', sentAt: '2026-12-01T00:00:00.000Z' }] } },
+  },
+  boards: { b1: { id: 'b1', worldId: 'w1', title: 'The twist' } },
+  randomTables: { rt1: { id: 'rt1', worldId: 'w1', name: 'Secret Plot Twists' } },
+  macros: { m1: { id: 'm1', worldId: 'w1', accountId: 'gm' }, m2: { id: 'm2', worldId: 'w1', accountId: 'sam' } },
+  tableLog: {
+    hello: { id: 'hello', worldId: 'w1', accountId: 'gm', text: 'Welcome' },
+    toAli: { id: 'toAli', worldId: 'w1', accountId: 'gm', text: 'Psst', to: ['ali'] },
+    gmRoll: { id: 'gmRoll', worldId: 'w1', accountId: 'gm', text: 'd20: 3', to: [] },
+  },
+  tokens: {
+    brin: { id: 'brin', worldId: 'w1', sceneId: 's1', kind: 'pc', refId: 'pc1', x: 25, y: 25, size: 'medium', effects: [{ id: 'bless', by: 'gm' }, { id: 'curse', by: 'gm', hidden: true }] },
+    goblin: { id: 'goblin', worldId: 'w1', sceneId: 's1', kind: 'monster', x: 200, y: 200, size: 'small', hidden: true, effects: [{ id: 'sleep', by: 'gm' }] },
+    ogre: { id: 'ogre', worldId: 'w1', sceneId: 's1', kind: 'monster', x: 300, y: 300, size: 'large', effects: [{ id: 'gmHex', by: 'gm' }] },
+  },
+  playScenes: {
+    s1: {
+      id: 's1',
+      worldId: 'w1',
+      music: ['tavern'],
+      combat: { round: 1, turn: 0 },
+      grid: { size: 50, distance: 5, unit: 'ft' },
+      walls: [
+        { id: 'near', kind: 'door', points: [{ x: 50, y: 0 }, { x: 50, y: 50 }] },
+        { id: 'locked', kind: 'door', locked: true, points: [{ x: 500, y: 0 }, { x: 500, y: 50 }] },
+      ],
+    },
+  },
+  pcs: { pc1: { ...brin } },
+});
+
+/** A GM's computer and a player's, Play open on the GM's campaign on both. */
+function table() {
+  const net = new FakeNet();
+  const gm = net.add(GM, gmVault());
+  const player = net.add(SAM, { version: 7, pcs: { pc1: { ...brin, mine: true } } });
+  gm.playing = { ownerId: 'gm', worldId: 'w1' };
+  player.playing = { ownerId: 'gm', worldId: 'w1' };
+  return { net, gm, player };
+}
+
+const record = (vault: VaultFile, collection: string, id: string) => (vault[collection] as Record<string, Record<string, unknown>> | undefined)?.[id];
+/** What a computer's main window does with its own changes: saves them, then relays them (main/table.ts relay). */
+const saved = (computer: FakeComputer, changes: TableChange[]) => {
+  applyChanges(computer.vault, JSON.parse(JSON.stringify(changes)) as TableChange[]);
+  computer.side.relay(changes);
+};
+const change = (collection: string, id: string, rec: unknown): TableChange => ({ collection, id, record: rec });
+
+test('a player sees a campaign without the GM\'s planning, tables, others\' macros or whispers, or hidden effects', () => {
+  const { player, gm } = table();
+  const seen = JSON.parse(player.side.load('gm', 'w1')!) as Record<string, Record<string, Record<string, unknown>>>;
+  assert.equal(seen.boards, undefined);
+  assert.deepEqual(seen.randomTables, {});
+  assert.deepEqual(Object.keys(seen.macros!), ['m2']);
+  assert.deepEqual(Object.keys(seen.tableLog!), ['hello']);
+  assert.deepEqual(seen.tokens!.brin!.effects, [{ id: 'bless', by: 'gm' }]);
+  assert.deepEqual(seen.tokens!.goblin!.effects, []);
+  assert.deepEqual(Object.keys(seen.worlds!), ['w1']);
+  // The GM: everything but their planning.
+  const all = JSON.parse(gm.side.load('gm', 'w1')!) as Record<string, Record<string, unknown>>;
+  assert.equal(all.boards, undefined);
+  assert.deepEqual(Object.keys(all.randomTables!), ['rt1']);
+  assert.deepEqual(Object.keys(all.tableLog!).sort(), ['gmRoll', 'hello', 'toAli']);
+  assert.equal(player.side.load('gm', 'nowhere'), null);
+});
+
+test('a player\'s allowed changes reach the GM\'s vault; refused ones never do', () => {
+  const { player, gm } = table();
+  player.side.send('gm', [
+    change('tableLog', 'hi', { id: 'hi', worldId: 'w1', accountId: 'sam', text: 'Hello!' }),
+    change('tableLog', 'fake', { id: 'fake', worldId: 'w1', accountId: 'gm', text: 'I am the GM' }),
+    change('macros', 'm2', { id: 'm2', worldId: 'w1', accountId: 'sam', label: 'Attack' }),
+    change('macros', 'm1', { id: 'm1', worldId: 'w1', accountId: 'gm', label: 'Stolen' }),
+    change('randomTables', 'rt1', null),
+    change('tokens', 'brin', { ...record(gm.vault, 'tokens', 'brin'), x: 75 }),
+  ]);
+  assert.equal(record(gm.vault, 'tableLog', 'hi')?.text, 'Hello!');
+  assert.equal(record(gm.vault, 'tableLog', 'fake'), undefined);
+  assert.equal(record(gm.vault, 'macros', 'm2')?.label, 'Attack');
+  assert.equal(record(gm.vault, 'macros', 'm1')?.label, undefined);
+  assert.ok(record(gm.vault, 'randomTables', 'rt1'));
+  assert.equal(record(gm.vault, 'tokens', 'brin')?.x, 75);
+  // Nothing went the other way, and nothing reached the player's own vault.
+  assert.equal(record(player.vault, 'tableLog', 'hi'), undefined);
+});
+
+test('a scene from a player: the turn order and a door in reach, never its music or a locked door; the truth goes back', () => {
+  const { player, gm } = table();
+  const scene = record(gm.vault, 'playScenes', 's1')!;
+  const walls = (scene.walls as { id: string }[]).map((w) => ({ ...w, open: true }));
+  player.side.send('gm', [change('playScenes', 's1', { ...scene, music: [], combat: { round: 1, turn: 1 }, walls })]);
+  const now = record(gm.vault, 'playScenes', 's1')!;
+  assert.deepEqual(now.music, ['tavern']);
+  assert.deepEqual(now.combat, { round: 1, turn: 1 });
+  const doors = now.walls as { id: string; open?: boolean }[];
+  assert.equal(doors.find((w) => w.id === 'near')?.open, true);
+  assert.equal(doors.find((w) => w.id === 'locked')?.open, undefined);
+  // Corrected: the player's window is sent the scene as the campaign has it.
+  assert.equal(player.window.length, 1);
+  assert.deepEqual(player.window[0], [change('playScenes', 's1', now)]);
+});
+
+test('a scene a player makes up is refused', () => {
+  const { player, gm } = table();
+  player.side.send('gm', [change('playScenes', 'made-up', { id: 'made-up', worldId: 'w1' })]);
+  assert.equal(record(gm.vault, 'playScenes', 'made-up'), undefined);
+});
+
+test('a token\'s effects: a player changes their own, not the GM\'s hidden ones, nor another\'s; the correction shows only what they may see', () => {
+  const { player, gm } = table();
+  const brinToken = record(gm.vault, 'tokens', 'brin')!;
+  const ogre = record(gm.vault, 'tokens', 'ogre')!;
+  player.side.send('gm', [
+    // Their own token: Bless ended, their own Haste added; the GM's hidden curse can't go.
+    change('tokens', 'brin', { ...brinToken, effects: [{ id: 'haste', by: 'sam' }] }),
+    // Another's token: the GM's hex can't be ended.
+    change('tokens', 'ogre', { ...ogre, effects: [] }),
+  ]);
+  assert.deepEqual(record(gm.vault, 'tokens', 'brin')?.effects, [{ id: 'curse', by: 'gm', hidden: true }, { id: 'haste', by: 'sam' }]);
+  assert.deepEqual(record(gm.vault, 'tokens', 'ogre')?.effects, [{ id: 'gmHex', by: 'gm' }]);
+  assert.equal(player.window.length, 1);
+  const corrected = Object.fromEntries(player.window[0]!.map((c) => [c.id, (c.record as { effects: unknown }).effects]));
+  assert.deepEqual(corrected, { brin: [{ id: 'haste', by: 'sam' }], ogre: [{ id: 'gmHex', by: 'gm' }] });
+});
+
+test('the GM\'s own changes are taken as they are, and the GM\'s window is never corrected', () => {
+  const { gm } = table();
+  gm.side.send('gm', [change('randomTables', 'rt1', null), change('playScenes', 's1', { ...record(gm.vault, 'playScenes', 's1'), music: [] })]);
+  assert.equal(record(gm.vault, 'randomTables', 'rt1'), undefined);
+  assert.deepEqual(record(gm.vault, 'playScenes', 's1')?.music, []);
+  assert.equal(gm.window.length, 0);
+});
+
+test('sheets are mirrored both ways while the player is in the campaign; the newer wins', () => {
+  const { player, gm, net } = table();
+  // The player's own change: into the GM's party copy.
+  const later = '2026-12-21T00:00:00.000Z';
+  saved(player, [change('pcs', 'pc1', { ...brin, hp: 25, mine: true, updatedAt: later })]);
+  assert.deepEqual(record(gm.vault, 'pcs', 'pc1'), { ...brin, hp: 25, mine: false, updatedAt: later });
+  // The GM's change: into the player's character.
+  const latest = '2026-12-22T00:00:00.000Z';
+  saved(gm, [change('pcs', 'pc1', { ...brin, hp: 12, mine: false, updatedAt: latest })]);
+  assert.deepEqual(record(player.vault, 'pcs', 'pc1'), { ...brin, hp: 12, mine: true, updatedAt: latest });
+  // An older copy never overwrites a newer one.
+  saved(player, [change('pcs', 'pc1', { ...brin, hp: 99, mine: true, updatedAt: BRIN_AT })]);
+  assert.equal(record(gm.vault, 'pcs', 'pc1')?.hp, 12);
+  // The GM trashing their copy leaves the player's alone.
+  saved(gm, [change('pcs', 'pc1', { ...brin, hp: 12, deletedAt: latest, updatedAt: '2026-12-23T00:00:00.000Z' })]);
+  assert.equal(record(player.vault, 'pcs', 'pc1')?.deletedAt, undefined);
+  // What went between them went as versioned messages.
+  assert.ok(net.carried.length > 0);
+  for (const wire of net.carried) assert.equal((JSON.parse(wire) as TableMessage).v, TABLE_PROTOCOL);
+});
+
+test('a player\'s change to their sheet at the table reaches both vaults', () => {
+  const { player, gm } = table();
+  const later = '2026-12-21T00:00:00.000Z';
+  player.side.send('gm', [change('pcs', 'pc1', { ...brin, hp: 20, updatedAt: later })]);
+  assert.equal(record(gm.vault, 'pcs', 'pc1')?.hp, 20);
+  assert.equal(record(player.vault, 'pcs', 'pc1')?.hp, 20);
+  assert.equal(record(player.vault, 'pcs', 'pc1')?.mine, true);
+});
+
+test('invites: listed for the invited, counted, joined or declined', () => {
+  const { player, gm, net } = table();
+  assert.deepEqual(player.side.invites().map((i) => [i.ownerId, i.worldId, i.ownerName]), [['gm', 'w2', 'Gwen']]);
+  assert.deepEqual(gm.side.inviteCounts(), { sam: 1 });
+  assert.deepEqual(gm.side.invites(), []);
+  assert.deepEqual(player.side.campaigns().map((c) => [c.worldId, c.owner]), [['w1', false]]);
+  // Joining: a player now, the invite gone.
+  assert.equal(player.side.answer('gm', 'w2', true), true);
+  const w2 = record(gm.vault, 'worlds', 'w2') as { tabletop: { members: unknown[]; invites: unknown[] }; updatedAt: string };
+  assert.deepEqual(w2.tabletop.members, [{ accountId: 'sam' }]);
+  assert.deepEqual(w2.tabletop.invites, []);
+  assert.equal(w2.updatedAt, net.now);
+  assert.deepEqual(player.side.campaigns().map((c) => c.worldId).sort(), ['w1', 'w2']);
+  assert.deepEqual(player.side.invites(), []);
+  assert.deepEqual(gm.side.inviteCounts(), {});
+  // No invite, nothing to answer.
+  assert.equal(player.side.answer('gm', 'w2', true), false);
+});
+
+test('declining an invite: the GM sees it declined', () => {
+  const { player, gm, net } = table();
+  assert.equal(player.side.answer('gm', 'w2', false), true);
+  const w2 = record(gm.vault, 'worlds', 'w2') as { tabletop: { members?: unknown[]; invites: unknown[]; declined: unknown[] } };
+  assert.equal(w2.tabletop.members, undefined);
+  assert.deepEqual(w2.tabletop.declined, [{ email: 'sam@table.test', sentAt: net.now }]);
+});
+
+test('leaving a campaign: out of its players, their characters to the GM\'s Trash (not theirs), Play\'s window closed', () => {
+  const { player, gm, net } = table();
+  assert.deepEqual(player.side.leaveCampaign('gm', 'w1'), ['pc1']);
+  const w1 = record(gm.vault, 'worlds', 'w1') as { tabletop: { members: unknown[] } };
+  assert.deepEqual(w1.tabletop.members, []);
+  assert.equal(record(gm.vault, 'pcs', 'pc1')?.deletedAt, net.now);
+  assert.equal(record(player.vault, 'pcs', 'pc1')?.deletedAt, undefined);
+  assert.equal(player.playing, null);
+  assert.deepEqual(player.side.campaigns(), []);
+  // Not a player there any more: nothing to leave, and their sheet's changes aren't mirrored.
+  assert.deepEqual(player.side.leaveCampaign('gm', 'w1'), []);
+  saved(player, [change('pcs', 'pc1', { ...brin, hp: 1, updatedAt: '2026-12-30T00:00:00.000Z' })]);
+  assert.equal(record(gm.vault, 'pcs', 'pc1')?.hp, 30);
+});
+
+test('a character leaving a campaign: the GM\'s copy goes, the player\'s stays', () => {
+  const { player, gm, net } = table();
+  player.side.leave('pc1', 'w1');
+  assert.equal(record(gm.vault, 'pcs', 'pc1')?.deletedAt, net.now);
+  assert.equal(record(player.vault, 'pcs', 'pc1')?.deletedAt, undefined);
+  // The GM can't take a player's character out this way.
+  gm.side.leave('pc1', 'w1');
+  assert.equal(gm.window.length, 0);
+});
+
+test('a GM\'s computer offline: what a player sends waits, counts for the referee, and arrives in order', () => {
+  const { player, gm, net } = table();
+  gm.online = false;
+  const scene = record(gm.vault, 'playScenes', 's1')!;
+  player.side.send('gm', [change('playScenes', 's1', { ...scene, combat: { round: 2, turn: 0 } })]);
+  player.side.send('gm', [change('tableLog', 'hi', { id: 'hi', worldId: 'w1', accountId: 'sam', text: 'Anyone?' })]);
+  assert.deepEqual(record(gm.vault, 'playScenes', 's1')?.combat, { round: 1, turn: 0 });
+  // The referee counts what's owed: the next scene change starts from round 2.
+  const owedScene = player.side.transport.owed('gm').find((c) => c.collection === 'playScenes')?.record as Record<string, unknown>;
+  assert.deepEqual(owedScene.combat, { round: 2, turn: 0 });
+  net.connect(gm);
+  assert.deepEqual(record(gm.vault, 'playScenes', 's1')?.combat, { round: 2, turn: 0 });
+  assert.equal(record(gm.vault, 'tableLog', 'hi')?.text, 'Anyone?');
+  assert.deepEqual(player.side.transport.owed('gm'), []);
+});
+
+test('seeding records into another account (the demo game\'s players), never the open one', () => {
+  const net = new FakeNet();
+  const gm = net.add(GM, gmVault());
+  const fresh = net.add({ id: 'riley', name: 'Riley', email: '' }, {});
+  fresh.vaults.delete('riley');
+  gm.side.seed('riley', [change('pcs', 'r1', { id: 'r1', name: 'Garrick' })]);
+  assert.deepEqual(fresh.vaults.get('riley'), { version: 7, pcs: { r1: { id: 'r1', name: 'Garrick' } } });
+  gm.side.seed('gm', [change('pcs', 'x', { id: 'x' })]);
+  assert.equal(record(gm.vault, 'pcs', 'x'), undefined);
+});
+
+test('the protocol: versioned, JSON, checked as it arrives', () => {
+  const intent = tableMessage({ type: 'changes', from: 'sam', ownerId: 'gm', changes: [change('tokens', 't', { id: 't' })] });
+  assert.equal(intent.v, TABLE_PROTOCOL);
+  assert.deepEqual(JSON.parse(JSON.stringify(intent)), intent);
+  assert.ok(isTableMessage(JSON.parse(JSON.stringify(intent))));
+  assert.ok(isTableMessage(tableMessage({ type: 'corrections', to: 'sam', ownerId: 'gm', changes: [] })));
+  assert.equal(isTableMessage({ ...intent, v: 2 }), false);
+  assert.equal(isTableMessage({ ...intent, type: 'teleport' }), false);
+  assert.equal(isTableMessage({ ...intent, changes: [{ collection: 'tokens' }] }), false);
+  assert.equal(isTableMessage({ v: TABLE_PROTOCOL, type: 'records', changes: [] }), false);
+  assert.deepEqual([change('playScenes', 's', null), change('tableLog', 'e', null), change('gameLog', 'g', null), change('tokens', 't', null), change('worlds', 'w', null)].map(changeKind), ['scene', 'chat', 'chat', 'token', 'record']);
+});

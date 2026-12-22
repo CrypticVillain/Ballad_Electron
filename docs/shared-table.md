@@ -1,6 +1,6 @@
 # A shared table: the plan
 
-December 2026. Decided: the suite's cloud, end-to-end encrypted, the GM's computer as the referee, per-player views (decisions 1-4). Open: room and cost (5). Phase 0 is underway.
+December 2026. Decided: the suite's cloud, end-to-end encrypted, the GM's computer as the referee, per-player views (decisions 1-4). Open: room and cost (5). Phase 0 (the seam) is done.
 
 Today everyone at a Ballad table sits at one computer and switches accounts: `apps/desktop/src/main/table.ts` stands in for a server, and Play's window is already its client (it loads a campaign from it and sends its changes back, record by record). This plan moves that server off the computer, so the GM and each player play from their own, anywhere.
 
@@ -50,7 +50,12 @@ Everything from the channel and from storage is checked before use, as Libretto 
 
 ## Phases
 
-0. **The seam.** `TableTransport`, `LocalTransport`, typed intents and views; no behavior change; all tests pass. Small, and worth doing first even if the rest waits.
+0. **The seam. Done (December 2026).** `TableTransport`, `LocalTransport`, typed intents and views; no behavior change; all tests pass. Small, and worth doing first even if the rest waits.
+   - Where it is: `main/table.ts` keeps Play's window and the IPC's entry points; `main/table/side.ts` is the open account's side (it makes intents, has the referee judge them, routes the views back); `main/table/referee.ts` is the GM's side, pure (`judge`, `campaignView`, `mirrorTargets`, invites, leaving); `main/table/transport.ts` is `TableTransport` (`accounts`, `read`, `owed`, `deliver`); `main/table/local.ts` is `LocalTransport`; `shared/table/protocol.ts` the messages (`v: 1`; intents `changes`, `act`, `answer`, `leaveCampaign`, `leaveSheet`; views `campaign`, `records`, `corrections`).
+   - Decided: the transport is storage-shaped for now (read another account's records, deliver a `records` view into its vault), because on one computer the referee runs on whichever account is open and reads the GM's vault itself. In phase 2-3 a player's side sends its intent instead and the GM's computer calls the same referee functions; `read` of the GM's campaign becomes the published view. The referee takes a timestamp in each intent (`at`) instead of reading the clock, so it judges the same anywhere.
+   - Decided: scene changes and chat entries stay record changes inside a `changes` intent (the referee narrows each by collection: `changeKind`), so one batch from a window is judged and delivered as one, as today.
+   - `act` (a Tabletop sheet's roll, to Play's window) never leaves the computer today: it's typed, not carried; online it's still local, and the Play window turns it into a chat entry that is.
+   - The contract: `main/table/table.test.ts` runs `TableSide` between two computers in memory (`main/table/fake.ts`: a GM's and a player's, separate vaults, every delivery carried as JSON and checked by `isTableMessage`, a computer able to go offline). A cloud transport must pass it.
 1. **Signing in.** The suite account in Ballad (Nocturne's and Libretto's sign-in, copied), local profiles linked to it; the `ballad` migration drafted in Ballad's `cloud/`, with security tests that run in the database (the suite's `npm run test:db`).
 2. **A campaign online, read-only.** The GM publishes the table's view; a player on another computer joins by link and sees the shown scene, handouts and chat, live.
 3. **Playing.** Player intents (move, roll, chat, doors, effects, macros, sheet actions), the GM's checks, corrections, reconnecting and catching up, the music clock.

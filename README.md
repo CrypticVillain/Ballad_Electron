@@ -177,7 +177,7 @@ apps/desktop/
   build/icon.svg            the app icon ("Meter Ember"); icon-light.svg its light version, icons/ their .ico files
   build/installer.nsh       the installer's Welcome and Appearance pages
   e2e/                      end-to-end tests, a file per area (app.ts launches the built app; scripts/e2e.mjs runs them)
-  src/main/                 Electron main: window, IPC, Play's table (table.ts: the stand-in for a server, and Play's window), accounts (accounts.ts), the open account's vault file (vault.ts), map images beside it and the ballad-media:// scheme (media.ts), Windows app ID (identity.ts), app icon (appIcon.ts)
+  src/main/                 Electron main: window, IPC, Play's table (table.ts: Play's window and the IPC's entry points; table/: the open account's side (side.ts), the referee's rules (referee.ts, with tableAccess.ts), the transport to other accounts (transport.ts: LocalTransport in local.ts, the tests' two computers in fake.ts, the contract in table.test.ts); its messages in src/shared/table/protocol.ts), accounts (accounts.ts), the open account's vault file (vault.ts), map images beside it and the ballad-media:// scheme (media.ts), Windows app ID (identity.ts), app icon (appIcon.ts)
   src/preload/              window.api: the typed bridge (contract: src/shared/ipc.ts)
   src/renderer/src/
     router.tsx              the screens and their URLs
