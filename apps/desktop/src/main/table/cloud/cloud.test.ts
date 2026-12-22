@@ -36,7 +36,7 @@ const vault = (): VaultFile => ({
   boards: { b1: { id: 'b1', worldId: 'w1', title: 'The twist: the abbot is the drowned god' } },
   randomTables: { rt1: { id: 'rt1', worldId: 'w1', name: 'Secret Plot Twists' } },
   entries: { abbot: { id: 'abbot', worldId: 'w1', name: 'The Drowned Abbot', notes: 'Secretly a lich', image: 'abbot.png' } },
-  monsters: { gob: { id: 'gob', worldId: 'w1', name: 'Goblin Boss', hp: 21, ac: 17, image: 'gob.png' } },
+  monsters: { gob: { id: 'gob', worldId: 'w1', name: 'Goblin Boss', hp: 21, ac: 17, image: 'gob.png' }, wolf: { id: 'wolf', worldId: 'w1', name: 'Dire Wolf', hp: 37, ac: 14, image: 'wolf.png', actions: [{ name: 'Bite', text: 'Hit: 2d6+3' }] } },
   tableLog: {
     hello: { id: 'hello', worldId: 'w1', accountId: GM.id, text: 'Welcome' },
     toSam: { id: 'toSam', worldId: 'w1', accountId: GM.id, text: 'Sam alone hears this', to: [SAM_USER] },
@@ -46,6 +46,7 @@ const vault = (): VaultFile => ({
   macros: { m1: { id: 'm1', worldId: 'w1', accountId: GM.id, label: 'GM Smite' }, m2: { id: 'm2', worldId: 'w1', accountId: SAM_USER, label: 'Sam Attack' } },
   tokens: {
     abbotT: { id: 'abbotT', worldId: 'w1', sceneId: 's1', kind: 'npc', refId: 'abbot', x: 50, y: 50, name: 'Hooded Figure' },
+    wolfT: { id: 'wolfT', worldId: 'w1', sceneId: 's1', kind: 'monster', refId: 'wolf', x: 100, y: 100, name: 'Wolf' },
     goblin: { id: 'goblin', worldId: 'w1', sceneId: 's1', kind: 'monster', refId: 'gob', x: 200, y: 200, hidden: true, name: 'Ambusher' },
     elsewhere: { id: 'elsewhere', worldId: 'w1', sceneId: 's2', kind: 'monster', x: 1, y: 1, name: 'Lurker Below' },
   },
@@ -61,11 +62,13 @@ test('the online view: only the shown scene, its tokens and handouts that aren\'
   const table = onlineView(vault(), 'w1', TABLE_AUDIENCE)!;
   assert.deepEqual(Object.keys(table.playScenes!), ['s1']);
   assert.deepEqual((table.playScenes!.s1!.pins as { id: string }[]).map((p) => p.id), ['p2']);
-  assert.deepEqual(Object.keys(table.tokens!), ['abbotT']);
+  assert.deepEqual(Object.keys(table.tokens!).sort(), ['abbotT', 'wolfT']);
   assert.deepEqual(Object.keys(table.handouts!), ['h1']);
   assert.deepEqual(Object.keys(table.tableLog!), ['hello']);
   assert.deepEqual(Object.keys(table.macros!), []);
   assert.deepEqual(table.entries, { abbot: { id: 'abbot', worldId: 'w1', name: '', image: 'abbot.png', createdAt: '', updatedAt: '', deletedAt: null } });
+  // A creature on the board: its picture alone, not its name, hit points, armor class or actions (players see hit or miss, never the number).
+  assert.deepEqual(table.monsters, { wolf: { id: 'wolf', worldId: 'w1', name: '', image: 'wolf.png', createdAt: '', updatedAt: '', deletedAt: null } });
   assert.equal(table.boards, undefined);
   assert.equal(table.randomTables, undefined);
   assert.equal((table.worlds!.w1!.tabletop as { invites?: unknown }).invites, undefined);

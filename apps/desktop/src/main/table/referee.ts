@@ -265,7 +265,8 @@ export function onlineView(vault: VaultFile | null, worldId: string, audience: s
   out.macros = pick(seen.macros, () => true);
   const tracks = tracksOf(shown);
   out.music = pick(seen.music, (r) => tracks.has(String(r.id)));
-  // What a token stands for, as the token shows it: its picture and armor class, nothing of its sheet.
+  // What a token stands for, as the token shows it: its picture, nothing of its sheet. Not even a creature's armor class:
+  // players see hit or miss, never the number (Table Settings), and phase 3's hits are worked out on the GM's computer.
   const refs = (kind: string) => new Set(Object.values(tokens).filter((x) => x.kind === kind && typeof x.refId === 'string').map((x) => x.refId as string));
   const stub = (collection: 'monsters' | 'entries', kind: string) => {
     const wanted = refs(kind);
@@ -273,7 +274,7 @@ export function onlineView(vault: VaultFile | null, worldId: string, audience: s
     out[collection] = Object.fromEntries(
       [...wanted].flatMap((id) => {
         const r = list[id];
-        return live(r) ? [[id, { id, worldId: r.worldId ?? worldId, name: '', image: typeof r.image === 'string' ? r.image : undefined, ...(collection === 'monsters' && r.ac !== undefined ? { ac: r.ac } : {}), createdAt: r.createdAt ?? '', updatedAt: r.updatedAt ?? '', deletedAt: null } as Rec]] : [];
+        return live(r) ? [[id, { id, worldId: r.worldId ?? worldId, name: '', image: typeof r.image === 'string' ? r.image : undefined, createdAt: r.createdAt ?? '', updatedAt: r.updatedAt ?? '', deletedAt: null } as Rec]] : [];
       }),
     );
   };
