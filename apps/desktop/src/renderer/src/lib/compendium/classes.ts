@@ -13,6 +13,7 @@
 import { actionKind, armorClass, averageLevelHp, DEFAULT_ABILITIES, firstLevelHp, modifier, proficiencyBonus, SKILLS, usesFromText } from '@/lib/tabletop';
 import { ABILITIES, newId, type Abilities, type Ability, type ClassEntry, type Feature, type Item, type ItemInfo, type PlayerCharacter } from '@/lib/model';
 import type { OriginPicks } from '@/lib/rulesets/srd52/origins';
+import type { BuildPicks } from '@/lib/rulesets/building';
 import data from './srd-classes.json';
 
 export type Trait = { name: string; text: string };
@@ -289,6 +290,8 @@ export type Draft = {
   /** The option picked in each of the class's equipment choices. */
   equipment: number[];
   spells: { name: string; level: number }[];
+  /** Picks the class asks for as it's built (lib/rulesets/building.ts): each level's past 1, Expertise, Weapon Mastery, a 2024 order. */
+  build?: BuildPicks;
 };
 
 export function emptyDraft(worldId: string | null): Draft {

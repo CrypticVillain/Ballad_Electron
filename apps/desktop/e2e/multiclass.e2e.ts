@@ -30,7 +30,9 @@ describe('Multiclass', () => {
     const before = pc('Kael Thorn');
     await main().getByRole('button', { name: 'Level up' }).click();
     await dialog().getByText('Kael Thorn, Fighter 3 → 4.').waitFor();
-    assert.deepEqual(await steps(), ['Hit Points', 'Features', 'Ability Scores', 'Review']);
+    // A 2024 fighter's Weapon Mastery goes from 3 to 4 at level 4: one more to pick (left for the sheet here).
+    assert.deepEqual(await steps(), ['Hit Points', 'Features', 'Weapon Mastery', 'Ability Scores', 'Review']);
+    await next();
     await next();
     await next();
     await dialog().getByRole('button', { name: /Strength/ }).click();
@@ -68,13 +70,18 @@ describe('Multiclass', () => {
     assert.equal(await monk.getAttribute('aria-disabled'), null);
     await dialog().getByRole('checkbox', { name: /Ignore the ability score prerequisites/ }).click();
     await dialog().getByRole('button', { name: /^Rogue/ }).click();
-    assert.deepEqual(await steps(), ['Class', 'Hit Points', 'Proficiencies', 'Features', 'Review']);
+    // A 2024 rogue's first level brings Expertise and Weapon Mastery, taken up as a second class too.
+    assert.deepEqual(await steps(), ['Class', 'Hit Points', 'Proficiencies', 'Features', 'Expertise', 'Weapon Mastery', 'Review']);
     await next();
     await dialog().getByText('Wren Ashdown takes up Rogue (level 2 in all).', { exact: false }).waitFor();
     await next();
     await dialog().getByRole('group', { name: 'Pick a skill' }).getByRole('button', { name: 'Stealth' }).click();
     await next();
     await dialog().getByText('Sneak Attack', { exact: true }).waitFor();
+    await next();
+    // Expertise in the skill the rogue just gave them; the masteries left for the sheet.
+    await dialog().getByRole('group', { name: 'Expertise picks' }).getByRole('button', { name: 'Stealth' }).click();
+    await next();
     await next();
     await dialog().getByRole('button', { name: 'Level Up' }).click();
     await t.saved();
@@ -85,6 +92,7 @@ describe('Multiclass', () => {
     assert.deepEqual(wren.classes.map((c: any) => [c.className, c.level, c.hitDie]), [['Wizard', 1, 6], ['Rogue', 1, 8]]);
     assert.equal(wren.hp.max, 7 + 6, 'the d8’s average plus Constitution, not its most');
     assert.ok(wren.skills.includes('Stealth'));
+    assert.deepEqual(wren.expertise, ['Stealth']);
     assert.match(wren.proficiencies, /Rogue: Light Armor, Thieves' Tools$/);
     assert.deepEqual(wren.saves, ['int', 'wis'], 'no new saving throws');
     assert.ok(wren.traits.some((f: any) => f.name === 'Sneak Attack' && f.source === 'Rogue'));

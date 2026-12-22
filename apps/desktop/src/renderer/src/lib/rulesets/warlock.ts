@@ -22,7 +22,8 @@ import type { Invocation, PactBoon, Ruleset } from './types';
  *   Magical Cunning (2024), Eldritch Master  Pact Magic slots back: half
  *            (rounded up), or all of them with Eldritch Master.
  *   Armor of Shadows  Mage Armor on themselves, at will: their Armor Class
- *            13 + Dexterity modifier (a shield's +2 on top) while they wear no armor.
+ *            13 + Dexterity modifier (a shield's +2 on top) while they wear no
+ *            armor; the same as Mage Armor cast as a spell (mageArmorAc).
  */
 
 export const INVOCATION_SOURCE = 'Eldritch Invocation';
@@ -118,7 +119,16 @@ const ARMOR_NAME = /\b(armor|mail|plate|breastplate|chain shirt|hide)\b/i;
  * than their Armor Class now.
  */
 export function shadowArmorAc(pc: Pick<PlayerCharacter, 'abilities' | 'ac' | 'inventory'>, feature: Pick<Feature, 'name'>): number | null {
-  if (feature.name !== 'Armor of Shadows') return null;
+  return feature.name === 'Armor of Shadows' ? mageArmorAc(pc) : null;
+}
+
+/**
+ * Mage Armor on themselves (the spell cast, or Armor of Shadows): their
+ * Armor Class while it lasts, 13 + Dexterity modifier and a shield's +2;
+ * null in armor (it ends when they don it), or if it's no better than their
+ * Armor Class now (one set by hand that's higher stays).
+ */
+export function mageArmorAc(pc: Pick<PlayerCharacter, 'abilities' | 'ac' | 'inventory'>): number | null {
   const worn = (pc.inventory ?? []).filter((it) => it.equipped !== false);
   if (worn.some((it) => ARMOR_NAME.test(it.name) && !/shield/i.test(it.name))) return null;
   const ac = 13 + modifier(pc.abilities.dex) + (worn.some((it) => /\bshield\b/i.test(it.name)) ? 2 : 0);

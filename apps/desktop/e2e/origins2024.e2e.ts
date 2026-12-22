@@ -61,6 +61,9 @@ describe('Origins (2024)', () => {
     await next();
     await main().getByText('Your background’s increases are added for you', { exact: false }).waitFor();
     await next();
+    // Class Choices: a fighter's Weapon Mastery, left for the sheet.
+    await main().getByRole('heading', { name: 'Class Choices' }).waitFor();
+    await next();
     await button(/^B: 50 GP/).click();
     await next();
     await main().getByRole('button', { name: 'Create Character' }).click();

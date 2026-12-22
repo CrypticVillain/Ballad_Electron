@@ -103,6 +103,8 @@ const AREAS = [
   { when: /lib\/(rulesets|encounterMath|library)|screens\/library\/|play\/sheet\/|play\/table\/(CardActions|apply)|screens\/tabletop\/(CharacterSheet|WeaponMastery|CompendiumScreen)|tabletop\/battlemap\/tokens\//, files: ['rules2024'] },
   // The 2024 rules' character origins and the creator built on them: a character made end to end under each ruleset.
   { when: /lib\/rulesets\/srd52\/origins|lib\/compendium\/classes|screens\/tabletop\/CharacterCreator/, files: ['origins2024'] },
+  // Building a class's picks: Expertise, Weapon Mastery, orders, a character made past level 1, set by hand on the sheet.
+  { when: /lib\/rulesets\/(building|levelUp|mastery|warlock)|lib\/compendium\/classes|lib\/tabletop|screens\/tabletop\/(CharacterCreator|LevelUp|WeaponMastery|SheetPanels|CharacterSheet|PlayerSheet)/, files: ['building'] },
   // Play runs on Tabletop's shared board, music and players.
   { when: /src\/renderer\/src\/tabletop\/(battlemap|music|members|encounters)\/|src\/main\/(table|media)\.ts/, files: ['play', 'play-board'] },
 ];
