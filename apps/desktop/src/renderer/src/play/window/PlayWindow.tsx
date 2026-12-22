@@ -1,4 +1,4 @@
-import { BookOpenIcon, DicesIcon, MessageSquareIcon, ScrollTextIcon, NotebookPenIcon, EyeIcon, EyeOffIcon, ImageIcon, MusicIcon, StickyNoteIcon, PanelRightIcon, PlayIcon, ScrollIcon, SlidersHorizontalIcon, SquareIcon, Volume2Icon, VolumeXIcon } from 'lucide-react';
+import { BookOpenIcon, DicesIcon, GlobeIcon, MessageSquareIcon, ScrollTextIcon, NotebookPenIcon, EyeIcon, EyeOffIcon, ImageIcon, MusicIcon, StickyNoteIcon, PanelRightIcon, PlayIcon, ScrollIcon, SlidersHorizontalIcon, SquareIcon, Volume2Icon, VolumeXIcon } from 'lucide-react';
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Toaster } from 'sonner';
 import { Empty } from '@/components/shared/bits';
@@ -39,6 +39,7 @@ import { TableSettingsDialog, TableSettingsRow } from '../table/TableSettings';
 import { GameLog, UndoRedo } from '../table/GameLog';
 import { setHistorySpeaker, startHistory } from '../table/history';
 import { setMuted, setVolume, useMuted, useTableMusic, useTableSounds, useVolume, type TableSound } from './music';
+import { GM_AWAY_NOTE, WATCHING_NOTE } from '../../../../shared/table/online';
 import { arrange, bringBack, DOCK_WIDTH, PANEL_RAIL, rememberLayout, STAGE_MIN, useDock, useRowSize, type DockPanel } from './dock';
 
 /**
@@ -64,6 +65,8 @@ export function PlayWindow() {
   const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
   const owner = params.get('owner') ?? '';
   const worldId = params.get('world') ?? '';
+  // A campaign online (its GM on another computer): watched, for now (docs/shared-table.md, phase 2).
+  const online = params.get('online') === '1';
   const [state, setState] = useState<'loading' | 'ready' | 'gone'>('loading');
 
   useEffect(() => {
@@ -121,7 +124,9 @@ export function PlayWindow() {
     // (Clipped, not a scroller: nothing, scrolling something into view included, can shift the window's columns out of it.)
     <div className="flex h-screen flex-col overflow-clip bg-background text-foreground">
       {state === 'ready' ? (
-        <Table owner={owner} />
+        <Online.Provider value={online}>
+          <Table owner={owner} />
+        </Online.Provider>
       ) : (
         <div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">{state === 'loading' ? 'Setting the table…' : 'This campaign isn’t there any more.'}</div>
       )}
@@ -130,6 +135,43 @@ export function PlayWindow() {
       <ThemeSync />
       <Toaster position="bottom-right" />
       <ConfirmHost />
+    </div>
+  );
+}
+
+/** Whether Play's window is on a campaign online, which a player only watches for now. */
+const Online = createContext(false);
+
+/** Online: whether the GM's Ballad is running (it says so every few seconds), looked at again now and then. */
+function useGmHere(owner: string, worldId: string): boolean {
+  const [here, setHere] = useState(true);
+  useEffect(() => {
+    const look = () => void window.api.table.online.here(owner, worldId).then((h) => setHere(h.gmHere));
+    look();
+    const stop = window.api.table.online.onChanged(look);
+    const every = setInterval(look, 5000);
+    return () => {
+      stop();
+      clearInterval(every);
+    };
+  }, [owner, worldId]);
+  return here;
+}
+
+/** Online, over the table: that a player watches for now, and when the GM isn't there. */
+function Watching({ owner, worldId }: { owner: string; worldId: string }) {
+  const here = useGmHere(owner, worldId);
+  return (
+    <div role="status" aria-label="Playing Online" className="flex shrink-0 items-center gap-2 border-b bg-muted/40 px-4 py-1.5 text-[12.5px] text-muted-foreground">
+      <GlobeIcon className="size-3.5" />
+      <span className="min-w-0 flex-1 truncate" title={WATCHING_NOTE}>
+        {WATCHING_NOTE}
+      </span>
+      {!here && (
+        <span aria-label="GM Away" className="shrink-0 font-medium text-foreground">
+          {GM_AWAY_NOTE}
+        </span>
+      )}
     </div>
   );
 }
@@ -153,13 +195,15 @@ function Table({ owner }: { owner: string }) {
 function Seated({ world, access, owner }: { world: World; access: BoardAccess; owner: string }) {
   const speaker = useSpeaker(world, access);
   const people = useTablePeople(world, owner);
+  const online = useContext(Online);
   const log = usePlayUi((s) => s.log);
   const setLog = usePlayUi((s) => s.setLog);
   const sheet = usePlayUi((s) => s.sheet);
   const setSheet = usePlayUi((s) => s.setSheet);
   const events = usePlayUi((s) => s.events);
   const setEvents = usePlayUi((s) => s.setEvents);
-  useRollsToLog(speaker);
+  // (Online, a player's own dice roll here alone: nothing goes to the table yet.)
+  useRollsToLog(online ? null : speaker);
   // Everything done here goes into the game log (and can be undone by the GM): started once for this seat at the table.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => startHistory(speaker), [speaker.worldId, speaker.accountId]);
@@ -170,7 +214,7 @@ function Seated({ world, access, owner }: { world: World; access: BoardAccess; o
   const pinned = usePreferences((s) => s.dicePinned);
   const panels: Panels = {
     sheet: sheet && <SheetPanel world={world} access={access} speaker={speaker} onClose={() => setSheet(false)} />,
-    chat: log && <TableLog speaker={speaker} gm={access.gm} people={people} onClose={() => setLog(false)} />,
+    chat: log && <TableLog speaker={speaker} gm={access.gm} people={people} onClose={() => setLog(false)} watching={online ? WATCHING_NOTE : undefined} />,
     log: events && <GameLog speaker={speaker} gm={access.gm} onClose={() => setEvents(false)} />,
     dice: dice && pinned && <DockedDiceTray />,
   };
@@ -182,8 +226,12 @@ function Seated({ world, access, owner }: { world: World; access: BoardAccess; o
   }, [access.gm]);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {online && <Watching owner={owner} worldId={world.id} />}
       {access.gm ? <GmTable world={world} access={access} panels={panels} /> : <PlayerTable world={world} access={access} panels={panels} />}
-      <Hotbar speaker={speaker} gm={access.gm} people={people} />
+      {/* (Online, watching: the hotbar's macros would change the table, so they wait for playing online.) */}
+      <fieldset disabled={online} title={online ? WATCHING_NOTE : undefined} className="contents">
+        <Hotbar speaker={speaker} gm={access.gm} people={people} />
+      </fieldset>
     </div>
   );
 }

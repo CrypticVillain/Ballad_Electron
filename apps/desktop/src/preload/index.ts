@@ -114,6 +114,21 @@ const api: BalladBridge = {
     leave: (pcId, worldId) => ipcRenderer.invoke(IPC.tableLeave, pcId, worldId),
     leaveCampaign: (ownerId, worldId) => ipcRenderer.invoke(IPC.tableLeaveCampaign, ownerId, worldId),
     inviteCounts: () => ipcRenderer.invoke(IPC.tableInviteCounts),
+    online: {
+      state: (worldId) => ipcRenderer.invoke(IPC.tableOnline, 'state', worldId),
+      start: (worldId) => ipcRenderer.invoke(IPC.tableOnline, 'start', worldId),
+      stop: (worldId) => ipcRenderer.invoke(IPC.tableOnline, 'stop', worldId),
+      invite: (worldId) => ipcRenderer.invoke(IPC.tableOnline, 'invite', worldId),
+      peek: (link) => ipcRenderer.invoke(IPC.tableOnline, 'peek', link),
+      join: (link) => ipcRenderer.invoke(IPC.tableOnline, 'join', link),
+      joined: () => ipcRenderer.invoke(IPC.tableOnline, 'joined'),
+      here: (ownerId, worldId) => ipcRenderer.invoke(IPC.tableOnline, 'here', ownerId, worldId),
+      onChanged: (listener) => {
+        const handler = () => listener();
+        ipcRenderer.on(IPC.tableOnlineChanged, handler);
+        return () => ipcRenderer.removeListener(IPC.tableOnlineChanged, handler);
+      },
+    },
     onFlush: (flush) => {
       ipcRenderer.on(IPC.vaultFlushNow, () => {
         void flush().finally(() => ipcRenderer.send(IPC.vaultFlushed));

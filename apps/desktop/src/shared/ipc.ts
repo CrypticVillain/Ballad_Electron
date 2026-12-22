@@ -54,6 +54,8 @@ export const IPC = {
   tableLeave: 'table:leave',
   tableLeaveCampaign: 'table:leave-campaign',
   tableInviteCounts: 'table:invite-counts',
+  tableOnline: 'table:online',
+  tableOnlineChanged: 'table:online-changed',
   vaultFlushNow: 'vault:flush-now',
   vaultFlushed: 'vault:flushed',
   importLibraryMap: 'files:import-library-map',
@@ -81,6 +83,7 @@ export const IPC = {
 } as const;
 
 import type { CloudAnswer, CloudStatus } from './cloud/status';
+import type { JoinedCampaign, JoinOffer, OnlineCampaign, OnlineHere } from './table/online';
 import type { Appearance, SuiteAppearance } from './themes/appearance';
 import type { StyleId } from './themes/styles';
 import type { AppUpdateStatus } from './updates';
@@ -266,8 +269,29 @@ export type BalladApi = {
     leaveCampaign(ownerId: string, worldId: string): Promise<string[]>;
     /** How many unanswered invites each account on this computer has, by account id (none: left out). */
     inviteCounts(): Promise<Record<string, number>>;
+    /** Campaigns online (main/table/online.ts, docs/shared-table.md phase 2). */
+    online: {
+      /** A campaign of yours: whether it can go online, whether it is, who's at it. */
+      state(worldId: string): Promise<OnlineCampaign>;
+      start(worldId: string): Promise<OnlineAnswer<OnlineCampaign>>;
+      stop(worldId: string): Promise<OnlineAnswer<null>>;
+      /** A new invite link for a campaign of yours online (shown once). */
+      invite(worldId: string): Promise<OnlineAnswer<string>>;
+      /** What an invite link offers, before joining. */
+      peek(link: string): Promise<OnlineAnswer<JoinOffer>>;
+      join(link: string): Promise<OnlineAnswer<JoinedCampaign>>;
+      /** The campaigns online you've joined (a player), and how each stands. */
+      joined(): Promise<JoinedCampaign[]>;
+      /** Play's window on a campaign: whether it's online, and whether its GM is there. */
+      here(ownerId: string, worldId: string): Promise<OnlineHere>;
+      /** Something about campaigns online changed (somebody let in, the GM came back). Returns how to stop listening. */
+      onChanged(listener: () => void): () => void;
+    };
   };
 };
+
+/** What asking about a campaign online came to: done, or why not (in words). */
+export type OnlineAnswer<T> = { ok: true; value: T } | { ok: false; message: string };
 
 /**
  * An account signed in to Ballad. Accounts are kept on this computer until
@@ -311,7 +335,7 @@ export type SaveTextInput = {
 
 /** A campaign the open account can play (main/table.ts): its own (it's the GM), or one it's a member of. */
 /** `ruleset`: the campaign's rules as its vault says (renderer/src/lib/rulesets reads it: anything unknown is the 2014 rules). */
-export type TableCampaign = { ownerId: string; ownerName: string; worldId: string; name: string; owner: boolean; ruleset?: string };
+export type TableCampaign = { ownerId: string; ownerName: string; worldId: string; name: string; owner: boolean; ruleset?: string; /** A campaign online (its GM on another computer). */ online?: boolean };
 
 /** A campaign the open account is invited to (by its email), from its GM. */
 export type TableInvite = { ownerId: string; ownerName: string; worldId: string; name: string; sentAt: string };

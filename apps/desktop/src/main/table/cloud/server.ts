@@ -1,0 +1,72 @@
+/**
+ * server.ts — what the table asks of the cloud (the suite's migration 0038,
+ * `ballad` schema: docs/shared-table.md), and its live channel. The GM's
+ * computer (host.ts) and a player's (guest.ts) know only this:
+ *
+ *   supabase.ts     the real one, over Supabase's API and Realtime
+ *   fakeServer.ts   one in memory, for the tests (it keeps 0038's rules)
+ *   wire.ts         the in-memory one over HTTP, for the end-to-end tests (two copies of Ballad)
+ *
+ * Patterned on Libretto's main/cloud/server.ts (December 2026). Everything
+ * handed over is sealed already; everything that comes back is bytes that
+ * may or may not open, and is checked before it's used.
+ */
+import type { Bytes } from '../../../shared/cloud/seal';
+export { CloudError } from '../../cloud/failure';
+
+export type TableRole = 'gm' | 'player';
+/** What you are at a table: its GM, a player let in, a newcomer waiting to be, or nothing. */
+export type Standing = TableRole | 'waiting' | null;
+
+export type SpaceRow = { id: string; owner: string; epoch: number; role: TableRole; admitted: boolean };
+export type KeyRow = { epoch: number; sealed: Bytes };
+export type MemberRow = { user: string; role: TableRole; admitted: boolean; hello: Bytes | null };
+/** A record as the server has it: `audience` is 'table' or one player's id. */
+export type RecordRow = { audience: string; id: string; sealed: Bytes; version: number; epoch: number };
+/** A record to write, in place of version `base` (0: none yet). */
+export type RecordPut = { audience: string; id: string; sealed: Bytes; base: number };
+export type InvitePeek = { space: string; invite: string; owner: string; card: Bytes; mine: Standing };
+
+/** What happens on a table's live channel ('records', 'people': the server telling everyone something changed, nothing about what). */
+export type ChannelEvent = { event: string; payload: Record<string, unknown> };
+
+/**
+ * A table's live channel (`ballad-table:<space>`): only the people let in hear it or speak on it. Whether you may is
+ * checked as you join (as Realtime's private channels are): somebody taken out later still hears what's sent with
+ * the key they have, which is why the table gets a new one.
+ */
+export interface TableChannel {
+  /** Joins: what comes is handed to `heard`; `status` says whether it's listening. */
+  join(heard: (message: ChannelEvent) => void, status?: (live: boolean) => void): void;
+  /** Says something to the others (never back to you). */
+  send(event: string, payload: Record<string, unknown>): Promise<void>;
+  leave(): void;
+}
+
+export interface TableServer {
+  /** Who's asking (the signed-in account's id). */
+  readonly me: string;
+  /** The tables you've joined (let in, or waiting). */
+  spaces(): Promise<SpaceRow[]>;
+  createSpace(id: string, key: Bytes, hello: Bytes | null): Promise<'ok' | 'exists'>;
+  deleteSpace(id: string): Promise<boolean>;
+  /** Your own copies of a table's keys. */
+  keys(space: string): Promise<KeyRow[]>;
+  members(space: string): Promise<MemberRow[]>;
+  createInvite(invite: { id: string; space: string; hash: string; card: Bytes; days: number | null; uses: number | null }): Promise<'ok'>;
+  deleteInvite(id: string): Promise<boolean>;
+  /** How many invites a table has that still work (its GM's). */
+  invites(space: string): Promise<{ id: string; uses: number }[]>;
+  peekInvite(token: string): Promise<InvitePeek | null>;
+  acceptInvite(token: string): Promise<{ space: string; invite: string; mine: Standing }>;
+  sayHello(space: string, hello: Bytes): Promise<void>;
+  admit(space: string, user: string, epoch: number, sealed: Bytes): Promise<'ok' | 'key_changed'>;
+  removeMember(space: string, user: string): Promise<boolean>;
+  rotateKey(space: string, from: number, keys: { user: string; sealed: Bytes }[]): Promise<'ok' | 'key_changed' | 'people_changed'>;
+  putRecords(space: string, epoch: number, records: RecordPut[]): Promise<{ written: Record<string, number>; refused: string[] } | { keyChanged: number }>;
+  pullRecords(space: string, cursor: unknown): Promise<{ records: RecordRow[]; cursor: unknown }>;
+  channel(space: string): TableChannel;
+}
+
+/** The most records one putRecords() takes (0038: max_batch). */
+export const BATCH_MOST = 500;

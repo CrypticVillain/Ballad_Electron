@@ -33,6 +33,11 @@
  *   playing() / act()    which campaign Play's window shows; a Tabletop sheet's roll (Play Mode), on to it
  *   leave()              a player's character out of another's campaign: the GM's party copy goes
  *
+ * A campaign online (phase 2, table/online.ts): the GM's computer publishes
+ * what this side's changes do to it (setOnline's `changed`); a player's
+ * reaches it through the cloud's transport (table/cloud/transport.ts), and
+ * only watches: what their window would change goes back as the truth.
+ *
  * A player's character is theirs: it lives in their vault (one of theirs,
  * `mine`), and the campaign's GM keeps a copy in the party, the same record
  * by the same id. A change to either is mirrored to the other (the newer
@@ -59,6 +64,7 @@ import { activeAccountId } from './accounts';
 import { iconImage } from './appIcon';
 import { attachTextMenu } from './contextMenu';
 import { windowBackground } from './look';
+import { CloudTransport, type Joined } from './table/cloud/transport';
 import { LocalTransport } from './table/local';
 import { TableSide } from './table/side';
 import { vaultWritten } from './vault';
@@ -71,10 +77,29 @@ let playWorld: string | null = null;
 /** The main window (every window but Play's). */
 const mainWindow = () => BrowserWindow.getAllWindows().find((w) => w !== playWindow && !w.isDestroyed()) ?? null;
 
-/** The open account's side of the table, reaching the other accounts on this computer. */
-const side = new TableSide(new LocalTransport(), {
+/** What table/online.ts tells the table of campaigns online (nothing, until it starts). */
+type Online = {
+  /** The campaigns online this account has joined (a player). */
+  joined(): (Joined & { worldId: string })[];
+  /** The open account's own campaign changed (its GM's computer publishes it). */
+  changed(changes: TableChange[]): void;
+  /** A player leaves a campaign online. */
+  leave(gm: string, worldId: string): Promise<void>;
+};
+let online: Online = { joined: () => [], changed: () => {}, leave: async () => {} };
+export const setOnline = (o: Online) => void (online = o);
+
+const transport = new CloudTransport(new LocalTransport(), () => online.joined());
+/** Whether a campaign is one online that the open account plays in (its GM isn't on this computer). */
+export const isOnline = (ownerId: string) => transport.online(ownerId);
+
+/** The open account's side of the table, reaching the other accounts on this computer, and campaigns online it plays in. */
+const side = new TableSide(transport, {
   me: activeAccountId,
-  mine: (changes) => mainWindow()?.webContents.send(IPC.tableChanges, changes),
+  mine: (changes) => {
+    mainWindow()?.webContents.send(IPC.tableChanges, changes);
+    online.changed(changes);
+  },
   show: (changes) => {
     if (playWindow && !playWindow.isDestroyed()) playWindow.webContents.send(IPC.tableChanges, changes);
   },
@@ -83,7 +108,21 @@ const side = new TableSide(new LocalTransport(), {
 });
 
 /** The campaigns the open account can play: its own (it's their GM), then the ones it's a member of. */
-export const campaigns = (): TableCampaign[] => side.campaigns();
+export const campaigns = (): TableCampaign[] => side.campaigns().map((c) => (isOnline(c.ownerId) ? { ...c, online: true } : c));
+
+/** Changes into the open account's own vault (its main window saves them): a player let in at a campaign online. */
+export const intoMine = (changes: TableChange[]) => mainWindow()?.webContents.send(IPC.tableChanges, changes);
+
+/** A campaign online changed (what its GM's computer published): on to Play's window, if it shows it. */
+export function showOnline(gm: string, worldId: string, changes: TableChange[]) {
+  if (playOwner === gm && playWorld === worldId && playWindow && !playWindow.isDestroyed()) playWindow.webContents.send(IPC.tableChanges, changes);
+}
+
+/** What the main window hasn't written, on disk (the GM's computer reads the campaign from there to publish it). */
+export async function flushed(): Promise<void> {
+  await flushMain();
+  await vaultWritten();
+}
 
 /** Asks the main window to write what it hasn't yet (so a campaign read from its file is up to date). */
 function flushMain(): Promise<void> {
@@ -112,11 +151,25 @@ export async function load(ownerId: string, worldId: string): Promise<string | n
   return side.load(ownerId, worldId);
 }
 
-/** A Play window's changes (a player's judged first: tableAccess.ts, and on a scene only the turn order and doors). */
-export const send = (ownerId: string, changes: TableChange[]) => side.send(ownerId, changes);
+/**
+ * A Play window's changes (a player's judged first: tableAccess.ts, and on a scene only the turn order and doors).
+ * Online, a player only watches for now: what they'd change goes back to their window as the campaign has it.
+ */
+export function send(ownerId: string, changes: TableChange[]) {
+  if (isOnline(ownerId)) {
+    const vault = transport.read(ownerId) ?? {};
+    const truth = changes.map((c) => ({ ...c, record: (vault[c.collection] as Record<string, unknown> | undefined)?.[c.id] ?? null }));
+    if (playWindow && !playWindow.isDestroyed()) playWindow.webContents.send(IPC.tableChanges, truth);
+    return;
+  }
+  side.send(ownerId, changes);
+}
 
-/** The main window's changes, on to Play's window, and sheets mirrored. */
-export const relay = (changes: TableChange[]) => side.relay(changes);
+/** The main window's changes, on to Play's window, and sheets mirrored (and, a campaign online, published). */
+export const relay = (changes: TableChange[]) => {
+  side.relay(changes);
+  online.changed(changes);
+};
 
 /** Sheets played in another account's campaign (the open account's own, or others' in its campaigns): mirrored now (on opening the app). */
 export async function syncSheets(changes: TableChange[]) {
@@ -173,7 +226,14 @@ export async function answer(ownerId: string, worldId: string, accept: boolean):
  * Trash; the player's own sheets stay theirs, the window puts them in no
  * campaign). Play's window on that campaign closes. The characters that left.
  */
-export const leaveCampaign = (ownerId: string, worldId: string): string[] => side.leaveCampaign(ownerId, worldId);
+export function leaveCampaign(ownerId: string, worldId: string): string[] {
+  if (isOnline(ownerId)) {
+    if (playOwner === ownerId && playWorld === worldId) closePlayWindow();
+    void online.leave(ownerId, worldId);
+    return [];
+  }
+  return side.leaveCampaign(ownerId, worldId);
+}
 
 /** Closes the Play window, if there is one (switching accounts does: it's played as the account that opened it). */
 export function closePlayWindow() {
@@ -230,7 +290,7 @@ export function openPlayWindow(ownerId: string, worldId: string) {
   attachTextMenu(win, NO_FOCUS);
   // Play stays Play: nothing navigates it to the rest of the app.
   win.webContents.on('will-navigate', (event) => event.preventDefault());
-  const hash = `/play-window?owner=${encodeURIComponent(ownerId)}&world=${encodeURIComponent(worldId)}`;
+  const hash = `/play-window?owner=${encodeURIComponent(ownerId)}&world=${encodeURIComponent(worldId)}${isOnline(ownerId) ? '&online=1' : ''}`;
   if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(`${process.env.ELECTRON_RENDERER_URL}#${hash}`);
   else void win.loadFile(path.join(__dirname, '../renderer/index.html'), { hash });
   reveal(win);

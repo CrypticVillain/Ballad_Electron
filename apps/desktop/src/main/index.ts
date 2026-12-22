@@ -19,6 +19,7 @@ import { app, BrowserWindow } from 'electron';
 import { initAppIcon } from './appIcon';
 import { startAppUpdates } from './appUpdates';
 import { startCloud } from './cloud';
+import { startOnline } from './table/online';
 import { applyAppIdentity } from './identity';
 import { registerIpcHandlers } from './ipc';
 import { handleMedia, registerMediaScheme } from './media';
@@ -48,6 +49,7 @@ if (!app.requestSingleInstanceLock()) {
     initAppIcon();
     registerIpcHandlers();
     startCloud();
+    startOnline();
     handleMedia();
     openWindow();
     // Only an installed copy on Windows looks for them.

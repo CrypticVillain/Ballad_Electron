@@ -21,17 +21,24 @@ export class FakeComputer {
   playing: TablePlaying = null;
   online = true;
   readonly side: TableSide;
+  /** Who's told of what changed in the open account's own vault (online: the GM's computer publishes it, cloud/host.ts). */
+  readonly listeners: ((changes: TableChange[]) => void)[] = [];
 
   constructor(
     readonly net: FakeNet,
     readonly me: TableAccount,
     vault: VaultFile,
+    /** The transport it goes through (a cloud's, around this one: cloud/transport.ts). */
+    wrap: (transport: TableTransport) => TableTransport = (t) => t,
   ) {
     this.vaults.set(me.id, copy(vault));
-    this.side = new TableSide(new FakeTransport(net), {
+    this.side = new TableSide(wrap(new FakeTransport(net)), {
       me: () => this.me.id,
       // The main window saves them.
-      mine: (changes) => applyChanges(this.vaults.get(this.me.id)!, copy(changes)),
+      mine: (changes) => {
+        applyChanges(this.vaults.get(this.me.id)!, copy(changes));
+        for (const l of this.listeners) l(copy(changes));
+      },
       show: (changes) => this.playing && this.window.push(copy(changes)),
       playing: () => this.playing,
       closePlay: () => (this.playing = null),
@@ -42,6 +49,13 @@ export class FakeComputer {
   /** The open account's records as stored. */
   get vault(): VaultFile {
     return this.vaults.get(this.me.id)!;
+  }
+
+  /** What its main window does with its own changes: saves them, then relays them (main/table.ts relay). */
+  saved(changes: TableChange[]) {
+    applyChanges(this.vault, copy(changes));
+    for (const l of this.listeners) l(copy(changes));
+    this.side.relay(changes);
   }
 }
 
@@ -55,8 +69,8 @@ export class FakeNet {
   now = '2026-12-22T12:00:00.000Z';
 
   /** A computer with one account open. */
-  add(me: TableAccount, vault: VaultFile = { version: 1 }): FakeComputer {
-    const computer = new FakeComputer(this, me, vault);
+  add(me: TableAccount, vault: VaultFile = { version: 1 }, wrap?: (transport: TableTransport) => TableTransport): FakeComputer {
+    const computer = new FakeComputer(this, me, vault, wrap);
     this.computers.push(computer);
     return computer;
   }

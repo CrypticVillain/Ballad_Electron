@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { useLive, useRecord } from '@/lib/hooks';
 import type { PlayerCharacter, World } from '@/lib/model';
 import { accountName, useAccounts } from '@/stores/accounts';
+import { OnlineField } from './Online';
 import { cancelInvite, dismissDeclined, invitePlayer, makeTestPlayers, removePlayer, setSheetOwner } from './actions';
 
 /**
@@ -27,6 +28,7 @@ export function PlayersField({ worldId }: { worldId: string }) {
   const [busy, setBusy] = useState(false);
   if (!world) return null;
   const members = (world.tabletop?.members ?? []).map((m) => m.accountId);
+  const onlineName = (id: string) => (world.tabletop?.members ?? []).find((m) => m.accountId === id && m.online)?.name;
   const invited = world.tabletop?.invites ?? [];
   const declined = world.tabletop?.declined ?? [];
   const characters = (id: string) => pcs.filter((p) => p.worldId === world.id && p.ownerAccountId === id).map((p) => p.name || 'Unnamed');
@@ -58,10 +60,10 @@ export function PlayersField({ worldId }: { worldId: string }) {
             return (
               <li key={id} className="group flex items-center gap-2 text-[13px]">
                 <span className="min-w-0 flex-1 truncate">
-                  {a ? accountName(a) : 'An account not on this computer'}
+                  {a ? accountName(a) : onlineName(id) ? `${onlineName(id)} (online)` : 'An account not on this computer'}
                   <span className="text-muted-foreground"> · {own.length ? `Plays ${own.join(' & ')}` : 'No character yet'}</span>
                 </span>
-                <Button type="button" variant="ghost" size="icon-xs" aria-label={`Take ${a ? accountName(a) : 'them'} out of the campaign`} title="Take Out Of The Campaign" onClick={() => removePlayer(world, id)}>
+                <Button type="button" variant="ghost" size="icon-xs" aria-label={`Take ${a ? accountName(a) : (onlineName(id) ?? 'them')} out of the campaign`} title="Take Out Of The Campaign" onClick={() => removePlayer(world, id)}>
                   <UserMinusIcon />
                 </Button>
               </li>
@@ -144,12 +146,13 @@ export function PlayersField({ worldId }: { worldId: string }) {
 export function PlayersDialog({ world, onClose }: { world: World; onClose: () => void }) {
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Players · {world.name || 'Untitled Campaign'}</DialogTitle>
           <DialogDescription>Invite your players; each joins with a character of their own.</DialogDescription>
         </DialogHeader>
         <PlayersField worldId={world.id} />
+        <OnlineField worldId={world.id} />
       </DialogContent>
     </Dialog>
   );
@@ -159,12 +162,13 @@ export function PlayersDialog({ world, onClose }: { world: World; onClose: () =>
 export function SheetOwnerSelect({ pc, world }: { pc: PlayerCharacter; world: World }) {
   const { accounts } = useAccounts();
   const members = (world.tabletop?.members ?? []).map((m) => m.accountId);
+  const onlineName = (id: string) => (world.tabletop?.members ?? []).find((m) => m.accountId === id && m.online)?.name;
   const ids = [...new Set([...members, ...(pc.ownerAccountId ? [pc.ownerAccountId] : [])])];
   const options = [
     { value: '', label: 'Played by: no one (you)' },
     ...ids.map((id) => {
       const a = accounts.find((x) => x.id === id);
-      return { value: id, label: `Played by: ${a ? accountName(a) : 'an account not here'}` };
+      return { value: id, label: `Played by: ${a ? accountName(a) : (onlineName(id) ?? 'an account not here')}` };
     }),
   ];
   return <SelectField label="Account that plays them" variant="chip" align="end" value={pc.ownerAccountId ?? ''} options={options} onChange={(id) => setSheetOwner(pc.id, id || undefined)} />;

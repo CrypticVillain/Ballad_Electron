@@ -10,6 +10,7 @@
  *   mirrorTargets()       a sheet changed in one vault: whose vault it's mirrored into (the GM's party copy, or the player's own)
  *   campaignsFor() / invitesFor() / inviteCountsFor()   what an account can play, and is invited to
  *   answered() / leftCampaign() / leftSheet()           an invite answered, a player leaving, a character leaving
+ *   onlineView()          what a campaign online shows one audience (the table, or one player): nothing hidden at all
  */
 import os from 'node:os';
 import type { TableCampaign, TableChange, TableInvite } from '../../shared/ipc';
@@ -186,4 +187,109 @@ export function leftSheet(intent: LeaveSheetIntent, stored: VaultFile | null): T
   const there = (stored?.pcs as Record<string, Sheet> | undefined)?.[pcId];
   if (!there || there.ownerAccountId !== me || there.deletedAt) return null;
   return [{ collection: 'pcs', id: pcId, record: { ...there, deletedAt: at, updatedAt: at } }];
+}
+
+// -- Online (docs/shared-table.md, phase 2) ----------------------------------
+
+/** Who the table's own view (the audience every player reads) is for: nobody in particular, so nobody's whispers or macros. */
+export const TABLE_AUDIENCE = '\u0000table';
+
+type Rec = Record<string, unknown> & { id?: string; sceneId?: string; hidden?: boolean; deletedAt?: string | null; refId?: string | null; kind?: string; onId?: string; accountId?: string };
+const live = (r: Rec | undefined): r is Rec => Boolean(r) && !r!.deletedAt;
+const pick = (records: Record<string, Rec> | undefined, keep: (r: Rec) => boolean): Record<string, Rec> => Object.fromEntries(Object.entries(records ?? {}).filter(([, r]) => live(r) && keep(r)));
+
+/** The music a scene plays (its tracks, its ambience, its soundboard): only these tracks of the GM's go. */
+function tracksOf(scene: Rec | undefined): Set<string> {
+  const out = new Set<string>();
+  const add = (list: unknown) => Array.isArray(list) && list.forEach((x: { trackId?: unknown }) => typeof x?.trackId === 'string' && out.add(x.trackId));
+  if (!scene) return out;
+  const now = scene.nowPlaying as { trackId?: unknown } | null | undefined;
+  if (typeof now?.trackId === 'string') out.add(now.trackId);
+  add((scene.music as { tracks?: unknown } | undefined)?.tracks);
+  add(scene.ambience);
+  add(scene.soundboard);
+  add(scene.sounds);
+  return out;
+}
+
+/**
+ * A campaign online, as one audience sees it (`audience`: a player's id, or TABLE_AUDIENCE for what every player
+ * reads): stricter than campaignView, since this leaves the GM's computer. What a player may see (tableAccess
+ * forPlayer: no one else's whispers or macros, no GM-only rolls, no hidden effects), and of that only what the
+ * table shows: the shown or started scene, its tokens and handouts that aren't hidden, its marks, and the music it
+ * plays; the chat and the game log; the party. A hidden token, a hidden handout, another scene, the GM's notes,
+ * a pin only the GM sees, the campaign's invites: never. A token's creature or NPC goes as a stub (its picture and
+ * armor class: what the token shows), never its sheet. Null: there's no such campaign.
+ */
+export function onlineView(vault: VaultFile | null, worldId: string, audience: string): Record<string, Record<string, Rec>> | null {
+  const world = vault?.worlds?.[worldId] as (WorldFile & Rec & { tabletop?: Record<string, unknown> }) | undefined;
+  if (!world || !isCampaign(world)) return null;
+  const seen = forPlayer(campaignRecords(vault!, worldId), audience) as Record<string, Record<string, Rec>>;
+  const t = (world.tabletop ?? {}) as Record<string, unknown> & { live?: { sceneId?: string } | null; members?: { accountId: string; name?: string }[] };
+  const sceneId = t.live?.sceneId ?? null;
+  const scene = sceneId ? seen.playScenes?.[sceneId] : undefined;
+  const shown = live(scene) ? scene : undefined;
+  const on = (r: Rec) => Boolean(shown) && r.sceneId === sceneId;
+  const out: Record<string, Record<string, Rec>> = {};
+  out.worlds = {
+    [worldId]: {
+      id: worldId,
+      section: world.section,
+      name: world.name ?? '',
+      genre: '',
+      era: '',
+      summary: '',
+      order: 0,
+      createdAt: (world as Rec).createdAt ?? '',
+      updatedAt: (world as Rec).updatedAt ?? '',
+      deletedAt: null,
+      tabletop: {
+        nextSession: typeof t.nextSession === 'string' ? t.nextSession : '',
+        ruleset: t.ruleset,
+        members: (t.members ?? []).map((m) => ({ accountId: m.accountId, ...(typeof m.name === 'string' ? { name: m.name } : {}) })),
+        live: shown ? t.live : null,
+        ...(t.table !== undefined ? { table: t.table } : {}),
+        ...(t.frozen !== undefined ? { frozen: t.frozen } : {}),
+      },
+    },
+  };
+  // The scene, without a pin only the GM sees.
+  out.playScenes = shown ? { [sceneId!]: { ...shown, ...(Array.isArray(shown.pins) ? { pins: (shown.pins as { gmOnly?: boolean }[]).filter((p) => !p.gmOnly) } : {}) } } : {};
+  const tokens = (out.tokens = pick(seen.tokens, (r) => on(r) && !r.hidden));
+  const handouts = (out.handouts = pick(seen.handouts, (r) => on(r) && !r.hidden));
+  out.marks = pick(seen.marks, (r) => on(r) && (!r.hidden || r.accountId === audience) && (r.onId === sceneId || Boolean(handouts[r.onId ?? ''])));
+  out.templates = pick(seen.templates, on);
+  out.tableLog = pick(seen.tableLog, () => true);
+  out.gameLog = pick(seen.gameLog, () => true);
+  out.pcs = pick(seen.pcs, () => true);
+  out.macros = pick(seen.macros, () => true);
+  const tracks = tracksOf(shown);
+  out.music = pick(seen.music, (r) => tracks.has(String(r.id)));
+  // What a token stands for, as the token shows it: its picture and armor class, nothing of its sheet.
+  const refs = (kind: string) => new Set(Object.values(tokens).filter((x) => x.kind === kind && typeof x.refId === 'string').map((x) => x.refId as string));
+  const stub = (collection: 'monsters' | 'entries', kind: string) => {
+    const wanted = refs(kind);
+    const list = ((vault![collection] ?? {}) as Record<string, Rec>);
+    out[collection] = Object.fromEntries(
+      [...wanted].flatMap((id) => {
+        const r = list[id];
+        return live(r) ? [[id, { id, worldId: r.worldId ?? worldId, name: '', image: typeof r.image === 'string' ? r.image : undefined, ...(collection === 'monsters' && r.ac !== undefined ? { ac: r.ac } : {}), createdAt: r.createdAt ?? '', updatedAt: r.updatedAt ?? '', deletedAt: null } as Rec]] : [];
+      }),
+    );
+  };
+  stub('monsters', 'monster');
+  stub('entries', 'npc');
+  return out;
+}
+
+/** A campaign's records with one account's id put in place of another's, wherever a value is exactly that id (the GM's local account becomes their Monospace account online; a player's, theirs on their computer). */
+export function renamed<T>(value: T, from: string, to: string): T {
+  if (!from || from === to) return value;
+  const walk = (v: unknown): unknown => {
+    if (v === from) return to;
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k === from ? to : k, walk(x)]));
+    return v;
+  };
+  return walk(value) as T;
 }

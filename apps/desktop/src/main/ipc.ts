@@ -20,6 +20,7 @@ import { applyLook, applyToAll, suiteLook, watchSuiteLook } from './look';
 import { openBackup } from './backup';
 import { openManuscript } from './manuscript';
 import { importLibraryMap, importLibraryMusic, importMapImage, importMusic, savePicture } from './media';
+import { onlineCall, restartOnline } from './table/online';
 import { act, answer, campaigns, closePlayWindow, inviteCounts, invites, leave, leaveCampaign, load, openPlayWindow, playing, relay, seed, send, syncSheets } from './table';
 import { loadVault, saveSafetyCopy, saveVault, saveVaultSync, vaultDir } from './vault';
 
@@ -96,6 +97,8 @@ export function registerIpcHandlers() {
     // Play is played as the account that opened it.
     closePlayWindow();
     if (!openAccount(id)) throw new Error('That account can’t be opened.');
+    // Campaigns online are the open account's: its own, and the ones it joined.
+    void restartOnline();
   });
 
   // The Monospace account (main/cloud/): without a cloud in this copy, only status() answers (available: false).
@@ -152,6 +155,7 @@ export function registerIpcHandlers() {
   });
   handle(IPC.tableLeaveCampaign, (_event, ownerId, worldId) => (typeof ownerId === 'string' && typeof worldId === 'string' ? leaveCampaign(ownerId, worldId) : []));
   handle(IPC.tableInviteCounts, () => inviteCounts());
+  handle(IPC.tableOnline, (_event, call, a, b) => onlineCall(call, a, b));
   handle(IPC.tableLeave, (_event, pcId, worldId) => (typeof pcId === 'string' && typeof worldId === 'string' ? leave(pcId, worldId) : undefined));
   handle(IPC.openManuscript, (event) => openManuscript(event));
   handle(IPC.openBackup, (event) => openBackup(event));

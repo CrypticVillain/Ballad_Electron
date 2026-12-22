@@ -107,9 +107,13 @@ export type TabletopDetails = {
   ruleset: RulesetId;
   /**
    * The other accounts in the campaign (online: its players). The campaign's
-   * owner is the account whose vault it's in: its GM.
+   * owner is the account whose vault it's in: its GM. A player who joined
+   * online (main/table/cloud/host.ts) goes by their Monospace account, with
+   * the name their hello gave (`online`).
    */
-  members?: { accountId: string }[];
+  members?: { accountId: string; name?: string; online?: boolean }[];
+  /** Online, on a player's computer: the GM's name, as their invite gave it (the GM isn't an account here). */
+  gmName?: string;
   /** Who the GM has invited (by email), not yet answered: they join, bringing a character, from Play's Home. */
   invites?: { email: string; sentAt: string }[];
   /** Invites declined (the player said no; inviting them again clears it): who, and when. */

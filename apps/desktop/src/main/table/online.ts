@@ -1,0 +1,248 @@
+/**
+ * online.ts — campaigns online on this computer (docs/shared-table.md, phase
+ * 2): the Electron side of table/cloud/. Whichever local account is open, if
+ * it's the one linked to the Monospace account (and this computer holds the
+ * account's key), it can put a campaign of its own online (a TableHost) and
+ * join others' with an invite link (a TableGuest each). What each keeps is in
+ * the keychain's files (cloud/project.ts Secret), by local account.
+ *
+ * The end-to-end tests have no cloud: a copy of Ballad that isn't a release
+ * build, started with BALLAD_TABLE_SERVER, talks to the test's own server in
+ * memory (table/cloud/wire.ts) instead, as a made-up account of its own.
+ */
+import { app, BrowserWindow } from 'electron';
+import { randomUUID } from 'node:crypto';
+import { makeAccount, type Account } from '../../shared/cloud/seal';
+import { IPC, type OnlineAnswer } from '../../shared/ipc';
+import type { JoinedCampaign, OnlineCampaign, OnlineHere } from '../../shared/table/online';
+import { activeAccountId, getRegistry } from '../accounts';
+import { onAccount, readyAccount } from '../cloud/account';
+import { CloudError } from '../cloud/failure';
+import { Secret } from '../cloud/project';
+import { flushed, intoMine, isOnline, setOnline, showOnline } from '../table';
+import { TableGuest, peekInvite, type GuestState } from './cloud/guest';
+import { TableHost, type HostState } from './cloud/host';
+import type { TableServer } from './cloud/server';
+import { supabaseTableServer } from './cloud/supabase';
+import { httpTableServer } from './cloud/wire';
+import { LocalTransport } from './local';
+
+type Context = { server: TableServer; account: Account; name: string; local: string };
+
+/** The test's server in memory (never in a release build). */
+const TEST_SERVER = !app.isPackaged ? process.env.BALLAD_TABLE_SERVER?.trim() || null : null;
+const testAccounts = new Map<string, Promise<Account>>();
+
+let context: Context | null = null;
+let host: TableHost | null = null;
+const guests = new Map<string, TableGuest>();
+const secrets = new Map<string, Secret<unknown>>();
+const secret = <T>(name: string) => (secrets.get(name) ?? secrets.set(name, new Secret<unknown>(name)).get(name)!) as Secret<T>;
+const hostKept = (local: string) => secret<HostState>(`table-host-${local}`);
+const guestsKept = (local: string) => secret<Record<string, GuestState>>(`table-guests-${local}`);
+const local = new LocalTransport();
+
+const nameOf = (id: string) => {
+  const a = getRegistry().accounts.find((x) => x.id === id);
+  return a?.name || a?.email.split('@')[0] || 'A Player';
+};
+
+/** Who's at the table from this computer: the open account, signed in and linked (or the test's made-up one). */
+async function contextNow(): Promise<Context | null> {
+  const open = activeAccountId();
+  if (TEST_SERVER) {
+    if (!testAccounts.has(open)) testAccounts.set(open, makeAccount(randomUUID()).then((m) => m.account));
+    const account = await testAccounts.get(open)!;
+    return { server: httpTableServer(TEST_SERVER, account.userId), account, name: nameOf(open), local: open };
+  }
+  const ready = readyAccount();
+  if (!ready || ready.linked !== open) return null;
+  return { server: supabaseTableServer(ready.client, ready.account.userId), account: ready.account, name: ready.name, local: open };
+}
+
+/** Every window: something about campaigns online changed. */
+const tell = () => {
+  for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(IPC.tableOnlineChanged);
+};
+
+function hostDeps(c: Context) {
+  return {
+    server: c.server,
+    account: c.account,
+    name: c.name,
+    local: c.local,
+    vault: () => local.read(c.local),
+    mine: intoMine,
+    keep: (s: HostState | null) => void hostKept(c.local).write(s),
+    told: tell,
+  };
+}
+
+let keptGuests: Record<string, GuestState> = {};
+function guestDeps(c: Context, space: () => string, worldId: () => string, gm: () => string) {
+  return {
+    server: c.server,
+    account: c.account,
+    name: c.name,
+    local: c.local,
+    keep: (s: GuestState | null) => {
+      const { [space()]: _was, ...rest } = keptGuests;
+      keptGuests = s ? { ...rest, [s.space]: s } : rest;
+      void guestsKept(c.local).write(keptGuests);
+    },
+    show: (changes: Parameters<typeof showOnline>[2]) => showOnline(gm(), worldId(), changes),
+    told: tell,
+  };
+}
+
+function guestFor(c: Context, state: GuestState): TableGuest {
+  // (The guest's own getters, once it's made: the deps are made before it.)
+  let g: TableGuest | null = null;
+  g = new TableGuest(
+    guestDeps(
+      c,
+      () => g?.space ?? state.space,
+      () => g?.worldId ?? state.card.world,
+      () => g?.gm.user ?? state.card.gm.user,
+    ),
+    state,
+  );
+  return g;
+}
+
+/** Stops everything online here (signed out, another account opened, quitting). What's kept stays. */
+function stopAll() {
+  host?.close();
+  host = null;
+  for (const g of guests.values()) g.close();
+  guests.clear();
+  context = null;
+}
+
+/** Starts again for whichever account is open now: its campaign online (if it has one), and the ones it joined. */
+export async function restartOnline(): Promise<void> {
+  stopAll();
+  const c = await contextNow().catch(() => null);
+  if (!c) return tell();
+  context = c;
+  keptGuests = (await guestsKept(c.local).read()) ?? {};
+  for (const state of Object.values(keptGuests)) {
+    const g = guestFor(c, state);
+    guests.set(state.space, g);
+    void g.connect().catch((error: unknown) => console.error('Joining a table online failed:', error));
+  }
+  const kept = await hostKept(c.local).read();
+  if (kept) {
+    await flushed();
+    host = await TableHost.resume(hostDeps(c), kept).catch((error: unknown) => {
+      console.error('Putting the campaign online again failed:', error);
+      return null;
+    });
+  }
+  tell();
+}
+
+/** Starts it, and again whenever the Monospace account changes; tells the table what's online. */
+export function startOnline(): void {
+  setOnline({
+    joined: () => [...guests.values()].map((g) => ({ gm: g.gm, worldId: g.worldId, state: g.state, vault: () => g.vault() })),
+    changed: (changes) => host?.changed(changes),
+    leave: async (gm, worldId) => {
+      const g = [...guests.values()].find((x) => x.gm.user === gm && x.worldId === worldId);
+      if (!g) return;
+      guests.delete(g.space);
+      await g.leave();
+      tell();
+    },
+  });
+  onAccount(() => void restartOnline());
+  void restartOnline();
+  app.on('before-quit', () => stopAll());
+}
+
+const why = (e: unknown): string => {
+  if (e instanceof CloudError) {
+    if (e.why === 'offline') return 'The cloud can’t be reached. Check your connection and try again.';
+    if (e.why === 'gone') return 'This invite has stopped working: ask your GM for a new one.';
+    if (e.why === 'denied') return 'That isn’t yours to do.';
+  }
+  return e instanceof Error ? e.message : String(e);
+};
+const answer = async <T>(work: () => Promise<T>): Promise<OnlineAnswer<T>> => {
+  try {
+    return { ok: true, value: await work() };
+  } catch (e) {
+    return { ok: false, message: why(e) };
+  }
+};
+const needed = (): Context => {
+  if (!context) throw new Error('Sign in to your Monospace account in Account Settings (and link it to this account) to play online.');
+  return context;
+};
+
+function campaignState(worldId: string): OnlineCampaign {
+  if (!context) return { available: false, why: TEST_SERVER ? 'Starting…' : 'Sign in to your Monospace account in Account Settings to put a campaign online.', online: false, people: [], invites: 0 };
+  if (!host || host.worldId !== worldId) return { available: true, why: host ? 'Another of your campaigns is online: one at a time.' : null, online: false, people: [], invites: 0 };
+  return { available: true, why: null, online: true, ...host.status() };
+}
+
+/** The page's calls (window.api.table.online), by name. */
+export async function onlineCall(call: unknown, a: unknown, b: unknown): Promise<unknown> {
+  const worldId = typeof a === 'string' ? a : '';
+  switch (call) {
+    case 'state':
+      return campaignState(worldId);
+    case 'start':
+      return answer(async () => {
+        const c = needed();
+        if (host && host.worldId !== worldId) throw new Error('Another of your campaigns is online: take it offline first (one at a time).');
+        if (!host) {
+          await flushed();
+          if (!local.read(c.local)?.worlds?.[worldId]) throw new Error('That campaign isn’t there.');
+          host = await TableHost.start(hostDeps(c), worldId);
+        }
+        tell();
+        return campaignState(worldId);
+      });
+    case 'stop':
+      return answer(async () => {
+        if (host?.worldId === worldId) await host.stop();
+        host = null;
+        tell();
+        return null;
+      });
+    case 'invite':
+      return answer(async () => {
+        if (!host || host.worldId !== worldId) throw new Error('Put the campaign online first.');
+        const name = String(local.read(needed().local)?.worlds?.[worldId]?.name ?? '') || 'Untitled Campaign';
+        const link = await host.invite(name);
+        tell();
+        return link;
+      });
+    case 'peek':
+      return answer(async () => (await peekInvite(needed().server, a)).offer);
+    case 'join':
+      return answer(async (): Promise<JoinedCampaign> => {
+        const c = needed();
+        const deps = guestDeps(c, () => '', () => '', () => '');
+        const joined = await TableGuest.join(deps, a);
+        const g = guestFor(c, joined.state);
+        joined.close();
+        guests.set(g.space, g);
+        keptGuests = { ...keptGuests, [g.space]: g.state };
+        void guestsKept(c.local).write(keptGuests);
+        await g.connect();
+        tell();
+        return g.summary();
+      });
+    case 'joined':
+      return [...guests.values()].map((g) => g.summary());
+    case 'here': {
+      const g = [...guests.values()].find((x) => x.gm.user === a && x.worldId === b);
+      const here: OnlineHere = g ? { online: true, gmHere: g.gmHere(), state: g.state.state } : { online: typeof a === 'string' && isOnline(a), gmHere: false, state: null };
+      return here;
+    }
+    default:
+      return null;
+  }
+}

@@ -55,9 +55,9 @@ const appData = () =>
       ? path.join(process.env.HOME!, 'Library/Application Support')
       : (process.env.XDG_CONFIG_HOME ?? path.join(process.env.HOME!, '.config'));
 
-/** Where --profile=<PROFILE> keeps its data (userData + "-e2e-<pid>"). */
-export function userDataDir(): string {
-  return path.join(appData(), `Ballad-${PROFILE}`);
+/** Where --profile=<PROFILE> keeps its data (userData + "-e2e-<pid>"); a second copy's (`second`: launch's `profile`) beside it. */
+export function userDataDir(second?: string): string {
+  return path.join(appData(), `Ballad-${PROFILE}${second ? `-${second}` : ''}`);
 }
 
 // Data folders left by runs that were cut short (a crash, a stopped run): gone after an hour.
@@ -93,7 +93,7 @@ process.on('exit', () => rmSync(SUITE_APPDATA, { recursive: true, force: true })
 const cloudEnv = () => ({ BALLAD_SUPABASE_URL: process.env.BALLAD_E2E_SUPABASE_URL ?? '', BALLAD_SUPABASE_PUBLISHABLE_KEY: process.env.BALLAD_E2E_SUPABASE_PUBLISHABLE_KEY ?? '' });
 
 /** The first account's vault (src/main/accounts.ts: userData/vault). */
-const vaultFile = () => path.join(userDataDir(), 'vault', 'vault.json');
+const vaultFile = (second?: string) => path.join(userDataDir(second), 'vault', 'vault.json');
 
 /**
  * The app's windows that hold the focus now, or could take it, by title:
@@ -123,17 +123,22 @@ export type Launched = {
   close: () => Promise<void>;
 };
 
-export async function launch(vault?: object, keep = false): Promise<Launched> {
-  if (!keep) rmSync(userDataDir(), { recursive: true, force: true });
+/**
+ * `o.profile`: a second copy of the app beside the first, with its own data (two computers at one table:
+ * online.e2e.ts); `o.env`: what else its environment has (BALLAD_TABLE_SERVER: the test's own server in memory).
+ */
+export async function launch(vault?: object, keep = false, o: { profile?: string; env?: Record<string, string> } = {}): Promise<Launched> {
+  const second = o.profile?.replace(/[^A-Za-z0-9_-]/g, '') || undefined;
+  if (!keep) rmSync(userDataDir(second), { recursive: true, force: true });
   if (vault) {
-    mkdirSync(path.dirname(vaultFile()), { recursive: true });
-    writeFileSync(vaultFile(), JSON.stringify(vault));
+    mkdirSync(path.dirname(vaultFile(second)), { recursive: true });
+    writeFileSync(vaultFile(second), JSON.stringify(vault));
   }
   const app = await _electron.launch({
     executablePath: ELECTRON,
-    args: [DESKTOP, `--profile=${PROFILE}`, FOCUS, ...(DISPLAY && DISPLAY !== '0' ? [`--display=${DISPLAY}`] : []), ...NO_THROTTLING],
+    args: [DESKTOP, `--profile=${PROFILE}${second ? `-${second}` : ''}`, FOCUS, ...(DISPLAY && DISPLAY !== '0' ? [`--display=${DISPLAY}`] : []), ...NO_THROTTLING],
     cwd: ROOT,
-    env: { ...process.env, APPDATA: SUITE_APPDATA, ...cloudEnv() } as Record<string, string>,
+    env: { ...process.env, APPDATA: SUITE_APPDATA, ...cloudEnv(), ...o.env } as Record<string, string>,
   });
   const win = await app.firstWindow();
   // A step that can't happen fails in 10 s, not 30.
@@ -149,13 +154,13 @@ export async function launch(vault?: object, keep = false): Promise<Launched> {
   return {
     app,
     win,
-    vault: () => JSON.parse(readFileSync(vaultFile(), 'utf8')),
+    vault: () => JSON.parse(readFileSync(vaultFile(second), 'utf8')),
     saved: () => idle(win),
     errors,
     close: async () => {
       await app.evaluate(({ app: electron }) => electron.exit(0)).catch(() => {});
       await app.close().catch(() => {});
-      rmSync(userDataDir(), { recursive: true, force: true });
+      rmSync(userDataDir(second), { recursive: true, force: true });
     },
   };
 }

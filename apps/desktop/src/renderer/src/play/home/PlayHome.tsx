@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router';
-import { CastleIcon, CrownIcon, DicesIcon, ExternalLinkIcon, LogOutIcon, MailIcon, SlidersHorizontalIcon, UserPlusIcon, UsersIcon } from 'lucide-react';
+import { CastleIcon, CrownIcon, DicesIcon, ExternalLinkIcon, GlobeIcon, HourglassIcon, LogOutIcon, MailIcon, SlidersHorizontalIcon, UserPlusIcon, UsersIcon } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Empty } from '@/components/shared/bits';
@@ -8,6 +8,7 @@ import { SelectField } from '@/components/shared/SelectField';
 import { TopBar } from '@/components/shared/TopBar';
 import { Sidebar } from '@/components/shell/Sidebar';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { makeCampaign, openSection, setRole } from '@/lib/actions';
 import { useLive } from '@/lib/hooks';
 import type { PlayerCharacter } from '@/lib/model';
@@ -20,6 +21,7 @@ import { refreshInvites } from '@/tabletop/members/invites';
 import { setUpDemoGame } from '../demo';
 import { TableSettingsDialog } from '../table/TableSettings';
 import type { TableCampaign, TableInvite } from '../../../../shared/ipc';
+import type { JoinedCampaign, JoinOffer } from '../../../../shared/table/online';
 
 /**
  * Play → Home (/ in Play): the campaigns you can play, to open Play for. Play
@@ -34,6 +36,7 @@ import type { TableCampaign, TableInvite } from '../../../../shared/ipc';
 export function PlayHome() {
   const [campaigns, setCampaigns] = useState<TableCampaign[] | null>(null);
   const [invites, setInvites] = useState<TableInvite[]>([]);
+  const [online, setOnline] = useState<JoinedCampaign[]>([]);
   const [making, setMaking] = useState(false);
   const [players, setPlayers] = useState<string | null>(null);
   const [settingsOf, setSettingsOf] = useState<string | null>(null);
@@ -41,6 +44,7 @@ export function PlayHome() {
   const refresh = useCallback(() => {
     void window.api.table.campaigns().then(setCampaigns);
     void window.api.table.invites().then(setInvites);
+    void window.api.table.online.joined().then(setOnline);
     // The campaign chips on your characters' sheets list the ones you've joined; the badges count what's left to answer.
     refreshCampaigns();
     refreshInvites();
@@ -48,7 +52,14 @@ export function PlayHome() {
   useEffect(() => {
     refresh();
     window.addEventListener('focus', refresh);
-    return () => window.removeEventListener('focus', refresh);
+    const stop = window.api.table.online.onChanged(refresh);
+    // (Whether a GM online is there changes without a word: looked at again now and then.)
+    const every = setInterval(() => void window.api.table.online.joined().then(setOnline), 10_000);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      stop();
+      clearInterval(every);
+    };
   }, [refresh]);
   const demo = async () => {
     setMaking(true);
@@ -96,14 +107,19 @@ export function PlayHome() {
       </Sidebar>
       <main data-surface="page" className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-background">
         <TopBar crumbs={['Play']} />
-        {campaigns && !campaigns.length && !invites.length ? (
+        {campaigns && !campaigns.length && !invites.length && !online.length ? (
           <div className="flex flex-1 items-center justify-center">
             <Empty
               title="Nothing To Play Yet"
               action={
-                <div className="flex flex-wrap justify-center gap-2">
-                  <Button onClick={makeCampaign}>Make A Campaign In Tabletop</Button>
-                  {demoButton}
+                <div className="flex flex-col items-center gap-8">
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <Button onClick={makeCampaign}>Make A Campaign In Tabletop</Button>
+                    {demoButton}
+                  </div>
+                  <div className="w-[420px] max-w-full text-left">
+                    <JoinOnline joined={online} onJoined={refresh} />
+                  </div>
                 </div>
               }
             >
@@ -124,8 +140,9 @@ export function PlayHome() {
                 </ul>
               </section>
             )}
+            <JoinOnline joined={online} onJoined={refresh} />
             <CampaignList title="You Run" icon={CrownIcon} campaigns={mine} onOpen={open} onPlayers={(c) => setPlayers(c.worldId)} onSettings={(c) => setSettingsOf(c.worldId)} empty="No campaigns of your own yet: make one in Tabletop." />
-            <CampaignList title="You’re A Player In" icon={UsersIcon} campaigns={joined} onOpen={open} onLeave={(c) => void leaveCampaign(c).then((left) => left && refresh())} empty="None yet: a GM invites you (by your email), and the invite shows here." />
+            <CampaignList title="You’re A Player In" icon={UsersIcon} campaigns={joined} online={online} onOpen={open} onLeave={(c) => void leaveCampaign(c).then((left) => left && refresh())} empty="None yet: a GM invites you (by your email), and the invite shows here." />
           </div>
         )}
       </main>
@@ -259,6 +276,7 @@ function CampaignList({
   title,
   icon: Icon,
   campaigns,
+  online = [],
   onOpen,
   onPlayers,
   onSettings,
@@ -268,6 +286,8 @@ function CampaignList({
   title: string;
   icon: typeof CrownIcon;
   campaigns: TableCampaign[];
+  /** Campaigns online you've joined: how each stands (its GM there or not). */
+  online?: JoinedCampaign[];
   onOpen: (c: TableCampaign) => void;
   onPlayers?: (c: TableCampaign) => void;
   /** Table Settings (a campaign you run). */
@@ -278,7 +298,7 @@ function CampaignList({
   const characters = useMyCharacters();
   const worlds = useVault((s) => s.vault.worlds);
   return (
-    <section className="flex flex-col gap-3">
+    <section className="flex flex-col gap-3" aria-label={title}>
       <h2 className="label flex items-center gap-2">
         <Icon className="size-3.5" /> {title} · {campaigns.length}
       </h2>
@@ -289,6 +309,7 @@ function CampaignList({
             const tabletop = c.owner ? worlds[c.worldId]?.tabletop : undefined;
             const players = tabletop?.members?.length ?? 0;
             const invited = tabletop?.invites?.length ?? 0;
+            const there = c.online ? online.find((o) => o.gmId === c.ownerId && o.worldId === c.worldId) : undefined;
             return (
               <li key={`${c.ownerId}/${c.worldId}`} className={cn('flex flex-col gap-3 rounded-xl border px-4 py-3.5')}>
                 <div className="flex items-start gap-2">
@@ -298,11 +319,14 @@ function CampaignList({
                     <span className="text-[12px] text-muted-foreground">
                       {c.owner
                         ? `You’re its GM · ${players} ${players === 1 ? 'player' : 'players'}${invited ? ` · ${invited} invited` : ''}`
-                        : `GM: ${c.ownerName}${playing.length ? ` · You play ${playing.map((pc) => pc.name || 'Unnamed').join(' & ')}` : ''}`}
+                        : c.online
+                          ? `You Play · online · GM: ${c.ownerName}`
+                          : `GM: ${c.ownerName}${playing.length ? ` · You play ${playing.map((pc) => pc.name || 'Unnamed').join(' & ')}` : ''}`}
                     </span>
+                    {there && <span className={cn('text-[12px]', there.gmHere ? 'text-primary' : 'text-muted-foreground')}>{there.gmHere ? 'The GM is here' : 'The GM isn’t here'}</span>}
                   </div>
                 </div>
-                {!c.owner && !playing.length && <BringCharacter worldId={c.worldId} />}
+                {!c.owner && !c.online && !playing.length && <BringCharacter worldId={c.worldId} />}
                 <div className="flex gap-2">
                   <Button size="sm" className="flex-1" onClick={() => onOpen(c)} aria-label={`Open Play: ${c.name}`}>
                     <ExternalLinkIcon /> Open Play
@@ -318,7 +342,7 @@ function CampaignList({
                     </Button>
                   )}
                   {onLeave && (
-                    <Button size="sm" variant="outline" onClick={() => onLeave(c)} aria-label={`Leave ${c.name}`} title="Leave the campaign (your characters stay yours)">
+                    <Button size="sm" variant="outline" onClick={() => onLeave(c)} aria-label={`Leave ${c.name}`} title={c.online ? 'Leave the table online' : 'Leave the campaign (your characters stay yours)'}>
                       <LogOutIcon /> Leave
                     </Button>
                   )}
@@ -329,6 +353,62 @@ function CampaignList({
         </ul>
       ) : (
         <p className="text-[13px] text-muted-foreground">{empty}</p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Joining a campaign online (docs/shared-table.md, phase 2): paste the invite link your GM sent. Whose campaign it
+ * is shows first (the GM's own signed word, checked against the link); then Join, and you wait until the GM's
+ * Ballad lets you in (it does while it's running). Your Monospace account (Account Settings) is who you are there.
+ */
+function JoinOnline({ joined, onJoined }: { joined: JoinedCampaign[]; onJoined: () => void }) {
+  const [link, setLink] = useState('');
+  const [offer, setOffer] = useState<JoinOffer | null>(null);
+  const [busy, setBusy] = useState(false);
+  const waiting = joined.filter((j) => j.state === 'waiting');
+  const look = async (text: string) => {
+    setLink(text);
+    setOffer(null);
+    if (!text.trim()) return;
+    const answer = await window.api.table.online.peek(text);
+    if (answer.ok) setOffer(answer.value);
+    else toast.error('That invite won’t open', { description: answer.message });
+  };
+  const join = async () => {
+    setBusy(true);
+    try {
+      const answer = await window.api.table.online.join(link);
+      if (!answer.ok) return void toast.error('Couldn’t join', { description: answer.message });
+      setLink('');
+      setOffer(null);
+      toast('Joined', { description: answer.value.state === 'in' ? `You’re at ${answer.value.name}.` : `Waiting for ${answer.value.gm}’s Ballad to let you in.` });
+      onJoined();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="flex flex-col gap-3" aria-label="Join A Table Online">
+      <h2 className="label flex items-center gap-2">
+        <GlobeIcon className="size-3.5" /> Join A Table Online
+      </h2>
+      {waiting.map((w) => (
+        <p key={w.space} className="flex items-center gap-2 text-[13px] text-muted-foreground" aria-label={`Waiting: ${w.name}`}>
+          <HourglassIcon className="size-3.5" /> {w.name} ({w.gm}): waiting for the GM’s Ballad to let you in.
+        </p>
+      ))}
+      <div className="flex gap-2">
+        <Input aria-label="Invite link" placeholder="Paste the invite link your GM sent" value={link} onChange={(e) => void look(e.target.value)} className="h-8 text-[13px]" />
+        <Button size="sm" disabled={!offer || busy || offer.mine === 'gm'} onClick={() => void join()}>
+          Join
+        </Button>
+      </div>
+      {offer && (
+        <p className="text-[12.5px] text-muted-foreground" aria-label="Invite">
+          {offer.mine === 'gm' ? `That’s your own campaign, ${offer.campaign}.` : `${offer.gm} (GM) invites you to ${offer.campaign}.${offer.mine === 'player' ? ' You’re at that table already.' : offer.mine === 'waiting' ? ' You’ve asked to join already.' : ''}`}
+        </p>
       )}
     </section>
   );

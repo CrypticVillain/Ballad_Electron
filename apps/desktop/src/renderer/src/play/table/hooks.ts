@@ -34,10 +34,12 @@ export function useTablePeople(world: World, ownerId: string): { accountId: stri
   return useMemo(() => {
     // A player goes by their account's name and their characters' ("Sam (Brin Ashvale)").
     const characters = (id: string) => pcs.filter((p) => p.worldId === world.id && p.ownerAccountId === id && p.name).map((p) => p.name);
+    // (Online, a player or the GM isn't an account on this computer: they go by the name the table has for them.)
+    const named = (id: string) => (world.tabletop?.members ?? []).find((m) => m.accountId === id)?.name ?? (id === ownerId ? world.tabletop?.gmName : undefined);
     const name = (id: string) => {
       const a = accounts.find((x) => x.id === id);
       const own = characters(id);
-      if (!a) return own.join(' & ') || 'A player';
+      if (!a) return named(id) ? (own.length ? `${named(id)} (${own.join(' & ')})` : named(id)!) : own.join(' & ') || 'A player';
       return own.length ? `${accountName(a)} (${own.join(' & ')})` : accountName(a);
     };
     return [
