@@ -391,7 +391,12 @@ export type Feature = {
   /** Where it's from: Species, Class, Subclass, Background, Feat, Other. */
   source: string;
   text: string;
-  uses?: { max: number; used: number; reset: 'short' | 'long' | 'none' } | null;
+  /**
+   * `reset`: when all of them come back. `recover`: how many come back on a
+   * short rest when it's 'long' (2024's Rage, Second Wind, Channel Divinity and
+   * Wild Shape: one on a short rest, all on a long one).
+   */
+  uses?: { max: number; used: number; reset: 'short' | 'long' | 'none'; recover?: number } | null;
   roll?: string;
   /** How it's used in a turn (listed in Actions too), or passive. */
   action?: 'action' | 'bonus' | 'reaction' | 'passive';

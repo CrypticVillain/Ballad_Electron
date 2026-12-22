@@ -707,7 +707,12 @@
     },
     {
      "level": 9,
-     "features": [],
+     "features": [
+      {
+       "name": "Expertise",
+       "text": "You gain Expertise (see \"Rules Glossary\") in two of your skill proficiencies of your choice. Performance and Persuasion are recommended if you have proficiency in them.\n\nAt Bard level 9, you gain Expertise in two more of your skill proficiencies of your choice."
+      }
+     ],
      "asi": false,
      "slots": [
       4,
@@ -1671,7 +1676,9 @@
      "cantrips": 2,
      "spellsKnown": 4,
      "extra": {
-      "wild_shape": 0
+      "wild_shape": 0,
+      "wild_shape_forms": 0,
+      "wild_shape_cr": 0
      }
     },
     {
@@ -1701,7 +1708,9 @@
      "cantrips": 2,
      "spellsKnown": 5,
      "extra": {
-      "wild_shape": 2
+      "wild_shape": 2,
+      "wild_shape_forms": 4,
+      "wild_shape_cr": 0.25
      }
     },
     {
@@ -1722,7 +1731,9 @@
      "cantrips": 2,
      "spellsKnown": 6,
      "extra": {
-      "wild_shape": 2
+      "wild_shape": 2,
+      "wild_shape_forms": 4,
+      "wild_shape_cr": 0.25
      }
     },
     {
@@ -1743,7 +1754,9 @@
      "cantrips": 3,
      "spellsKnown": 7,
      "extra": {
-      "wild_shape": 2
+      "wild_shape": 2,
+      "wild_shape_forms": 6,
+      "wild_shape_cr": 0.5
      }
     },
     {
@@ -1769,7 +1782,9 @@
      "cantrips": 3,
      "spellsKnown": 9,
      "extra": {
-      "wild_shape": 2
+      "wild_shape": 2,
+      "wild_shape_forms": 6,
+      "wild_shape_cr": 0.5
      }
     },
     {
@@ -1790,7 +1805,9 @@
      "cantrips": 3,
      "spellsKnown": 10,
      "extra": {
-      "wild_shape": 3
+      "wild_shape": 3,
+      "wild_shape_forms": 6,
+      "wild_shape_cr": 0.5
      }
     },
     {
@@ -1816,7 +1833,9 @@
      "cantrips": 3,
      "spellsKnown": 11,
      "extra": {
-      "wild_shape": 3
+      "wild_shape": 3,
+      "wild_shape_forms": 6,
+      "wild_shape_cr": 0.5
      }
     },
     {
@@ -1837,7 +1856,9 @@
      "cantrips": 3,
      "spellsKnown": 12,
      "extra": {
-      "wild_shape": 3
+      "wild_shape": 3,
+      "wild_shape_forms": 8,
+      "wild_shape_cr": 1
      }
     },
     {
@@ -1858,7 +1879,9 @@
      "cantrips": 3,
      "spellsKnown": 14,
      "extra": {
-      "wild_shape": 3
+      "wild_shape": 3,
+      "wild_shape_forms": 8,
+      "wild_shape_cr": 1
      }
     },
     {
@@ -1879,7 +1902,9 @@
      "cantrips": 4,
      "spellsKnown": 15,
      "extra": {
-      "wild_shape": 3
+      "wild_shape": 3,
+      "wild_shape_forms": 8,
+      "wild_shape_cr": 1
      }
     },
     {
@@ -1900,7 +1925,9 @@
      "cantrips": 4,
      "spellsKnown": 16,
      "extra": {
-      "wild_shape": 3
+      "wild_shape": 3,
+      "wild_shape_forms": 8,
+      "wild_shape_cr": 1
      }
     },
     {
@@ -1921,7 +1948,9 @@
      "cantrips": 4,
      "spellsKnown": 16,
      "extra": {
-      "wild_shape": 3
+      "wild_shape": 3,
+      "wild_shape_forms": 8,
+      "wild_shape_cr": 1
      }
     },
     {
@@ -1942,7 +1971,9 @@
      "cantrips": 4,
      "spellsKnown": 17,
      "extra": {
-      "wild_shape": 3
+      "wild_shape": 3,
+      "wild_shape_forms": 8,
+      "wild_shape_cr": 1
      }
     },
     {
@@ -1963,7 +1994,9 @@
      "cantrips": 4,
      "spellsKnown": 17,
      "extra": {
-      "wild_shape": 3
+      "wild_shape": 3,
+      "wild_shape_forms": 8,
+      "wild_shape_cr": 1
      }
     },
     {
@@ -1989,7 +2022,9 @@
      "cantrips": 4,
      "spellsKnown": 18,
      "extra": {
-      "wild_shape": 3
+      "wild_shape": 3,
+      "wild_shape_forms": 8,
+      "wild_shape_cr": 1
      }
     },
     {
@@ -2010,7 +2045,9 @@
      "cantrips": 4,
      "spellsKnown": 18,
      "extra": {
-      "wild_shape": 3
+      "wild_shape": 3,
+      "wild_shape_forms": 8,
+      "wild_shape_cr": 1
      }
     },
     {
@@ -2031,7 +2068,9 @@
      "cantrips": 4,
      "spellsKnown": 19,
      "extra": {
-      "wild_shape": 4
+      "wild_shape": 4,
+      "wild_shape_forms": 8,
+      "wild_shape_cr": 1
      }
     },
     {
@@ -2057,7 +2096,9 @@
      "cantrips": 4,
      "spellsKnown": 20,
      "extra": {
-      "wild_shape": 4
+      "wild_shape": 4,
+      "wild_shape_forms": 8,
+      "wild_shape_cr": 1
      }
     },
     {
@@ -2079,6 +2120,8 @@
      "spellsKnown": 21,
      "extra": {
       "wild_shape": 4,
+      "wild_shape_forms": 8,
+      "wild_shape_cr": 1,
       "epic_boon": 1
      }
     },
@@ -2105,7 +2148,9 @@
      "cantrips": 4,
      "spellsKnown": 22,
      "extra": {
-      "wild_shape": 4
+      "wild_shape": 4,
+      "wild_shape_forms": 8,
+      "wild_shape_cr": 1
      }
     }
    ],
@@ -4520,7 +4565,12 @@
     },
     {
      "level": 6,
-     "features": [],
+     "features": [
+      {
+       "name": "Expertise",
+       "text": "You gain Expertise in two of your skill proficiencies of your choice. Sleight of Hand and Stealth are recommended if you have proficiency in them.\n\nAt Rogue level 6, you gain Expertise in two more of your skill proficiencies of your choice."
+      }
+     ],
      "asi": false,
      "slots": null,
      "cantrips": 0,

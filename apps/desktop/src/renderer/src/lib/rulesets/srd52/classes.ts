@@ -59,17 +59,24 @@ export function mechanics(name: string, text: string, cls: CharacterClass | unde
   const x = columns(cls, level);
   const mod = (a: Ability) => modifier(scores[a]);
   const uses = (max: number, reset: 'short' | 'long') => (max > 0 ? { max, used: 0, reset } : null);
+  /** One use back on a short rest, all on a long one (2024's Rage, Second Wind, Channel Divinity, Wild Shape). */
+  const oneBack = (max: number) => (max > 0 ? { max, used: 0, reset: 'long' as const, recover: 1 } : null);
   const base: Mechanics = { uses: usesFromText(text), action: actionKind(text) };
   const is = (n: string) => name === n || name.startsWith(`${n} (`);
-  // 2024: Rage, Channel Divinity, Wild Shape and Second Wind give one use back on a short rest and all on a long one; the sheet's 'short' gives all back.
-  if (is('Rage')) return { uses: uses(x.rages ?? 2, 'long'), action: 'bonus' };
-  if (is('Second Wind')) return { uses: uses(x.second_wind ?? 2, 'short'), roll: `1d10+${level}`, action: 'bonus' };
+  if (is('Rage')) return { uses: oneBack(x.rages ?? 2), action: 'bonus' };
+  if (is('Second Wind')) return { uses: oneBack(x.second_wind ?? 2), roll: `1d10+${level}`, action: 'bonus' };
   if (is('Action Surge')) return { uses: uses(x.action_surge || 1, 'short'), action: 'passive' };
   if (is('Indomitable')) return { uses: uses(x.indomitable || 1, 'long'), action: 'passive' };
+  // Bardic Inspiration: back on a long rest; from level 5 (Font of Inspiration) on a short one too.
   if (is('Bardic Inspiration')) return { uses: uses(Math.max(1, mod('cha')), level >= 5 ? 'short' : 'long'), roll: `1d${x.bardic_die || 6}`, action: 'bonus' };
-  if (is('Channel Divinity')) return { uses: uses(x.channel_divinity || 2, 'short'), action: 'action' };
-  if (is('Wild Shape')) return { uses: uses(x.wild_shape || 2, 'short'), action: 'bonus' };
+  if (name === 'Cutting Words') return { uses: null, roll: `1d${x.bardic_die || 6}`, action: 'reaction' };
+  if (is('Channel Divinity')) return { uses: oneBack(x.channel_divinity || 2), action: 'action' };
+  if (is('Wild Shape')) return { uses: oneBack(x.wild_shape || 2), action: 'bonus' };
   if (name === "Monk's Focus") return { uses: uses(x.focus_points || level, 'short'), action: 'passive' };
+  if (name === 'Uncanny Metabolism') return { uses: uses(1, 'long'), roll: `1d${x.martial_arts ?? 6}+${level}`, action: 'passive' };
+  if (name === 'Quivering Palm') return { uses: null, roll: '10d12', action: 'action' };
+  // Brutal Strike: 1d10 more; 2d10 from level 17 (Improved Brutal Strike).
+  if (name === 'Brutal Strike') return { uses: null, roll: level >= 17 ? '2d10' : '1d10', action: 'passive' };
   if (is('Martial Arts')) return { uses: null, roll: `1d${x.martial_arts ?? 6}${signedMod(mod('dex'))}`, action: 'bonus' };
   if (is('Deflect Attacks')) return { uses: null, roll: `1d10${signedMod(mod('dex') + level)}`, action: 'reaction' };
   if (is('Sneak Attack')) return { uses: null, roll: `${x.sneak_attack ?? 1}d6`, action: 'passive' };
@@ -79,7 +86,15 @@ export function mechanics(name: string, text: string, cls: CharacterClass | unde
   if (name === 'Favored Enemy') return { uses: uses(x.favored_enemy ?? 2, 'long'), action: 'bonus', spell: "Hunter's Mark" };
   if (name === 'Contact Patron') return { uses: uses(1, 'long'), action: 'action', spell: 'Contact Other Plane' };
   if (name.startsWith('Mystic Arcanum')) return { uses: uses(1, 'long'), action: 'action' };
-  if (['Arcane Recovery', 'Magical Cunning', 'Uncanny Metabolism', 'Sorcerous Restoration', 'Natural Recovery', 'Divine Intervention'].includes(name)) return { uses: uses(1, 'long'), action: name === 'Divine Intervention' ? 'action' : 'passive' };
+  // Spells cast once without a slot, back on a long rest.
+  if (name === "Paladin's Smite") return { uses: uses(1, 'long'), action: 'bonus', spell: 'Divine Smite' };
+  if (name === 'Faithful Steed') return { uses: uses(1, 'long'), action: 'action', spell: 'Find Steed' };
+  if (name === 'Dragon Companion') return { uses: uses(1, 'long'), action: 'action', spell: 'Summon Dragon' };
+  // Signature Spells: each of two 3rd-level spells once, back on a short or long rest.
+  if (name === 'Signature Spells') return { uses: uses(2, 'short'), action: 'action' };
+  if (name === 'Tireless') return { uses: uses(Math.max(1, mod('wis')), 'long'), roll: `1d8${signedMod(mod('wis'))}`, action: 'action' };
+  if (name === "Nature's Veil") return { uses: uses(Math.max(1, mod('wis')), 'long'), action: 'bonus' };
+  if (['Arcane Recovery', 'Magical Cunning', 'Sorcerous Restoration', 'Natural Recovery', 'Divine Intervention'].includes(name)) return { uses: uses(1, 'long'), action: name === 'Divine Intervention' ? 'action' : 'passive' };
   if (name === 'Wholeness of Body') return { uses: uses(Math.max(1, mod('wis')), 'long'), roll: `1d${x.martial_arts ?? 8}${signedMod(mod('wis'))}`, action: 'bonus' };
   if (name === "Dark One's Own Luck") return { uses: uses(Math.max(1, mod('cha')), 'long'), roll: '1d10', action: 'passive' };
   if (name === 'Hurl Through Hell') return { uses: uses(1, 'long'), roll: '8d10', action: 'passive' };

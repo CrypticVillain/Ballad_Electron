@@ -7,7 +7,7 @@ import { longRest, shortRest } from '@/lib/tabletop';
 import { featureCard, featureSpellCard, spellCard } from '@/play/sheet/cards';
 import { attackCount, parseSpell } from '@/play/sheet/rolls';
 import { RULESETS } from './index';
-import { arcanumGained, arcanumLevel, canReplace, heldInvocations, invocationFeature, invocationsKnown, invocationStatus, pactBoonFeature, pactRestored, spellBoost, warlockLevel, type CantripFact } from './warlock';
+import { arcanumGained, arcanumLevel, canReplace, heldInvocations, invocationFeature, invocationsKnown, invocationStatus, pactBoonFeature, pactRestored, shadowArmorAc, spellBoost, warlockLevel, type CantripFact } from './warlock';
 
 const OLD = RULESETS['srd-5.1'];
 const NEW = RULESETS['srd-5.2'];
@@ -152,4 +152,23 @@ test('Pact Magic back: Magical Cunning half (rounded up), all with Eldritch Mast
   assert.deepEqual(eldritch.uses, { max: 1, used: 0, reset: 'long' });
   assert.equal(pactRestored(warlock(20, 'srd-5.1', [eldritch]), eldritch)!.used, 0);
   assert.equal(featureCard(warlock(20, 'srd-5.1', [eldritch]), eldritch, true, o).changes!.pact!.used, 0);
+});
+
+test('Armor of Shadows: Mage Armor on themselves at will, Armor Class 13 + Dex (and a shield) out of armor (both rulesets)', () => {
+  const vex = (inventory: { name: string; qty: number; equipped?: boolean }[], ac = 12) => ({ ...warlock(2, 'srd-5.2'), ac, inventory });
+  const armor = inv('Armor of Shadows');
+  assert.equal(armor.spell, 'Mage Armor');
+  assert.equal(armor.uses, null, 'at will');
+  // Dex 14: 13 + 2.
+  assert.equal(shadowArmorAc(vex([]), armor), 15);
+  assert.equal(shadowArmorAc(vex([{ name: 'Shield', qty: 1 }]), armor), 17);
+  assert.equal(shadowArmorAc(vex([{ name: 'Leather Armor', qty: 1 }]), armor), null, 'in armor, Mage Armor fails');
+  assert.equal(shadowArmorAc(vex([{ name: 'Chain Mail', qty: 1, equipped: false }]), armor), 15, 'carried, not worn');
+  assert.equal(shadowArmorAc(vex([], 16), armor), null, 'no better than now');
+  assert.equal(shadowArmorAc(vex([]), inv('Fiendish Vigor')), null);
+  assert.equal(shadowArmorAc(vex([]), inv('Armor of Shadows', undefined, OLD)), 15, 'the 2014 invocation too');
+  // Cast from the sheet: the card says so, and the Armor Class changes.
+  const sent = featureSpellCard(vex([]), armor, SRD_SPELLS.find((s) => s.name === 'Mage Armor'), o, () => 0.5, NEW);
+  assert.equal(sent.changes?.ac, 15);
+  assert.ok(sent.card.facts?.some((f) => f.label === 'Armor Class' && f.value === '12 → 15'));
 });

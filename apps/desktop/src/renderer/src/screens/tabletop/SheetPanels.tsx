@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { updateRecord } from '@/lib/actions';
 import { classesOf, isMulticlass } from '@/lib/multiclass';
-import { shortRest } from '@/lib/tabletop';
+import { backOnShortRest, shortRest } from '@/lib/tabletop';
 import type { Feature, PlayerCharacter } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { featureCard, featureSpellCard, textCard } from '@/play/sheet/cards';
@@ -158,7 +158,7 @@ export function FeaturesPanel({ pc }: { pc: PlayerCharacter }) {
         title="Features & Traits"
         action={
           <span className="flex items-center gap-1">
-            {(Boolean(pc.pact?.used) || traits.some((f) => f.uses?.reset === 'short' && f.uses.used > 0)) && (
+            {(Boolean(pc.pact?.used) || traits.some(backOnShortRest)) && (
               <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={rest}>
                 <RefreshCwIcon /> Short Rest
               </Button>
@@ -271,7 +271,7 @@ export function Uses({ pc, feature }: { pc: PlayerCharacter; feature: Feature })
   const left = uses.max - uses.used;
   const set = (used: number) => changeTrait(pc, feature.id, { uses: { ...uses, used: Math.max(0, Math.min(uses.max, used)) } });
   return (
-    <Hint label={`${left} of ${uses.max} left · back after a ${uses.reset === 'none' ? '(never)' : RESET_LABEL[uses.reset].toLowerCase()}`}>
+    <Hint label={`${left} of ${uses.max} left · back after a ${uses.reset === 'none' ? '(never)' : RESET_LABEL[uses.reset].toLowerCase()}${uses.reset === 'long' && uses.recover ? ` (${uses.recover} after a short rest)` : ''}`}>
       <span className="flex items-center gap-1">
         {uses.max <= 12 ? (
           Array.from({ length: uses.max }, (_, n) => (
@@ -317,8 +317,10 @@ function CastButton({ pc, feature }: { pc: PlayerCharacter; feature: Feature }) 
         disabled={left !== null && left <= 0}
         onClick={(e) => {
           if (play) return play.send(featureSpellCard(pc, feature, spells.find((s) => !s.hidden && sameName(s.name, feature.spell!)), rollOptions(e), undefined, rules));
-          if (feature.uses) changeTrait(pc, feature.id, { uses: { ...feature.uses, used: feature.uses.used + 1 } });
-          toast(`${feature.spell} cast`, { description: `${pc.name || 'They'} cast it with ${feature.name}, without a spell slot.` });
+          // A use spent, and what it changes on the sheet (Armor of Shadows' Armor Class).
+          const { traits, ac } = featureSpellCard(pc, feature, undefined, rollOptions(e), undefined, rules).changes ?? {};
+          if (traits || ac) updateRecord('pcs', pc.id, { ...(traits ? { traits } : {}), ...(ac ? { ac } : {}) });
+          toast(`${feature.spell} cast`, { description: `${pc.name || 'They'} cast it with ${feature.name}, without a spell slot${ac ? `: Armor Class ${ac}` : ''}.` });
         }}
       >
         <ZapIcon /> {feature.spell}

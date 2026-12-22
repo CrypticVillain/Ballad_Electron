@@ -110,6 +110,8 @@ const CLASSES = [
       2: ['Expertise', 'Jack of All Trades'],
       5: ['Font of Inspiration'],
       7: ['Countercharm'],
+      // The records have Expertise once, at 2; the table has it again at 9 (two more skills).
+      9: ['Expertise'],
       10: ['Magical Secrets'],
       18: ['Superior Inspiration'],
       20: ['Words of Creation'],
@@ -163,7 +165,8 @@ const CLASSES = [
     cantrips: by([[1, 2], [4, 3], [10, 4]]),
     prepared: (l) => PREPARED_FULL[l - 1],
     slots: full,
-    extra: (l) => ({ wild_shape: l < 2 ? 0 : by([[2, 2], [6, 3], [17, 4]])(l) }),
+    // Wild Shape's Beast Shapes table: known forms and the highest Challenge Rating (0.25 for 1/4), a Fly Speed from 8.
+    extra: (l) => ({ wild_shape: l < 2 ? 0 : by([[2, 2], [6, 3], [17, 4]])(l), wild_shape_forms: l < 2 ? 0 : by([[2, 4], [4, 6], [8, 8]])(l), wild_shape_cr: l < 2 ? 0 : by([[2, 0.25], [4, 0.5], [8, 1]])(l) }),
   },
   {
     id: 'fighter',
@@ -278,6 +281,8 @@ const CLASSES = [
       2: ['Cunning Action'],
       3: ['Steady Aim'],
       5: ['Cunning Strike', 'Uncanny Dodge'],
+      // The records have Expertise once, at 1; the table has it again at 6 (two more skills).
+      6: ['Expertise'],
       7: ['Evasion', 'Reliable Talent'],
       11: ['Improved Cunning Strike'],
       14: ['Devious Strikes'],

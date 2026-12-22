@@ -5,7 +5,7 @@ import { castDice, cardRoll, d20Expression, damageRolls, itemHealing, parseActio
 import { rulesetOf, type D20Test, type Ruleset } from '@/lib/rulesets';
 import { adjustRoll, combineEdges, type Afflicted } from '@/lib/rulesets/conditions';
 import { attackMastery, withoutModifier, type AttackMastery } from '@/lib/rulesets/mastery';
-import { pactRestored, spellBoost } from '@/lib/rulesets/warlock';
+import { pactRestored, shadowArmorAc, spellBoost } from '@/lib/rulesets/warlock';
 import { classesOf } from '@/lib/multiclass';
 
 /**
@@ -218,11 +218,14 @@ export function spellCard(sheet: PlayerCharacter, name: string, info: SpellInfo 
  * class the feature is from, and a use spent if it has them (none left: not cast).
  */
 export function featureSpellCard(pc: PlayerCharacter, feature: Feature, info: SpellInfo | undefined, o: SheetOptions, rng: Rng = Math.random, rules: Ruleset = rulesetOf(pc)): Sent {
-  if (feature.uses && feature.uses.used >= feature.uses.max) return textCard(feature.name, pc.name, `No uses of ${feature.name} left: it comes back after a ${feature.uses.reset === 'short' ? 'short or long' : 'long'} rest.`);
+  if (feature.uses && feature.uses.used >= feature.uses.max) return textCard(feature.name, pc.name, `No uses of ${feature.name} left: it comes back after a ${feature.uses.reset === 'short' ? 'short or long' : 'long'} rest${feature.uses.reset === 'long' && feature.uses.recover ? ' (one after a short rest)' : ''}.`);
   const owner = rules.featureOwner(classesOf(pc), feature).cls?.name;
   const sent = spellCard(pc, feature.spell ?? '', info, 0, o, rng, { rules, free: feature.name, ...(owner ? { className: owner } : {}) });
   const traits = feature.uses ? (pc.traits ?? []).map((t) => (t.id === feature.id ? { ...t, uses: { ...feature.uses!, used: feature.uses!.used + 1 } } : t)) : undefined;
-  return { card: sent.card, changes: { ...sent.changes, ...(traits ? { traits } : {}) } };
+  // Armor of Shadows: Mage Armor on themselves, their Armor Class up to 13 + Dex.
+  const ac = shadowArmorAc(pc, feature);
+  const card = ac ? { ...sent.card, facts: [...(sent.card.facts ?? []), { label: 'Armor Class', value: `${pc.ac} → ${ac}` }] } : sent.card;
+  return { card, changes: { ...sent.changes, ...(traits ? { traits } : {}), ...(ac ? { ac } : {}) } };
 }
 
 /** A feature: its text; used (`use`), a use ticked and its roll (Second Wind's 1d10 + level), and what it gives back (Magical Cunning's Pact Magic slots). */
