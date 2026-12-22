@@ -13,8 +13,6 @@ import type { TableEntry } from './model';
 import type { TableRules } from './rules';
 import { useTargets, viewOf } from './targets';
 import { useFrozen } from './history';
-import { addCondition } from '@/tabletop/battlemap/tokens/actions';
-import { usePlayUi } from '../scenes/ui';
 import { useState } from 'react';
 import { updateRecord } from '@/lib/actions';
 import { useVault } from '@/stores/vault';

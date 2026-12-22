@@ -11,10 +11,14 @@ import { useVault } from '@/stores/vault';
  */
 export type TableRules = {
   /**
-   * Apply Rules Automatically: what the rules say simply happens does
-   * (Weapon Mastery's Sap, Slow and Vex on a hit, a timed effect ending at
-   * its turn, a one-time effect used up by its roll). Off: each is only
-   * offered, as a button and its words, for the table to do by hand.
+   * Apply Rules Automatically: what the rules say simply happens does.
+   * Features act by themselves (play/sheet/tableRules, lib/rulesets/fighting
+   * and initiative: Rage's damage, Archery's +2, Great Weapon Fighting done as
+   * it's rolled, refills as Initiative is rolled, a surprised combatant's
+   * Disadvantage), and timed effects are put on, ended and used up
+   * (play/table/effects: Sap, Slow and Vex on a hit, an effect ending at its
+   * turn, a one-time effect used up by its roll). Off: each is only said (on
+   * its card, in the chat) and offered as a button; the table does it by hand.
    */
   applyRules: boolean;
   /** A roll's damage or healing can be put on tokens from the chat (Apply). */
@@ -37,14 +41,6 @@ export type TableRules = {
   playersOpenDoors: boolean;
   /** Players' tokens can't cross walls, closed doors and windows (off, as it was before there were doors: maps drawn for sight alone play the same). */
   wallsStopTokens: boolean;
-  /**
-   * Features act by themselves (play/sheet/tableRules, lib/rulesets/fighting
-   * and initiative): Rage's damage, Archery's +2, Great Weapon Fighting done
-   * as it's rolled, refills as Initiative is rolled, a surprised combatant's
-   * Disadvantage. Off: each is only said (on its card, in the chat) and
-   * offered as a button; the player rolls and changes the sheet by hand.
-   */
-  applyRules: boolean;
 };
 
 export const DEFAULT_TABLE_RULES: TableRules = {
@@ -59,7 +55,6 @@ export const DEFAULT_TABLE_RULES: TableRules = {
   playerWhispers: true,
   playersOpenDoors: PLAYERS_OPEN_DOORS,
   wallsStopTokens: false,
-  applyRules: true,
 };
 
 /** A campaign's table settings, each as chosen or its default. */
@@ -85,7 +80,7 @@ export const TABLE_RULE_INFO: { group: string; rules: { key: keyof TableRules; l
       {
         key: 'applyRules',
         label: 'Apply Rules Automatically',
-        note: 'Effects the rules say simply happen are put on and ended by themselves: Sap, Slow and Vex on a hit, an effect ending at its turn, Sap used up by the next attack. Each is shown, with End or Undo. Off: they’re offered as buttons and words for you to do by hand.',
+        note: 'What the rules say simply happens does: Rage’s damage, fighting styles, Great Weapon Fighting’s dice, refills when Initiative is rolled, surprise’s Disadvantage; Sap, Slow and Vex on a hit, an effect ending at its turn. Each is shown, with End or Undo. Off: each is only said on its card, with a button to do it; roll, move and change the sheet by hand.',
       },
     ],
   },
@@ -95,16 +90,6 @@ export const TABLE_RULE_INFO: { group: string; rules: { key: keyof TableRules; l
       { key: 'applyFromChat', label: 'Apply Damage From The Chat', note: 'Each damage or healing roll has Apply: full, half or double to its targets or the picked tokens (half on a save that succeeds).' },
       { key: 'playersApply', label: 'Players Apply Damage To Anyone', note: 'Off: a player applies damage and healing only to the tokens they control; the GM, to anyone.', under: 'applyFromChat' },
       { key: 'secretDeathSaves', label: 'Death Saves To The GM Only', note: 'A death save goes to the GM alone: the table doesn’t see how close it was.' },
-    ],
-  },
-  {
-    group: 'Rules At The Table',
-    rules: [
-      {
-        key: 'applyRules',
-        label: 'Apply Rules Automatically',
-        note: 'Features do what they say as they’re used: Rage’s damage, fighting styles, Great Weapon Fighting’s dice, refills when Initiative is rolled, surprise’s Disadvantage. Off: each is only said on its card, with a button to do it; roll and change the sheet by hand.',
-      },
     ],
   },
   {
