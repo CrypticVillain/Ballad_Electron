@@ -17,7 +17,7 @@ import { initiativeDie, passTurn, surpriseAnnouncement } from './surprise';
 import { aims } from './combat';
 import { rulesOf } from './rules';
 import { currentTargets } from './targets';
-import { turnChanged } from './effects';
+import { combatBegan, turnChanged } from './effects';
 import type { BoardTemplate, TableEntry, TurnOrder } from './model';
 
 /**
@@ -147,9 +147,9 @@ function rollFor(scene: PlayScene, views: TokenView[], speaker: Speaker | null, 
  */
 export function initiativeRolled(pc: PlayerCharacter, speaker: Speaker) {
   const v = store().vault;
-  const { refills, traits } = onInitiative(rulesetOf(pc, v.worlds), pc, rulesOf(speaker.worldId).applyRules);
+  const { refills, changes } = onInitiative(rulesetOf(pc, v.worlds), pc, rulesOf(speaker.worldId).applyRules);
   if (!refills.length) return;
-  if (traits) updateRecord('pcs', pc.id, { traits });
+  if (changes) updateRecord('pcs', pc.id, changes);
   postCard(speaker, refillCard(pc.name || 'Unnamed', pc.id, refills));
 }
 
@@ -166,7 +166,10 @@ const said = (views: TokenView[], entries: TurnOrder['entries']) =>
 export function startCombat(scene: PlayScene, views: TokenView[], speaker: Speaker, surprised: string[] = []) {
   const marked = new Set(surprised);
   const entries = rollFor(scene, views, speaker, marked);
-  updatePlayScene(scene.id, { combat: { round: 1, turn: 0, entries } });
+  const combat = { round: 1, turn: 0, entries };
+  updatePlayScene(scene.id, { combat });
+  // Effects begun before the fight whose ending names a turn: anchored to the turn order now.
+  combatBegan(scene.id, combat, true);
   const shown = views.filter((v) => !v.token.hidden);
   const rules = rulesetOf(store().vault.worlds[scene.worldId] ?? null);
   const startled = surpriseAnnouncement(rules, shown.filter((v) => marked.has(v.token.id)).map((v) => v.name), rulesOf(scene.worldId).applyRules);
@@ -178,7 +181,10 @@ export function joinCombat(scene: PlayScene, views: TokenView[], speaker?: Speak
   const order = scene.combat;
   if (!order) return;
   const fresh = views.filter((v) => !order.entries.some((e) => e.tokenId === v.token.id));
-  if (fresh.length) updatePlayScene(scene.id, { combat: { ...order, entries: [...order.entries, ...rollFor(scene, fresh, speaker ?? null)] } });
+  if (!fresh.length) return;
+  const combat = { ...order, entries: [...order.entries, ...rollFor(scene, fresh, speaker ?? null)] };
+  updatePlayScene(scene.id, { combat });
+  combatBegan(scene.id, combat, false);
 }
 
 /** The GM marks a combatant surprised, or not (the turn order's mark). */
@@ -198,7 +204,9 @@ export function putInitiative(world: World, pcId: string, total: number) {
   const token = Object.values(v.tokens).find((t) => !t.deletedAt && t.sceneId === scene?.id && t.refId === pcId);
   if (!scene?.combat || !token) return;
   const has = scene.combat.entries.some((e) => e.tokenId === token.id);
-  setCombat(scene, { ...scene.combat, entries: has ? scene.combat.entries.map((e) => (e.tokenId === token.id ? { ...e, initiative: total } : e)) : [...scene.combat.entries, { tokenId: token.id, initiative: total }] });
+  const combat = { ...scene.combat, entries: has ? scene.combat.entries.map((e) => (e.tokenId === token.id ? { ...e, initiative: total } : e)) : [...scene.combat.entries, { tokenId: token.id, initiative: total }] };
+  setCombat(scene, combat);
+  if (!has) combatBegan(scene.id, combat, false);
 }
 
 /** Whether a character's token in the fight on the scene the table sees is marked surprised. */

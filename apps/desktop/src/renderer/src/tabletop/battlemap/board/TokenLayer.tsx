@@ -1,4 +1,4 @@
-import { CrosshairIcon, EyeOffIcon, SkullIcon } from 'lucide-react';
+import { CrosshairIcon, EyeOffIcon, SkullIcon, SparklesIcon } from 'lucide-react';
 import { DazedIcon } from '@/components/shared/icons';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { mediaSrc } from '@/components/shared/Portrait';
@@ -13,7 +13,8 @@ import { hpState, KIND_TONE, type TokenView } from '../tokens/resolve';
 /**
  * Tabletop → Battle maps: the tokens, drawn on the scene (they zoom with the map).
  * Each is a round picture (or initials) in its kind's color, a hit point bar
- * above when it has them, its conditions as markers, its name below; a
+ * above when it has them, its conditions as markers, its timed effects (Play:
+ * a marker with their count, hover for each and when it ends), its name below; a
  * hidden one is faded with a dashed ring, a selected one ringed. Auras are
  * drawn first, under every token. Names, bars and markers are sized against
  * the zoom so they read the same at any zoom.
@@ -32,7 +33,10 @@ export function TokenLayer({
   active,
   targeted,
   onTarget,
+  effects,
 }: {
+  /** Play: a token's timed effects this viewer sees (none the GM hid, for a player), each with when it ends. */
+  effects?: (view: TokenView) => { id: string; name: string; ends: string }[];
   /** The tokens this viewer targets (Play): a crosshair ring. */
   targeted?: Set<string>;
   /** A right-click targets a token, or stops (Play, with targeting on). */
@@ -68,7 +72,8 @@ export function TokenLayer({
         const on = selected.has(t.id);
         const ring = KIND_TONE[t.kind];
         const aimed = targeted?.has(t.id) ?? false;
-        const label = `${v.name}${v.hp ? `, ${v.hp.current} of ${v.hp.max} hit points` : ''}${v.conditions.length ? `, ${v.conditions.map((c) => (c === 'Exhaustion' ? `Exhaustion ${v.exhaustion}` : c)).join(', ')}` : ''}${v.concentrating ? `, concentrating on ${v.concentrating}` : ''}${t.fate ? `, ${t.fate === 'dead' ? 'dead' : 'down'}` : ''}${t.hidden ? ', hidden' : ''}${aimed ? ', targeted' : ''}`;
+        const badges = effects?.(v) ?? [];
+        const label = `${v.name}${badges.length ? `, effects: ${badges.map((b) => b.name).join(', ')}` : ''}${v.hp ? `, ${v.hp.current} of ${v.hp.max} hit points` : ''}${v.conditions.length ? `, ${v.conditions.map((c) => (c === 'Exhaustion' ? `Exhaustion ${v.exhaustion}` : c)).join(', ')}` : ''}${v.concentrating ? `, concentrating on ${v.concentrating}` : ''}${t.fate ? `, ${t.fate === 'dead' ? 'dead' : 'down'}` : ''}${t.hidden ? ', hidden' : ''}${aimed ? ', targeted' : ''}`;
         return (
           <div
             key={t.id}
@@ -138,6 +143,17 @@ export function TokenLayer({
                 style={{ left: w - 4 * k, top: w / 2 - 11 * k, width: 22 * k, height: 22 * k }}
               >
                 {t.fate === 'dead' ? <SkullIcon style={{ width: 14 * k, height: 14 * k }} /> : <DazedIcon style={{ width: 14 * k, height: 14 * k }} />}
+              </span>
+            )}
+            {badges.length > 0 && (
+              <span
+                data-effects={badges.length}
+                title={badges.map((b) => `${b.name}: ${b.ends}`).join('\n')}
+                className="absolute flex items-center justify-center rounded-full bg-violet-600 font-bold text-white shadow"
+                style={{ right: w - 4 * k, top: w / 2 - 8 * k, height: 16 * k, minWidth: 16 * k, gap: 1 * k, padding: `0 ${3 * k}px`, fontSize: 9 * k }}
+              >
+                <SparklesIcon style={{ width: 9 * k, height: 9 * k }} />
+                {badges.length}
               </span>
             )}
             {v.concentrating && (

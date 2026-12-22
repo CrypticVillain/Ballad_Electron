@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { RULESETS } from './index';
 import { adjustRoll, effectiveSpeed } from './conditions';
-import { activeEffects, adjustByEffects, begin, endPoint, endWords, hasEnded, passed, speedChange, withEffect, type ActiveEffect, type EffectContext, type EndKind, type Order } from './effects';
+import { activeEffects, adjustByEffects, anchorEffects, begin, effectBadges, endPoint, endWords, hasEnded, passed, speedChange, withEffect, type ActiveEffect, type EffectContext, type EndKind, type Order } from './effects';
 
 /**
  * A fight of four, in initiative order A (20), B (15), C (10), D (5), and
@@ -144,4 +144,47 @@ test('speed: Slow twice is still 10 feet; Slow and Hamstring Blow add up; never 
   // Only those still counting are passed in: an ended Slow takes nothing off.
   const ended = begin({ ...slow('3'), sourceTokenId: 'A' }, 'C', ctx(fight(0)));
   assert.deepEqual(activeEffects([ended], ctx(fight(0, 2))), []);
+});
+
+test('turnEnd (Savage Attacker’s once a turn): ends with the turn it began in, whoever’s it is', () => {
+  const onB = fight(1); // B's turn, round 1
+  assert.equal(endsAt(begin(effect('turnEnd', { sourceTokenId: 'C' }), 'C', ctx(onB)), onB), 'C r1', 'used on B’s turn (an opportunity attack): back once C is up');
+  const onA = fight(0);
+  assert.equal(endsAt(begin(effect('turnEnd', { sourceTokenId: 'A' }), 'A', ctx(onA)), onA), 'B r1', 'used on their own turn: back on the next one');
+  assert.equal(begin(effect('turnEnd'), 'A', ctx(null)).at, null, 'outside a fight: no turn to end with');
+  assert.match(endWords(begin(effect('turnEnd'), 'A', ctx(onA)), () => 'A'), /at the end of this turn/);
+});
+
+test('anchorEffects: an effect begun outside a fight gets its turn once the fight starts (or its bearer joins)', () => {
+  const before = [begin(effect('sourceTurnStart', { id: 'sap' }), 'C', ctx(null)), begin(effect('removed', { id: 'bless' }), 'C', ctx(null))];
+  assert.equal(before[0]!.at, null, 'outside a fight: none worked out');
+  const start = fight(0); // A goes first
+  const anchored = anchorEffects(before, 'C', start, true);
+  assert.deepEqual(anchored[0]!.at, { round: 1, tokenId: 'A', phase: 'start' }, 'A’s first turn starts it ending (the fight hasn’t had a turn yet)');
+  assert.equal(anchored[1], before[1], 'one that doesn’t end on a turn: as it was');
+  assert.equal(hasEnded(anchored[0]!, ctx(start)), true, 'A is up: its start of turn has come');
+  // The bearer's own turn: the end of C's next turn, from B's turn mid-fight.
+  const own = [begin(effect('targetTurnEnd', { id: 'mark' }), 'C', ctx(null))];
+  assert.deepEqual(anchorEffects(own, 'C', fight(1), false)[0]!.at, { round: 1, tokenId: 'C', phase: 'end' });
+  // Whose turn it waits for isn't in the fight: left for someone to end.
+  const away = [begin(effect('sourceTurnStart', { id: 'x', sourceTokenId: 'Z' }), 'C', ctx(null))];
+  assert.equal(anchorEffects(away, 'C', start, true), away, 'unchanged: the same list');
+  // Already anchored (begun in the fight): left alone.
+  const inFight = [begin(effect('sourceTurnStart'), 'C', ctx(start))];
+  assert.equal(anchorEffects(inFight, 'C', fight(2), false), inFight);
+});
+
+test('effectBadges: what a token’s marker lists, with each ending; hidden ones only for the GM', () => {
+  const now = fight(0);
+  const list: ActiveEffect[] = [begin(effect('sourceTurnStart', { id: 'sap', name: 'Sap' }), 'C', ctx(now)), begin(effect('removed', { id: 'curse', name: 'Curse', hidden: true }), 'C', ctx(now))];
+  const name = (id: string | null | undefined) => (id === 'A' ? 'Aldric' : '');
+  assert.deepEqual(
+    effectBadges(list, ctx(now), true, name).map((b) => [b.name, b.ends]),
+    [
+      ['Sap', 'Ends at the start of Aldric’s next turn.'],
+      ['Curse (hidden)', 'Ends when removed.'],
+    ],
+  );
+  assert.deepEqual(effectBadges(list, ctx(now), false, name).map((b) => b.name), ['Sap'], 'a player: none the GM hid');
+  assert.deepEqual(effectBadges(list, ctx(next(next(next(next(now))))), false, name), [], 'ended: no longer shown');
 });

@@ -84,3 +84,9 @@ test('Repelling Blast: 10 feet; 2024, only a Large or smaller creature; 2014, an
   assert.ok(!fitsSize(repellingBlast('srd-5.2'), 'huge'));
   assert.ok(fitsSize(repellingBlast('srd-5.1'), 'gargantuan'));
 });
+
+test('Brutal Strike’s extra damage: 1d10, 2d10 from 17, with each of its effects (once an attack)', () => {
+  assert.deepEqual(brutalStrikeOffers(9).map((o) => o.extra), [{ dice: '1d10', group: 'Brutal Strike' }, { dice: '1d10', group: 'Brutal Strike' }]);
+  assert.ok(brutalStrikeOffers(17).every((o) => o.extra?.dice === '2d10'));
+  assert.equal(SAP.extra, undefined, 'a mastery brings none');
+});

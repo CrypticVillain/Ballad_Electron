@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { Feature } from '@/lib/model';
 import { longRest } from '@/lib/tabletop';
 import { RULESETS } from './index';
-import { applyRefill, initiativeRefills, onInitiative, refillText, undoRefill } from './initiative';
+import { applyRefill, initiativeRefills, onInitiative, refillChanges, refillText, undoRefill, undoRefillChanges } from './initiative';
 
 const R24 = RULESETS['srd-5.2'];
 const R14 = RULESETS['srd-5.1'];
@@ -76,4 +76,40 @@ test('onInitiative: with automation on, the free refills are done on the sheet; 
   // Nothing to give back, or an old sheet with no features: nothing.
   assert.deepEqual(onInitiative(R24, { traits: [] }, true), { refills: [] });
   assert.deepEqual(onInitiative(R14, {}, true), { refills: [] });
+});
+
+test('2024 Uncanny Metabolism: all Focus Points back and Martial Arts die + monk level healed, once per long rest; by itself only when no Focus is left', () => {
+  const hp = { max: 20, current: 8, temp: 0 };
+  const traits = [f('Monk’s Focus', { max: 3, used: 3, reset: 'short' }), { ...f('Uncanny Metabolism', { max: 1, used: 0, reset: 'long' }), roll: '1d6+3' }];
+  const [r] = initiativeRefills(R24, { traits, hp, level: 3 });
+  assert.equal(r!.feature, 'Uncanny Metabolism');
+  assert.deepEqual([r!.used, r!.free, r!.heal], [[3, 0], true, { dice: '1d6+3' }]);
+  assert.equal(refillText(r!), 'Uncanny Metabolism: Focus Points 0 → 3 of 3 · heals 1d6+3');
+  // Rolled automatically (a 4 on the d6): 7 hit points back, the use spent.
+  const done = onInitiative(R24, { traits, hp, level: 3 }, true, () => 0.6);
+  assert.equal(done.refills[0]!.applied, true);
+  assert.deepEqual(done.changes!.hp, { max: 20, current: 15, temp: 0 });
+  assert.equal(used(done.changes!.traits!, 'Monk’s Focus'), 0);
+  assert.equal(used(done.changes!.traits!, 'Uncanny Metabolism'), 1);
+  assert.equal(refillText(done.refills[0]!), 'Uncanny Metabolism: Focus Points 0 → 3 of 3 · healed 7 (1d6+3: 7)');
+  assert.deepEqual(initiativeRefills(R24, { traits: done.changes!.traits, hp: done.changes!.hp, level: 3 }), [], 'not again before a long rest');
+  // Undone: Focus and the use as they were, the healing taken off.
+  const undone = undoRefillChanges({ traits: done.changes!.traits, hp: done.changes!.hp }, done.refills[0]!);
+  assert.equal(used(undone.changes.traits!, 'Monk’s Focus'), 3);
+  assert.equal(used(undone.changes.traits!, 'Uncanny Metabolism'), 0);
+  assert.equal(undone.changes.hp!.current, 8);
+  assert.equal(undone.refill.applied, false);
+  // Automation off, or some Focus left: offered, nothing done; a click does it (the healing rolled then).
+  assert.equal(onInitiative(R24, { traits, hp, level: 3 }, false).changes, undefined);
+  const some = [f('Monk’s Focus', { max: 3, used: 1, reset: 'short' }), traits[1]!];
+  const offered = onInitiative(R24, { traits: some, hp, level: 3 }, true);
+  assert.equal(offered.changes, undefined);
+  assert.equal(offered.refills[0]!.free, false);
+  const clicked = refillChanges({ traits: some, hp }, offered.refills[0]!, () => 0);
+  assert.equal(clicked.changes.hp!.current, 12, 'a 1 on the d6, + 3');
+  // Full Focus and hit points: nothing to offer. Healing never goes past the most.
+  assert.deepEqual(initiativeRefills(R24, { traits: [f('Monk’s Focus', { max: 3, used: 0, reset: 'short' }), traits[1]!], hp: { ...hp, current: 20 } }), []);
+  assert.equal(refillChanges({ traits, hp: { ...hp, current: 19 } }, r!, () => 0.99).changes.hp!.current, 20);
+  // Not a 2014 feature.
+  assert.deepEqual(initiativeRefills(R14, { traits, hp }), []);
 });

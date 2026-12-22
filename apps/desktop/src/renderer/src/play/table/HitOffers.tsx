@@ -8,7 +8,8 @@ import { addCondition } from '@/tabletop/battlemap/tokens/actions';
 import { canMove, type TokenView } from '@/tabletop/battlemap/tokens/resolve';
 import type { RollCard } from '../sheet/rolls';
 import type { CardContext } from './CardActions';
-import { applyOffer, endEffect, hitTargets, noteOnCard, pushToken } from './effects';
+import { withExtraDamage } from '../sheet/tableRules';
+import { applyOffer, endEffect, hitTargets, noteOnCard, pushToken, rollerToken } from './effects';
 import { viewOf } from './targets';
 
 /**
@@ -17,6 +18,8 @@ import { viewOf } from './targets';
  * failed save (2024); a barbarian's Brutal Strike (2024, level 9: Forceful
  * and Hamstring Blow; 13: Staggering and Sundering Blow); Repelling Blast
  * (either ruleset). Offered only on a hit (or where there's no AC to tell).
+ * Brutal Strike's extra damage (1d10; 2d10 from 17) is rolled on the card,
+ * of the weapon's type, the first time one of its effects is used.
  * What the rules make simply happen (Sap, Slow, Vex; Topple's Prone) the
  * table may have put on by itself (Apply Rules Automatically): it's listed
  * here with End. Everything else is a button: nothing happens till it's
@@ -56,7 +59,15 @@ export function HitOffers({ card, ctx }: { card: RollCard; ctx: CardContext }) {
   const shown = (v: TokenView | undefined): v is TokenView => Boolean(v) && (gm || !v!.token.hidden);
   const applied = (card.effects ?? []).filter((a) => shown(viewOf(a.tokenId)));
   const offers = gm || roller ? offersOf(card) : [];
-  const from = card.by?.tokenId ?? null;
+  // Whose token rolled it (a Tabletop sheet in Play Mode names only its character: their token on the scene).
+  const from = card.by?.tokenId ?? (card.by?.pcId ? rollerToken(ctx.entry.worldId, { pcId: card.by.pcId }) : null);
+  /** An offer used: its extra damage on the card, once (Brutal Strike's). */
+  const extra = (o: Offer) => {
+    if (!o.extra) return;
+    const now_ = useVault.getState().vault.tableLog[ctx.entry.id]?.card ?? card;
+    const next = withExtraDamage(now_, o.extra);
+    if (next !== now_) useVault.getState().patch('tableLog', ctx.entry.id, { card: next });
+  };
   const causer = { tokenId: from };
 
   // Topple: a target it hit that failed its save, knocked Prone (unless it is already).
@@ -76,7 +87,10 @@ export function HitOffers({ card, ctx }: { card: RollCard; ctx: CardContext }) {
         if (o.push) {
           if (!from) return [];
           return [
-            <Button key={o.name} variant="outline" size="xs" className={small} aria-label={`${o.name}: push ${view.name} ${o.push} ft`} title={o.text} onClick={() => pushToken(view.token.id, from, o.push!, o.name)}>
+            <Button key={o.name} variant="outline" size="xs" className={small} aria-label={`${o.name}: push ${view.name} ${o.push} ft`} title={o.extra ? `${o.text} With ${o.extra.dice} extra damage.` : o.text} onClick={() => {
+              extra(o);
+              pushToken(view.token.id, from, o.push!, o.name);
+            }}>
               <MoveRightIcon /> {o.name === 'Push' ? `Push ${o.push} ft` : `${o.name} (${o.push} ft)`}
             </Button>,
           ];
@@ -91,8 +105,9 @@ export function HitOffers({ card, ctx }: { card: RollCard; ctx: CardContext }) {
             size="xs"
             className={small}
             aria-label={`Put ${o.name} on ${view.name}`}
-            title={o.text}
+            title={o.extra ? `${o.text} With ${o.extra.dice} extra damage.` : o.text}
             onClick={() => {
+              extra(o);
               const made = applyOffer(o, view.token.id, causer, ctx.speaker);
               noteOnCard(ctx.entry, made.map((e) => ({ tokenId: view.token.id, effectId: e.id, name: e.name })));
             }}

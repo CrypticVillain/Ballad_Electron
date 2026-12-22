@@ -6,8 +6,11 @@
  * Persistent Rage, Great Weapon Fighting, a greataxe. Then, in Play's window:
  * a creature marked surprised at Start Combat; Persistent Rage giving Rage
  * back as Initiative is rolled, in the chat and undone there; a raging
- * attack (Rage's damage, Great Weapon Fighting, Savage Attacker); and the
- * same done by hand with Table Settings → Apply Rules Automatically off.
+ * attack (Rage's damage, Great Weapon Fighting, Savage Attacker, once a
+ * turn); Uncanny Metabolism (his sheet given a monk's Focus too) giving Focus
+ * and hit points back, and undone; the same attack from his Tabletop sheet in
+ * Play Mode; and the same done by hand with Table Settings → Apply Rules
+ * Automatically off.
  */
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -56,7 +59,11 @@ describe('Play: the rules at the table', () => {
         feature('Rage', { uses: { max: 5, used: 5, reset: 'long', recover: 1 }, action: 'bonus' }),
         feature('Persistent Rage'),
         feature('Great Weapon Fighting', { source: 'Feat' }),
+        // A monk's (2024) too, for Uncanny Metabolism: his Focus all spent.
+        feature('Monk’s Focus', { source: 'Monk', uses: { max: 2, used: 2, reset: 'short' } }),
+        feature('Uncanny Metabolism', { source: 'Monk', uses: { max: 1, used: 0, reset: 'long' }, roll: '1d6+2' }),
       ],
+      hp: { ...pc.hp, current: Math.max(1, pc.hp.max - 12) },
       inventory: [{ name: 'Greataxe', qty: 1, weight: 7, equipped: true }],
       attacks: [{ name: 'Greataxe', bonus: 9, damage: '1d12+4 slashing' }],
     });
@@ -127,6 +134,24 @@ describe('Play: the rules at the table', () => {
     assert.equal(trait('Rage').uses.used, 0);
   });
 
+  test('Uncanny Metabolism as Initiative is rolled: Focus Points back and hit points healed, in the chat, undone there and done again', async () => {
+    const hurt = Math.max(1, kael().hp.max - 12);
+    await waitFor(() => trait('Monk’s Focus').uses.used === 0);
+    assert.equal(trait('Monk’s Focus').uses.used, 0, 'none were left: done by itself');
+    assert.equal(trait('Uncanny Metabolism').uses.used, 1, 'once per long rest');
+    const healed = kael().hp.current - hurt;
+    assert.ok(healed >= 3 && healed <= 8, `1d6 + 2 healed (${healed})`);
+    const card = chat.locator('[data-card="feature"]').filter({ hasText: 'Uncanny Metabolism' }).last();
+    await card.getByText(`Focus Points 0 → 2 of 2 · healed ${healed}`, { exact: false }).waitFor();
+    await card.getByRole('button', { name: 'Undo Uncanny Metabolism' }).click();
+    await waitFor(() => trait('Monk’s Focus').uses.used === 2);
+    assert.equal(kael().hp.current, hurt, 'the healing taken off');
+    assert.equal(trait('Uncanny Metabolism').uses.used, 0, 'its use back');
+    await card.getByRole('button', { name: 'Use Uncanny Metabolism' }).click();
+    await waitFor(() => trait('Monk’s Focus').uses.used === 0);
+    assert.ok(kael().hp.current > hurt, 'healed again');
+  });
+
   test('a raging barbarian’s attack: Rage’s damage added, Great Weapon Fighting done, Savage Attacker offered; Strength saves with Advantage', async () => {
     await play.getByRole('button', { name: 'Sheet', exact: true }).click();
     sheet = play.getByRole('complementary', { name: 'Sheet' });
@@ -155,6 +180,45 @@ describe('Play: the rules at the table', () => {
     await sheet.getByRole('button', { name: 'Strength save' }).click();
     await t.saved();
     assert.match(cards(/^Strength Save$/).at(-1).card.rolls[0].expression, /^2d20kh1/);
+  });
+
+  test('Savage Attacker once a turn: used, the next attack’s button waits for the next turn', async () => {
+    await sheet.getByRole('tab', { name: 'actions' }).click();
+    await sheet.getByRole('button', { name: 'Attack with Greataxe' }).click();
+    await waitFor(() => cards(/^Greataxe$/).length >= 2);
+    const attack = chat.locator('[data-card="attack"]').filter({ hasText: 'Greataxe' }).last();
+    const used = attack.getByRole('button', { name: 'Savage Attacker (Used This Turn)' });
+    await used.waitFor();
+    assert.equal(await used.isDisabled(), true, 'used this turn');
+    assert.ok((tokenOf('Kael Thorn').effects ?? []).some((e: any) => e.name === 'Savage Attacker Used'), 'marked on his token till the turn ends');
+    await play.getByRole('region', { name: 'Turn order' }).getByRole('button', { name: 'Next' }).click();
+    const fresh = attack.getByRole('button', { name: 'Savage Attacker', exact: true });
+    await fresh.waitFor();
+    assert.equal(await fresh.isDisabled(), false, 'a new turn: there to use');
+    await fresh.click();
+    await attack.getByText(/Savage Attacker/).first().waitFor();
+    await t.saved();
+    assert.equal(cards(/^Greataxe$/).at(-1).card.fighting.savageDone, true);
+  });
+
+  test('Tabletop’s sheet in Play Mode attacks with the same rules: Rage’s damage and Great Weapon Fighting', async () => {
+    await go(t.win, `/party/${kael().id}`);
+    await t.win.getByRole('button', { name: 'Play Mode' }).click();
+    await t.win.getByRole('status', { name: 'Play Mode' }).getByText(/go to/).waitFor();
+    const before = cards(/^Greataxe$/).length;
+    await t.win.getByRole('button', { name: 'Attack with Greataxe' }).click();
+    await waitFor(() => cards(/^Greataxe$/).length > before);
+    const attack = chat.locator('[data-card="attack"]').filter({ hasText: 'Greataxe' }).last();
+    await attack.getByText('+4 damage').waitFor();
+    await attack.getByRole('button', { name: 'Undo Great Weapon Fighting' }).waitFor();
+    await t.saved();
+    const card = cards(/^Greataxe$/).at(-1).card;
+    assert.equal(card.rolls[1].expression, '1d12+8', 'Strength 18 (+4) and Rage +4, as Play’s Sheet');
+    assert.match(card.rolls[1].label, /Great Weapon Fighting/);
+    assert.equal(card.by.pcId, kael().id, 'whose it is: for what a hit does');
+    // Play Mode off again: the sheet rolls in Tabletop.
+    await t.win.getByRole('button', { name: 'Play Mode' }).click();
+    await t.win.getByRole('status', { name: 'Play Mode' }).waitFor({ state: 'detached' });
   });
 
   test('with Apply Rules Automatically off: the same is said, done by hand', async () => {

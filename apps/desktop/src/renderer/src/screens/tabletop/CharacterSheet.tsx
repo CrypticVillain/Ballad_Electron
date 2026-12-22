@@ -36,10 +36,12 @@ import { isMulticlass } from '@/lib/multiclass';
 import { HitDiceRow } from './HitDiceRow';
 import { forPc, attackCard, bonusCard, checkCard, damageCard, deathSaveCard, hitCard, initiativeCard, itemCard, pcInitiative, saveCard, skillCard, spellCard, spellInfoCard, textCard, weaponCard, type Sent, type SheetOptions } from '@/play/sheet/cards';
 import { critDice, splitDamage } from '@/play/sheet/rolls';
+import { sheetAttack } from '@/play/sheet/tableRules';
 import { rollOptions, PlayModeBar, PlayModeButton, PlayModeContext, usePlayMode, usePlayModeFor, type PlayMode } from '@/play/sheet/playMode';
 import { useCharacterRuleset } from '@/lib/rulesets/hooks';
 import { characterRulesetNow } from '@/lib/rulesets/now';
 import { attackMastery } from '@/lib/rulesets/mastery';
+import { mageArmorAc } from '@/lib/rulesets/warlock';
 import { longRestBy, NO_LONG_REST } from '@/lib/rulesets/rest';
 import { rageFeature, rageNote } from '@/lib/rulesets/fighting';
 import { Switch } from '@/components/ui/switch';
@@ -338,8 +340,11 @@ export function Attacks({ pc }: { pc: PlayerCharacter }) {
  * An attack's rolls, as buttons: Attack (to hit, then its damage, doubled on
  * a natural 20), Hit (to hit alone) and Dmg (damage alone, once it's hit:
  * after a Hit's natural 20, doubled; at the table it joins the Hit's card).
- * In Play Mode they roll at the table, and the weapon can be linked in the
- * chat (what it is and does, nothing rolled).
+ * In Play Mode they roll at the table, with the rules at the table on them
+ * as Play's own Sheet puts them (play/sheet/tableRules sheetAttack: fighting
+ * styles, Rage, the pact weapon, Great Weapon Fighting, Savage Attacker, a
+ * mastery), and the weapon can be linked in the chat (what it is and does,
+ * nothing rolled).
  */
 /** Each attack's last Hit rolled here (not at the table): a natural 20 doubles the Dmg that follows. */
 const lastHits = new Map<string, { crit: boolean; at: number }>();
@@ -349,11 +354,19 @@ export function AttackButtons({ pc, attack, info }: { pc: PlayerCharacter; attac
   const rules = useCharacterRuleset(pc);
   // Settings → Dice: Dmg after a Hit's natural 20 is doubled (and joins its card at the table), or is a roll of its own.
   const linked = usePreferences((s) => s.linkHitDamage);
+  // At the table: its rules (Table Settings → Apply Rules Automatically adds them, else the card says to), as Play's Sheet has them.
+  const items = useItems();
+  const auto = tableRules(useVault((s) => (pc.worldId ? s.vault.worlds[pc.worldId] : undefined))).applyRules;
+  const itemInfo = (n: string) => findByRuleset(items, n, rules);
+  const atTable = () => sheetAttack(attack, { rules, pc, info: itemInfo(attack.name), item: itemInfo, auto });
   const name = attack.name || 'Attack';
   const dice = splitDamage(attack.damage).dice;
   const both = (e: ReactMouseEvent) => {
     const o = rollOptions(e);
-    if (play) return play.send(attackCard(pc.name, attack, forPc(pc, o, rules), undefined, undefined, attackMastery(rules, pc, attack)));
+    if (play) {
+      const { attack: a, decorate } = atTable();
+      return play.send(decorate(attackCard(pc.name, a, forPc(pc, o, rules), undefined, undefined, attackMastery(rules, pc, attack))));
+    }
     const hit = attack.bonus !== 0 ? rollCheckWith(attack.bonus, `${name} · To Hit`, o.mode) : null;
     const crit = Boolean(hit && natural(hit) === 20);
     if (dice) rollAndShow(crit ? critDice(dice) : attack.damage, `${name} · ${crit ? 'Critical Damage' : 'Damage'}`);
@@ -361,13 +374,19 @@ export function AttackButtons({ pc, attack, info }: { pc: PlayerCharacter; attac
   const key = `${pc.id}:${name}`;
   const hit = (e: ReactMouseEvent) => {
     const o = rollOptions(e);
-    if (play) return play.send(hitCard(pc.name, attack, forPc(pc, o, rules)));
+    if (play) {
+      const { attack: a, decorate } = atTable();
+      return play.send(decorate(hitCard(pc.name, a, forPc(pc, o, rules)), false));
+    }
     const r = rollCheckWith(attack.bonus, `${name} · To Hit`, o.mode);
     if (r) lastHits.set(key, { crit: natural(r) === 20, at: Date.now() });
   };
   const damage = (e: ReactMouseEvent) => {
     // In Play Mode the table pairs it with the Hit (and doubles a crit's dice); here, the sheet does.
-    if (play) return play.send(damageCard(pc.name, attack, rollOptions(e, false)));
+    if (play) {
+      const { attack: a, decorate } = atTable();
+      return play.send(decorate(damageCard(pc.name, a, rollOptions(e, false))));
+    }
     const last = lastHits.get(key);
     lastHits.delete(key);
     const crit = Boolean(linked && last?.crit && Date.now() - last.at < 10 * 60_000);
@@ -563,6 +582,7 @@ export function Spells({ pc }: { pc: PlayerCharacter }) {
                   </>
                 )}
                 {play && <CastButton pc={pc} spell={spell} info={infoOf(spell.name)} play={play} />}
+                {!play && /^mage armor$/i.test(spell.name.trim()) && <MageArmorOffer pc={pc} />}
                 {play && <SendToTableButton label={spell.name || 'the spell'} onClick={() => play.send(spellInfoCard(pc, spell.name, infoOf(spell.name), spell.className, rules))} />}
                 <RowActions name={spell.name || 'spell'} onEdit={() => setDialog({ index: i })} onRemove={() => {
                     const had = pc.spells;
@@ -574,6 +594,27 @@ export function Spells({ pc }: { pc: PlayerCharacter }) {
       )}
       {dialog && <SpellDialog pc={pc} index={dialog.index} onClose={() => setDialog(null)} />}
     </Card>
+  );
+}
+
+/**
+ * Mage Armor on the sheet outside Play: the Armor Class it gives them cast on
+ * themselves (13 + Dex, unarmored), offered (Use As Your Armor Class), as
+ * Play's chat offers it. Never set by itself: it may be on someone else.
+ */
+function MageArmorOffer({ pc }: { pc: PlayerCharacter }) {
+  const ac = mageArmorAc(pc);
+  if (!ac || ac === pc.ac) return null;
+  return (
+    <Hint label={`Cast Mage Armor on yourself: Armor Class ${pc.ac} → ${ac} while it lasts (13 + Dex, unarmored). Tick its slot too.`}>
+      <Button variant="outline" size="xs" aria-label={`Mage Armor: Use As Your Armor Class (${ac})`} onClick={() => {
+        const before = pc.ac;
+        updateRecord('pcs', pc.id, { ac });
+        toast('Mage Armor', { description: `Armor Class ${before} → ${ac}.`, action: { label: 'Undo', onClick: () => updateRecord('pcs', pc.id, { ac: before }) } });
+      }}>
+        <ShieldCheckIcon /> AC {ac}
+      </Button>
+    </Hint>
   );
 }
 
