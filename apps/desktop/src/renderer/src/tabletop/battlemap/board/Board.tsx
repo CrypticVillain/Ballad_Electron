@@ -10,7 +10,7 @@ import { toast } from 'sonner';
 import { penInUse } from '@/components/ink/engine';
 import { Hint } from '@/components/shared/Hint';
 import { Button } from '@/components/ui/button';
-import { mediaSrc } from '@/components/shared/Portrait';
+import { MediaNote, useMediaPicture } from '@/components/shared/Portrait';
 import type { Encounter } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { usePreferences } from '@/stores/preferences';
@@ -124,6 +124,7 @@ const ARROWS: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowrigh
 
 export function Board({ board, views, access, onMapChange, encounter, marks, table }: { board: BoardMap; views: TokenView[]; access: BoardAccess; onMapChange: (changes: Partial<BattleMap>) => void; encounter?: Encounter; marks?: MarkTarget; table?: BoardTable }) {
   const ref = useRef<HTMLDivElement>(null);
+  const picture = useMediaPicture(board.image || undefined);
   const gm = access.gm;
   const tool = useBoardUi((s) => s.tool);
   const setTool = useBoardUi((s) => s.setTool);
@@ -687,7 +688,7 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
           style={{ width: board.width, height: board.height, transformOrigin: `${center.x}px ${center.y}px`, transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom}) rotate(${camera.rotation}deg)` }}
         >
           <div className="absolute inset-0 shadow-[0_0_0_1px_rgb(0_0_0/0.25),0_12px_40px_rgb(0_0_0/0.35)]" style={{ background: board.background }} />
-          {board.image && <img src={mediaSrc(board.image)} alt="" draggable={false} className="pointer-events-none absolute inset-0 size-full max-w-none" />}
+          {board.image && <img key={picture.key} src={picture.src} alt="" draggable={false} onLoad={picture.onLoad} onError={picture.onError} className="pointer-events-none absolute inset-0 size-full max-w-none" />}
           {path && (
             <svg aria-hidden className="pointer-events-none absolute inset-0 overflow-visible" width={board.width} height={board.height} viewBox={`0 0 ${board.width} ${board.height}`}>
               <path d={path} fill="none" stroke={grid.color} strokeOpacity={grid.opacity} strokeWidth={1} vectorEffect="non-scaling-stroke" shapeRendering="crispEdges" />
@@ -847,6 +848,8 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
         )}
       </Toolbar>
       {gm && tray && <TokenTray views={views} encounter={encounter} onAdd={(source) => place(source, viewCenter(), true)} onAddEncounter={(e, missing) => placeEncounter(e, missing)} onClose={() => setTray(false)} />}
+      {/* Online, a player's window: the map's picture still on its way from the GM's table, or not to be had (with Retry). */}
+      <MediaNote what="Map" picture={picture} />
       <ToolHint raised={Boolean(table?.targets && targetNames.length > 0)} tool={activeTool} measuring={Boolean(ruler && !ruler.done)} cell={unitName} picked={selectedIds.length} gm={gm} fogShape={fogShape} drawing={Boolean(poly)} wallKind={wallKind} />
     </div>
   );

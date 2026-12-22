@@ -22,6 +22,9 @@
  *                         who missed some asks (`ask`) and is sent it again
  *   presence              who's at the table: each player's computer says so, signed, every few seconds
  *   clock                 the server's time, measured as this connects: when a track started, everyone hears the same moment
+ *   files (phase 4)       the maps, pictures and tracks each audience's view refers to (files.ts HostFiles): a manifest
+ *                         for each, published with the view; the file itself sealed and uploaded once, unless every
+ *                         copy of Ballad has it (the Library's); what no view refers to any more deleted after a while
  *
  * What each audience is sent is the referee's (referee.ts onlineView): the table's view, which every player
  * reads, and each player's own (their whispers, their macros), sealed with a key only they and the GM have.
@@ -40,6 +43,8 @@ import { openRoster, rosterPrint, sealRoster, type Roster, type RosterEntry } fr
 import { linkKeys, newPlayerKey, openKeys, openLiveFrame, openSigned, sealCard, sealLiveFrame, sealOwn, sealPlayerKey, sealSigned } from './sealing';
 import { BATCH_MOST, measureClock, type RecordPut, type TableChannel, type TableServer } from './server';
 import { AWAY_AFTER, FRAME_MOST, FRESH, isLiveFrame, RECENT_MOST } from './live';
+import { mediaIn, type MediaKind, type TableRoom } from '../../../shared/table/media';
+import { HostFiles, type HostFilesState } from './files';
 
 /** What the GM's computer keeps of a campaign online (in the keychain: main/table/online.ts). */
 export type HostState = {
@@ -49,6 +54,8 @@ export type HostState = {
   invites: Record<string, string>;
   /** The players let in: their public keys as their hello gave them, their name, and their own key (base64). */
   people: Record<string, { key: string; sign: string; name: string; own: string }>;
+  /** The table's files (phase 4): what's known of the GM's, and what's been unused since when. */
+  files?: HostFilesState;
 };
 
 export type HostDeps = {
@@ -70,6 +77,11 @@ export type HostDeps = {
   show?(changes: TableChange[]): void;
   /** Whether the GM's Play window is open on the campaign (they're watching the table). */
   watching?(): boolean;
+  /**
+   * The GM's files (phase 4): one of them by name (a picture in their maps folder, a track in their music folder), and
+   * the Library's bundled files by a hash of their bytes. Without it, no file goes to the table.
+   */
+  media?: { read(kind: MediaKind, name: string): Promise<Uint8Array | null>; library?(): Promise<Map<string, string>> };
   now?(): number;
 };
 
@@ -123,11 +135,35 @@ export class TableHost {
   /** The server's time minus this computer's (ms), as measured when connecting. */
   offset = 0;
   private retry: ReturnType<typeof setTimeout> | null = null;
+  /** The table's files (phase 4), if this computer gives them. */
+  readonly files: HostFiles | null;
+  /** The manifests last published, by audience (what tidy() goes by). */
+  private manifests = new Map<string, Map<string, unknown>>();
 
   private constructor(
     private readonly deps: HostDeps,
     public state: HostState,
-  ) {}
+  ) {
+    const media = deps.media;
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const host = this;
+    this.files = media
+      ? new HostFiles({
+          server: deps.server,
+          account: deps.account,
+          space: () => this.space,
+          read: (kind, name) => media.read(kind, name),
+          library: media.library ? () => media.library!() : undefined,
+          get state() {
+            return (host.state.files ??= { known: {}, unused: {} });
+          },
+          keep: () => this.deps.keep(this.state),
+          ready: () => this.soon(),
+          label: (name) => this.label(name),
+          now: () => this.now(),
+        })
+      : null;
+  }
 
   get space() {
     return this.state.space;
@@ -264,7 +300,12 @@ export class TableHost {
     applyChanges(this.records, JSON.parse(JSON.stringify(changes)) as TableChange[]);
     // (The GM took an online player out of the campaign, or put one back: who's at the table is looked at again.)
     if (changes.some((c) => c.collection === 'worlds' && c.id === this.worldId)) void this.upkeep().catch(() => {});
-    if (this.timer) return;
+    this.soon();
+  }
+
+  /** Published a moment later. */
+  private soon() {
+    if (this.closed || this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = null;
       void this.publish().catch(() => this.later());
@@ -293,15 +334,34 @@ export class TableHost {
     }
     await this.beaten;
     await this.line;
+    // (The files: uploaded, then published with their manifests.)
+    if (this.files) {
+      await this.files.settle();
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = null;
+        await this.publish().catch(() => this.later());
+      }
+      await this.line;
+    }
+  }
+
+  /** (For tests: the table's files tidied now, not in a minute.) */
+  tidyNow(): Promise<void> {
+    return this.tidy(true);
   }
 
   private players(): string[] {
     return (this.roster?.members ?? []).filter((m) => m.role === 'player').map((m) => m.user);
   }
 
-  /** What each audience may see now, record by record (referee.ts onlineView), the GM's local account as their Monospace one. */
-  private views(): Map<string, Map<string, unknown>> {
+  /**
+   * What each audience may see now, record by record (referee.ts onlineView), the GM's local account as their Monospace
+   * one; and the files each audience's view refers to (a player's: those the table's doesn't).
+   */
+  private views(): { out: Map<string, Map<string, unknown>>; media: Map<string, Set<string>> } {
     const out = new Map<string, Map<string, unknown>>();
+    const media = new Map<string, Set<string>>();
     const flat = (audience: string) => {
       const view = onlineView(this.records, this.worldId, audience);
       const m = new Map<string, unknown>();
@@ -311,13 +371,38 @@ export class TableHost {
     const table = flat(TABLE_AUDIENCE);
     table.set('meta/vault', { version: this.records?.version ?? 1 });
     out.set('table', table);
+    const tableMedia = mediaIn(table.values());
+    media.set('table', tableMedia);
     for (const player of this.players()) {
       const theirs = flat(player);
       const own = new Map<string, unknown>();
       for (const [key, record] of theirs) if (!table.has(key) || JSON.stringify(table.get(key)) !== JSON.stringify(record)) own.set(key, record);
       out.set(player, own);
+      media.set(player, new Set([...mediaIn(theirs.values())].filter((f) => !tableMedia.has(f))));
     }
-    return out;
+    return { out, media };
+  }
+
+  /** Each audience's view with the manifests of the files it refers to (those ready: the rest a moment later). */
+  private async withFiles(views: Map<string, Map<string, unknown>>, media: Map<string, Set<string>>) {
+    if (!this.files) return;
+    const manifests = await this.files.manifestsFor(media);
+    for (const [audience, list] of manifests) for (const [name, m] of list) views.get(audience)?.set(`media/${name}`, m);
+    this.manifests = manifests;
+  }
+
+  /** What one of the GM's files is, in words (the Online card's biggest files): what shows it. */
+  private label(name: string): string {
+    const v = this.records ?? {};
+    const kinds: [string, string][] = [['playScenes', 'Map'], ['handouts', 'Handout'], ['music', 'Track'], ['pcs', 'Portrait'], ['entries', 'Portrait'], ['monsters', 'Picture'], ['tokens', 'Token']];
+    for (const [collection, what] of kinds) {
+      for (const r of Object.values((v[collection] ?? {}) as Record<string, Record<string, unknown>>)) {
+        if (!r || r.deletedAt || !mediaIn([r]).has(name)) continue;
+        const called = typeof r.name === 'string' && r.name ? r.name : typeof r.title === 'string' ? r.title : '';
+        return called ? `${what}: ${called}` : what;
+      }
+    }
+    return 'A file';
   }
 
   /**
@@ -328,7 +413,8 @@ export class TableHost {
   publish(all = false): Promise<void> {
     return this.inLine(async () => {
       if (this.closed || !this.records) return;
-      const views = this.views();
+      const { out: views, media } = this.views();
+      await this.withFiles(views, media);
       const puts: (RecordPut & { key: string; json: string; change?: TableChange })[] = [];
       for (const [audience, now] of views) {
         const sent = this.sent.get(audience) ?? new Map<string, Sent>();
@@ -382,7 +468,18 @@ export class TableHost {
         if (answer.refused.length) await this.readBack();
       }
       await this.sendLive(written);
-    });
+    }).then(() => this.tidy());
+  }
+
+  /** The table's files no view refers to any more: marked, and deleted after a while (files.ts). */
+  private async tidy(now = false) {
+    if (!this.files || this.closed) return;
+    await this.files.tidy(this.manifests as Map<string, Map<string, never>>, this.players(), now).catch(() => {});
+  }
+
+  /** The table's room, as the GM's Online card shows it (null: no files here, or not known yet). */
+  room(): Promise<TableRoom | null> {
+    return this.files ? this.files.room() : Promise.resolve(null);
   }
   private rosterSent = '';
 
@@ -698,6 +795,7 @@ export class TableHost {
     if (this.timer) clearTimeout(this.timer);
     if (this.retry) clearTimeout(this.retry);
     if (this.beating) clearInterval(this.beating);
+    this.files?.close();
     this.channel?.leave();
     this.channel = null;
   }
@@ -705,6 +803,8 @@ export class TableHost {
   /** Takes the campaign offline: its table goes, with everything published, for everyone. */
   async stop(): Promise<void> {
     this.close();
+    // Its files first (the database can't delete them; if this can't either, the suite's nightly function does).
+    await this.files?.deleteAll().catch(() => {});
     await this.deps.server.deleteSpace(this.space);
     this.deps.keep(null);
   }

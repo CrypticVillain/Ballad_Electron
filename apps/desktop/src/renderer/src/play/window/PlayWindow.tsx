@@ -9,7 +9,7 @@ import { DiceTray, DockedDiceTray } from '@/components/tabletop/DiceTray';
 import { useUi } from '@/stores/ui';
 import { Hint } from '@/components/shared/Hint';
 import { SIDEBAR_ROW, SIDEBAR_ROW_ON } from '@/components/shell/Sidebar';
-import { setMediaOwner } from '@/components/shared/Portrait';
+import { setMediaOnline, setMediaOwner } from '@/components/shared/Portrait';
 import { Button } from '@/components/ui/button';
 import { useLive, useRecord, useWorld } from '@/lib/hooks';
 import type { Vault, World } from '@/lib/model';
@@ -78,6 +78,8 @@ export function PlayWindow() {
     const prefs = usePreferences.getState();
     usePreferences.setState({ sections: { ...prefs.sections, [me]: 'play' }, worldIds: { ...prefs.worldIds, [worldKey(me, 'tabletop')]: worldId } });
     setMediaOwner(owner === me ? null : owner);
+    // Online, a player's: its maps and music come from the GM's table, and may take a moment (phase 4).
+    setMediaOnline(online && owner !== me);
     document.title = 'Ballad · Play';
     // The look and the dice follow the main window's settings (they share this storage): a change there shows here.
     const onStorage = (e: StorageEvent) => {
@@ -107,7 +109,7 @@ export function PlayWindow() {
       forget();
       window.removeEventListener('storage', onStorage);
     };
-  }, [owner, worldId]);
+  }, [owner, worldId, online]);
 
   // The dice (Ctrl+D), as in the main window: the tray pops out, or docks beside the board when pinned (a column of
   // the table's, play/window/dock.ts: folded onto the rail, Ctrl+D brings it back).

@@ -13,14 +13,47 @@
  * meanwhile waits, and on reconnecting it goes and they catch up. When the
  * GM's Ballad closes, the player keeps the table and is told. Every window
  * stays behind yours, as every test's do (app.ts).
+ *
+ * Maps and music (phase 4): the GM shows a scene on a Library map (nothing is
+ * uploaded: the player's Ballad has it), then one on a picture of their own
+ * (uploaded once, sealed; the player sees it appear), and starts a track of
+ * their own, which the player's window plays.
  */
 import assert from 'node:assert/strict';
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import type { Page } from 'playwright-core';
 import { FakeTableCloud } from '../src/main/table/cloud/fakeServer';
 import { serveFakeCloud } from '../src/main/table/cloud/wire';
-import { choose, focusedWindows, go, launch, live, newWindow, openWorldMenu, section, type Launched } from './app';
+import { choose, focusedWindows, go, launch, live, newWindow, openWorldMenu, section, userDataDir, type Launched } from './app';
 import { demoGame } from './demo-game';
+
+/** The Library's files that come with Ballad (a map, a track), and files of the GM's own made from them (other bytes: not the Library's). */
+const LIBRARY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/renderer/public/library');
+const OWN = path.join(os.tmpdir(), `ballad-e2e-online-${process.pid}`);
+function ownFiles() {
+  mkdirSync(OWN, { recursive: true });
+  const map = path.join(OWN, 'The Old Mill.png');
+  const track = path.join(OWN, 'Old Mill Theme.mp3');
+  // (A PNG or an MP3 with more after its end is still one: these are the GM's own, not the Library's.)
+  writeFileSync(map, Buffer.concat([readFileSync(path.join(LIBRARY, 'maps/5-room-river.png')), Buffer.from(`the GM's own map ${process.pid}`)]));
+  writeFileSync(track, Buffer.concat([readFileSync(path.join(LIBRARY, 'music/kings-feast.mp3')), Buffer.from(`the GM's own track ${process.pid}`)]));
+  return { map, track };
+}
+/** Every file under a folder whose name is `name`. */
+const findFile = (dir: string, name: string): string[] => {
+  try {
+    return readdirSync(dir).flatMap((f) => {
+      const p = path.join(dir, f);
+      return statSync(p).isDirectory() ? findFile(p, name) : f === name ? [p] : [];
+    });
+  } catch {
+    return [];
+  }
+};
 
 describe('a campaign online: a GM and a player on two computers', () => {
   let served: Awaited<ReturnType<typeof serveFakeCloud>>;
@@ -169,6 +202,80 @@ describe('a campaign online: a GM and a player on two computers', () => {
     await until('the turn moved on', () => road().combat.turn !== turn);
     assert.ok(live<any>(gm.vault().tableLog).some((e) => e.kind === 'system' && e.text === 'Garrick Stone ends their turn.'));
     await end.waitFor({ state: 'detached' });
+  });
+
+  /** The map on the player's board: loaded (a picture, at its size), and whose file it is. */
+  const mapShown = (page: Page, file: string) => page.waitForFunction((f) => [...document.querySelectorAll('[role="application"] img')].some((i) => (i as HTMLImageElement).src.includes(f) && (i as HTMLImageElement).complete && (i as HTMLImageElement).naturalWidth > 100), file, { timeout: 30_000 });
+  const putFiles = () => cloud.calls.filter((c) => c.endsWith(' putFile')).length;
+  /** The GM's New Scene: a map from `tab` (its first, or the one the Open dialog gives), named `name`, then Show Scene. */
+  const newScene = async (name: string, tab: 'Library Map' | 'Your Picture') => {
+    await gmPlay.getByRole('complementary', { name: 'Scenes' }).getByRole('button', { name: 'New Scene' }).first().click();
+    const dialog = gmPlay.getByRole('dialog', { name: 'New Scene' });
+    await dialog.getByRole('tab', { name: tab }).click();
+    if (tab === 'Library Map') await dialog.locator('ul button').first().click();
+    else {
+      await dialog.getByRole('button', { name: 'Choose A Picture…' }).click();
+      await dialog.locator('img').first().waitFor();
+    }
+    await dialog.getByRole('textbox', { name: 'Name' }).fill(name);
+    await dialog.getByRole('button', { name: 'Create Scene' }).click();
+    await dialog.waitFor({ state: 'detached' });
+    await gmPlay.getByRole('button', { name: 'Show Scene' }).click();
+    await gm.saved();
+    await until(`${name} shown`, () => demo().tabletop.live?.sceneId === of('playScenes').find((x) => x.name === name)?.id);
+    return of('playScenes').find((x) => x.name === name);
+  };
+
+  test('a Library map: the GM shows a scene on it, and the player sees it without anything uploaded', async () => {
+    const before = putFiles();
+    const scene = await newScene('The Five Rooms', 'Library Map');
+    await mapShown(playerPlay, scene.image);
+    assert.equal(putFiles(), before, 'nothing uploaded: the player’s Ballad has the Library’s maps');
+  });
+
+  test('the GM\'s own map: uploaded once, sealed, and the player sees it appear', async () => {
+    const own = ownFiles();
+    await gm.app.evaluate(({ dialog }, files) => {
+      dialog.showOpenDialog = async (...args: unknown[]) => {
+        const o = (args.at(-1) ?? {}) as { filters?: { extensions: string[] }[] };
+        return { canceled: false, filePaths: [o.filters?.[0]?.extensions.includes('mp3') ? files.track : files.map] };
+      };
+    }, own);
+    const before = new Set(cloud.files.keys());
+    const scene = await newScene('The Old Mill', 'Your Picture');
+    await mapShown(playerPlay, scene.image);
+    const added = [...cloud.files.keys()].filter((k) => !before.has(k));
+    assert.equal(added.length, 1, 'one file, uploaded once');
+    // Sealed, under a name that says nothing: the server can't read it or tell what it is.
+    assert.ok(added[0]!.split('/')[1] === 'table' && /^[0-9a-f]{32}$/.test(added[0]!.split('/')[2]!), added[0]);
+    const held = Buffer.concat([...cloud.files.values()].map((b) => Buffer.from(b))).toString('latin1');
+    assert.ok(!held.includes('the GM\'s own map') && !held.includes('IHDR'), 'nothing of it readable on the server');
+    // Kept on the player's computer, beside their vault, under the table's folder.
+    const kept = findFile(userDataDir('player'), scene.image);
+    assert.equal(kept.length, 1);
+    assert.match(kept[0]!, /tables[\\/][0-9a-f-]{36}[\\/]maps/);
+    assert.deepEqual(readFileSync(kept[0]!), readFileSync(own.map));
+    assert.equal(await playerPlay.getByRole('status', { name: /Couldn’t Load/ }).count(), 0);
+  });
+
+  test('the GM\'s own track: added, started for the table, and the player\'s window plays it', async () => {
+    const before = cloud.files.size;
+    await gmPlay.getByRole('button', { name: 'Music', exact: true }).first().click();
+    await gmPlay.getByRole('button', { name: 'Add Music To The Library' }).click();
+    await gmPlay.getByRole('button', { name: 'Listen to Old Mill Theme' }).waitFor();
+    const mill = gmPlay.locator('main[data-surface="page"] li').filter({ hasText: 'The Old Mill' }).first();
+    await mill.getByRole('button', { name: 'Add Music' }).click();
+    await gmPlay.getByRole('button', { name: /Old Mill Theme/ }).last().click();
+    await gm.saved();
+    await until('the track on the scene', () => (of('playScenes').find((x) => x.name === 'The Old Mill').music?.tracks ?? []).length > 0);
+    await gmPlay.getByRole('button', { name: /^Start (The|This) Scene/ }).click();
+    await gm.saved();
+    await until('the track playing for the table', () => Boolean(of('playScenes').find((x) => x.name === 'The Old Mill').nowPlaying?.trackId));
+    const file = live<any>(gm.vault().music).find((t) => t.name === 'Old Mill Theme').file as string;
+    // The player's window plays it once their computer has it: from where the table is.
+    await playerPlay.waitForFunction((f) => ((window as any).__balladSounds() as { src: string; paused: boolean; error: number | null }[]).some((s) => s.src.includes(f) && !s.paused && s.error === null), file, { timeout: 45_000 });
+    assert.equal(cloud.files.size, before + 1, 'the track, uploaded once');
+    assert.equal(findFile(userDataDir('player'), file).length, 1, 'kept on the player’s computer');
   });
 
   test('the player\'s computer drops: what they do waits, and on reconnecting it goes, and they catch up', async () => {

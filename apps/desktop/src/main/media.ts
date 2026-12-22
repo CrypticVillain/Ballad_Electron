@@ -5,22 +5,25 @@
  * ballad-media://maps/<file> and ballad-media://music/<file>. Only file names
  * this app made are served, from those folders only. `?owner=<account>`
  * serves another account's instead (a campaign's owner's, to its members in
- * Play: online, the server's files).
+ * Play). Online (docs/shared-table.md, phase 4), the owner is a GM on another
+ * computer: the file is the table's, fetched from the cloud and kept beside
+ * this vault (main/table/online.ts), or the Library's own; asked for before
+ * it's here, the answer waits for it.
  */
 import { BrowserWindow, dialog, net, protocol, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { copyFile, mkdir, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
+import { AUDIO_EXTENSIONS, AUDIO_FILE as AUDIO, IMAGE_FILE as IMAGE, LIBRARY_FILE } from '../shared/table/media';
 import { accountDir } from './accounts';
 import { vaultDir } from './vault';
 
 export const MEDIA_SCHEME = 'ballad-media';
-const IMAGE = /^[a-f0-9-]{36}\.(png|jpe?g|webp|gif|svg)$/i;
-const AUDIO_EXT = ['mp3', 'ogg', 'oga', 'opus', 'wav', 'm4a', 'aac', 'flac', 'webm'];
-const AUDIO = new RegExp(`^[a-f0-9-]{36}\\.(${AUDIO_EXT.join('|')})$`, 'i');
+const AUDIO_EXT: string[] = [...AUDIO_EXTENSIONS];
 const AUDIO_TYPE: Record<string, string> = { mp3: 'audio/mpeg', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', wav: 'audio/wav', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', webm: 'audio/webm' };
 const mapsDir = () => path.join(vaultDir(), 'maps');
 const musicDir = () => path.join(vaultDir(), 'music');
@@ -44,23 +47,30 @@ export function registerMediaScheme() {
   protocol.registerSchemesAsPrivileged([{ scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 }
 
-/** Once ready: serves ballad-media://maps/<file> and ballad-media://music/<file> from the open vault's folders (or ?owner='s). */
+/** A campaign online's file (its GM on another computer: `owner`), as this computer has it: where it is, waiting while it's on its way; null, it can't be had. */
+let onlineFile: ((owner: string, name: string) => Promise<string | null>) | null = null;
+export const setOnlineMedia = (find: typeof onlineFile) => {
+  onlineFile = find;
+};
+
+/** Once ready: serves ballad-media://maps/<file> and ballad-media://music/<file> from the open vault's folders (or ?owner='s; online, the table's). */
 export function handleMedia() {
   protocol.handle(MEDIA_SCHEME, async (request) => {
     const url = new URL(request.url);
     const name = path.basename(decodeURIComponent(url.pathname));
     const owner = url.searchParams.get('owner');
+    const kind = url.host === 'maps' && IMAGE.test(name) ? 'maps' : url.host === 'music' && AUDIO.test(name) ? 'music' : null;
+    if (!kind) return new Response(null, { status: 404 });
     const dir = owner ? accountDir(owner) : vaultDir();
-    if (!dir) return new Response(null, { status: 404 });
-    if (url.host === 'maps' && IMAGE.test(name)) return net.fetch(pathToFileURL(path.join(dir, 'maps', name)).toString());
-    if (url.host === 'music' && AUDIO.test(name)) {
-      try {
-        return await serveRange(path.join(dir, 'music', name), AUDIO_TYPE[path.extname(name).slice(1).toLowerCase()] ?? 'application/octet-stream', request.headers.get('range'));
-      } catch {
-        return new Response(null, { status: 404 });
-      }
+    // Not an account here: a GM online, whose file is the table's (or nobody's).
+    const file = dir ? path.join(dir, kind, name) : owner && onlineFile ? await onlineFile(owner, name).catch(() => null) : null;
+    if (!file) return new Response(null, { status: 404 });
+    if (kind === 'maps') return net.fetch(pathToFileURL(file).toString());
+    try {
+      return await serveRange(file, AUDIO_TYPE[path.extname(name).slice(1).toLowerCase()] ?? 'application/octet-stream', request.headers.get('range'));
+    } catch {
+      return new Response(null, { status: 404 });
     }
-    return new Response(null, { status: 404 });
   });
 }
 
@@ -105,6 +115,34 @@ export async function importLibraryMusic(name: string): Promise<{ file: string }
 
 /** Where the Library's bundled maps are: the built renderer's library/maps (src/renderer/public in development). */
 const bundledMapsDir = () => (process.env.ELECTRON_RENDERER_URL ? path.join(__dirname, '../../src/renderer/public/library/maps') : path.join(__dirname, '../renderer/library/maps'));
+
+/** One of the Library's files that comes with Ballad ('maps/<file>' or 'music/<file>'), where it is on this computer; null: not one. */
+export function libraryFile(lib: string): string | null {
+  if (!LIBRARY_FILE.test(lib)) return null;
+  const [kind, file] = lib.split('/') as [string, string];
+  return path.join(kind === 'maps' ? bundledMapsDir() : bundledMusicDir(), file);
+}
+
+let libraryHashes: Promise<Map<string, string>> | null = null;
+/**
+ * The Library's files that come with Ballad, by a hash of their bytes (sha256, base64url): a picture or a track beside
+ * the vault that is one of them (copied from the Library) is named by what it is at a table online, never uploaded.
+ * Worked out once.
+ */
+export function libraryByHash(): Promise<Map<string, string>> {
+  libraryHashes ??= (async () => {
+    const out = new Map<string, string>();
+    for (const [kind, dir, test] of [['maps', bundledMapsDir(), BUNDLED], ['music', bundledMusicDir(), BUNDLED_MUSIC]] as const) {
+      for (const file of await readdir(dir).catch(() => [] as string[])) {
+        if (!test.test(file)) continue;
+        const bytes = await readFile(path.join(dir, file)).catch(() => null);
+        if (bytes) out.set(createHash('sha256').update(bytes).digest('base64url'), `${kind}/${file}`);
+      }
+    }
+    return out;
+  })();
+  return libraryHashes;
+}
 const BUNDLED = /^[a-z0-9-]+\.(png|jpg)$/;
 /** Dyson Logos's map images, the only place the Library downloads from. */
 const DYSON = /^https:\/\/dysonlogos\.blog\/wp-content\/uploads\/\d{4}\/\d{2}\/[A-Za-z0-9._-]+\.(png|jpe?g)$/i;

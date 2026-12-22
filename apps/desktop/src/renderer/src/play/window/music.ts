@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { musicSrc } from '@/components/shared/Portrait';
+import { isMediaOnline, musicSrc } from '@/components/shared/Portrait';
 import { placeIn } from '@/tabletop/music/layers';
 import type { MusicTrack } from '@/tabletop/music/model';
 import { tableNow } from './clock';
@@ -62,11 +62,28 @@ function playFrom(track: MusicTrack, startedAt: string, loop: boolean, level: nu
   };
   if (el.readyState >= 1) begin();
   else el.addEventListener('loadedmetadata', begin, { once: true });
+  // Online (a player's window), the file comes from the GM's table: asked for, the answer waits until it's here, and
+  // then it starts where the table is now (begin, by the table's clock). One that couldn't be had is asked for again.
+  let again: ReturnType<typeof setTimeout> | null = null;
+  let tries = 0;
+  const onError = () => {
+    if (stopped || !isMediaOnline() || tries >= 30) return;
+    again = setTimeout(() => {
+      if (stopped) return;
+      tries++;
+      el.src = musicSrc(track.file, tries);
+      el.addEventListener('loadedmetadata', begin, { once: true });
+      el.load();
+    }, 5000);
+  };
+  el.addEventListener('error', onError);
   return {
     el,
     stop: () => {
       stopped = true;
       sounding.delete(el);
+      if (again) clearTimeout(again);
+      el.removeEventListener('error', onError);
       el.removeEventListener('loadedmetadata', begin);
       el.pause();
     },

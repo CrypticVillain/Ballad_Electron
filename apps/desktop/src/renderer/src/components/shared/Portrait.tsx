@@ -1,5 +1,6 @@
-import { ImageIcon, ImagePlusIcon, XIcon } from 'lucide-react';
-import { useMemo, type ReactNode } from 'react';
+import { ImageIcon, ImagePlusIcon, RotateCwIcon, XIcon } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import { Hint } from '@/components/shared/Hint';
 import { useLive } from '@/lib/hooks';
@@ -21,8 +22,66 @@ export const setMediaOwner = (owner: string | null) => {
 };
 const ownerQuery = () => (mediaOwner ? `?owner=${encodeURIComponent(mediaOwner)}` : '');
 export const mediaSrc = (image: string) => (image.startsWith('data:') ? image : `ballad-media://maps/${encodeURIComponent(image)}${ownerQuery()}`);
-/** A music track's file (tabletop/music). */
-export const musicSrc = (file: string) => `ballad-media://music/${encodeURIComponent(file)}${ownerQuery()}`;
+/** A music track's file (tabletop/music). `attempt`: asked for again (online, a file that couldn't be had is tried again). */
+export const musicSrc = (file: string, attempt = 0) => `ballad-media://music/${encodeURIComponent(file)}${ownerQuery()}${attempt ? `${mediaOwner ? '&' : '?'}again=${attempt}` : ''}`;
+
+let mediaOnline = false;
+/** Whether this window is a player's at a campaign online (docs/shared-table.md, phase 4): its files may still be on their way. */
+export const setMediaOnline = (online: boolean) => {
+  mediaOnline = online;
+};
+export const isMediaOnline = () => mediaOnline;
+
+/**
+ * A map's or a handout's picture as a window loads it: its address, and whether it's here yet. Online (a player's
+ * window) the file comes from the GM's table: until it's here the picture is loading (the window says so), and if it
+ * can't be had it failed, with a retry (asking again tries again).
+ */
+export function useMediaPicture(image: string | undefined) {
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    setState('loading');
+    setAttempt(0);
+  }, [image]);
+  const src = image ? `${mediaSrc(image)}${attempt && !image.startsWith('data:') ? `${mediaOwner ? '&' : '?'}again=${attempt}` : ''}` : undefined;
+  return {
+    src,
+    key: attempt,
+    state: image ? state : ('ready' as const),
+    onLoad: () => setState('ready'),
+    onError: () => setState('failed'),
+    retry: () => {
+      setState('loading');
+      setAttempt((n) => n + 1);
+    },
+  };
+}
+
+/** Over a map or a handout, online, while its picture isn't here: "Loading Map…", or that it couldn't be had, with Retry. Nothing on one computer. */
+export function MediaNote({ what, picture, className }: { what: string; picture: ReturnType<typeof useMediaPicture>; className?: string }) {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    // (A file that's here shows at once: the note only for one that takes a moment.)
+    const t = setTimeout(() => setLate(true), 250);
+    return () => clearTimeout(t);
+  }, []);
+  if (!mediaOnline || picture.state === 'ready' || (picture.state === 'loading' && !late)) return null;
+  return (
+    <div role="status" aria-label={picture.state === 'loading' ? `Loading ${what}` : `${what} Couldn’t Load`} onPointerDown={(e) => e.stopPropagation()} className={cn('pointer-events-auto absolute top-1/2 left-1/2 z-20 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-full border bg-background/95 px-3.5 py-1.5 text-[12.5px] text-muted-foreground shadow-sm', className)}>
+      {picture.state === 'loading' ? (
+        <>Loading {what}…</>
+      ) : (
+        <>
+          <span>The {what.toLowerCase()} couldn’t be had from the table.</span>
+          <Button size="sm" variant="outline" className="h-6 px-2 text-[12px]" onClick={picture.retry}>
+            <RotateCwIcon /> Retry
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
 
 export function Portrait({ image, name, className, text, icon }: { image?: string; name: string; className?: string; text?: string; icon?: boolean }) {
   return (

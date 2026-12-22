@@ -5,6 +5,39 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import type { OnlineCampaign } from '../../../../shared/table/online';
+import type { TableRoom } from '../../../../shared/table/media';
+
+/** Bytes in words: 820 KB, 12.4 MB, 2 GB. */
+export function sizeText(n: number): string {
+  if (n < 1024 * 1024) return `${Math.max(0, Math.round(n / 1024))} KB`;
+  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(n < 10 * 1024 ** 2 ? 1 : 0)} MB`;
+  return `${(n / 1024 ** 3).toFixed(n < 10 * 1024 ** 3 ? 1 : 0).replace(/\.0$/, '')} GB`;
+}
+
+/**
+ * The table's room for maps and music (phase 4): what its files come to of its limit, and all your tables' of theirs;
+ * the biggest; what didn't fit (it isn't shared: the players see a placeholder). The Library's maps and music take
+ * none: every copy of Ballad has them.
+ */
+function Room({ room }: { room: TableRoom }) {
+  const full = room.used >= room.most || room.gmUsed >= room.gmMost;
+  return (
+    <div aria-label="Room For Maps And Music" className="flex flex-col gap-1 text-[12px] text-muted-foreground">
+      <span>
+        <span className="font-medium text-foreground">Maps And Music:</span> {sizeText(room.used)} of {sizeText(room.most)} for this table · {sizeText(room.gmUsed)} of {sizeText(room.gmMost)} for all your tables
+      </span>
+      <div className="h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
+        <div className={cn('h-full rounded-full', full ? 'bg-destructive' : 'bg-primary')} style={{ width: `${Math.min(100, (room.used / Math.max(1, room.most)) * 100)}%` }} />
+      </div>
+      {room.biggest.length > 0 && <span>Biggest: {room.biggest.map((b) => `${b.name} (${sizeText(b.size)})`).join(', ')}</span>}
+      {room.refused.length > 0 && (
+        <span role="alert" className="text-destructive">
+          Not shared, no room: {room.refused.join(', ')}. Your players see a placeholder; hide or take off what you no longer show (it’s deleted after a week), or take the table offline and put it online again.
+        </span>
+      )}
+    </div>
+  );
+}
 
 /**
  * A campaign of yours online (docs/shared-table.md, phase 2), in Players: put
@@ -97,6 +130,7 @@ export function OnlineField({ worldId }: { worldId: string }) {
               <Link2Icon /> Make An Invite Link
             </Button>
           )}
+          {state.room && <Room room={state.room} />}
           <p className="text-[12px] text-muted-foreground">Players who open the link wait until your Ballad lets them in (it does, while it’s running). Online they play as at your table: your Ballad judges every move by your Table Settings, and they see only what a player may.</p>
           <Button type="button" size="sm" variant="ghost" className="self-start text-muted-foreground" disabled={busy} onClick={() => void run(() => window.api.table.online.stop(worldId), () => setLink(null))}>
             <WifiOffIcon /> Take Offline

@@ -18,7 +18,10 @@ import { httpTableServer, serveFakeCloud } from './wire';
 import { AWAY_AFTER, peekInvite, TableGuest } from './guest';
 import { TableHost } from './host';
 import { openRoster, replaces, sealRoster } from './roster';
-import { linkKeys, openKeys, openLiveFrame, openPlayerKey, openSigned, sealCard, type LiveFrame } from './sealing';
+import { linkKeys, openFile, openKeys, openLiveFrame, openPlayerKey, openSigned, sealCard, type LiveFrame } from './sealing';
+import { memoryStore } from './fakeTable';
+import { fromBase64 } from '../../../shared/cloud/seal';
+import type { Manifest } from '../../../shared/table/media';
 
 const GM = { id: 'gwen-local', name: 'Gwen', email: '' };
 const SAM = { id: 'sam-local', name: 'Sam', email: '' };
@@ -184,13 +187,25 @@ test('sealing: the server holds only sealed bytes, and a record the GM didn\'t s
   }
 });
 
-test('nothing hidden is ever sent to a player: not a hidden token, a GM-only roll, a whisper to someone else, or a creature\'s armor class, sealed or not', async () => {
-  const t = await online();
+/** The GM's files (phase 4): the shown scene's map, and pictures of what's hidden (a scene, a token, a handout) and of a whisper to Ali. */
+const PICTURES = { shown: '0a0a0a0a-0000-4000-8000-000000000001.png', hiddenScene: '0a0a0a0a-0000-4000-8000-000000000002.png', hiddenToken: '0a0a0a0a-0000-4000-8000-000000000003.png', hiddenHandout: '0a0a0a0a-0000-4000-8000-000000000004.png', toAli: '0a0a0a0a-0000-4000-8000-000000000005.png' };
+const picture = (n: number) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new TextEncoder().encode(`picture ${n} `.repeat(50))]);
+
+test('nothing hidden is ever sent to a player: not a hidden token, a GM-only roll, a whisper to someone else, a creature\'s armor class, or a hidden thing\'s picture, sealed or not', async () => {
+  const v = vault();
+  const set = (collection: string, id: string, image: string) => ((v[collection] as Record<string, Record<string, unknown>>)[id]!.image = image);
+  set('playScenes', 's1', PICTURES.shown);
+  set('playScenes', 's2', PICTURES.hiddenScene);
+  set('tokens', 'goblin', PICTURES.hiddenToken);
+  set('handouts', 'h2', PICTURES.hiddenHandout);
+  set('tableLog', 'toAli', PICTURES.toAli);
+  const gmFiles = new Map(Object.values(PICTURES).map((n, i) => [n, picture(i)]));
+  const t = await online({ gmVault: v, media: { gm: gmFiles, player: new Map() } });
   try {
     // Ali joins too: what's theirs alone is published for them, sealed with their own key.
     const ali = (await makeAccount(ALI_USER)).account;
     const link = await t.host.invite('x');
-    const aliGuest = await TableGuest.join({ server: t.cloud.as(ALI_USER), account: ali, name: 'Ali', local: 'ali-local', keep: () => {}, show: () => {} }, link);
+    const aliGuest = await TableGuest.join({ server: t.cloud.as(ALI_USER), account: ali, name: 'Ali', local: 'ali-local', keep: () => {}, show: () => {}, store: memoryStore(new Map()) }, link);
     await t.host.upkeep();
     await aliGuest.check();
     // The GM plays on: a whisper to Ali, a GM-only roll, the hidden goblin moves.
@@ -240,6 +255,24 @@ test('nothing hidden is ever sent to a player: not a hidden token, a GM-only rol
     // No armor class: not the wolf's, the goblin's, or the one on the GM's card; hit or miss instead.
     assert.ok(text.includes('"hits":["hit"]'), 'Sam sees hit or miss');
     for (const ac of ['"ac":14', '"ac":17']) assert.ok(!text.includes(ac), `${ac} never reaches Sam`);
+    // Files: what's hidden is never uploaded at all; Ali's whisper's picture is, for Ali alone. Sam can't read it at
+    // the table, and with every key Sam has, nothing of Sam's reach opens to a hidden thing's picture or Ali's.
+    await t.settle();
+    assert.equal(t.cloud.files.size, 2, 'the shown map, and Ali’s picture: nothing hidden');
+    assert.ok([...t.cloud.files.keys()].some((k) => k.includes(`/${ALI_USER}/`)));
+    const fileKeys = (opened as { changes?: { collection: string; record: Manifest | null }[] }[]).flatMap((m) => m?.changes ?? []).filter((c) => c.collection === 'media' && c.record?.k).map((c) => fromBase64(c.record!.k!)!);
+    assert.ok(fileKeys.length >= 1, 'Sam has the shown map’s key');
+    const secretBytes = [PICTURES.hiddenScene, PICTURES.hiddenToken, PICTURES.hiddenHandout, PICTURES.toAli].map((n) => Buffer.from(gmFiles.get(n)!).toString('hex'));
+    for (const f of reach.files) {
+      assert.notEqual(f.audience, ALI_USER, 'Ali’s file is out of Sam’s reach');
+      for (const k of fileKeys) {
+        const plain = await openFile(k, f.sealed, f.space, f.name);
+        if (plain) assert.ok(!secretBytes.includes(Buffer.from(plain).toString('hex')));
+      }
+    }
+    const alisFile = [...t.cloud.files.keys()].find((k) => k.includes(`/${ALI_USER}/`))!.split('/')[2]!;
+    await assert.rejects(t.cloud.as(SAM_USER).getFile(t.host.space, { audience: ALI_USER, name: alisFile }), /Not yours/);
+    for (const hidden of [PICTURES.hiddenScene, PICTURES.hiddenToken, PICTURES.hiddenHandout, PICTURES.toAli]) assert.ok(!text.includes(hidden), `nothing is said to Sam of ${hidden}`);
     aliGuest.close();
   } finally {
     t.close();

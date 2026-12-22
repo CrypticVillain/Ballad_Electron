@@ -30,6 +30,11 @@
  * from the published records). Every few seconds it says it's at the table
  * (presence, signed), and hears who else is; and it measures the server's
  * clock, for the music.
+ *
+ * Maps and music (phase 4): what the GM's computer says of each file the
+ * view refers to (a manifest, one of the records) is never shown to Play's
+ * window; the file itself is fetched, checked and kept beside this account's
+ * vault (files.ts GuestFiles), and Play's window waits for it (`file`).
  */
 import { randomUUID } from 'node:crypto';
 import type { TableChange } from '../../../shared/ipc';
@@ -43,6 +48,7 @@ import { AWAY_AFTER, FRAME_MOST, FRESH, IN_WINDOW, isLiveFrame, PRESENCE_EVERY, 
 import { openRoster, replaces, type Roster } from './roster';
 import { linkKeys, openCard, openKeys, openLiveFrame, openPlayerKey, openSigned, sealLiveFrame, type Card } from './sealing';
 import { CloudError, measureClock, type TableChannel, type TableServer } from './server';
+import { FILE_WAIT, GuestFiles, type FileStore, type FileWhere } from './files';
 
 export { AWAY_AFTER } from './live';
 
@@ -86,6 +92,8 @@ export type GuestDeps = {
   note?(text: string): void;
   /** Whether Play's window is open on this campaign (the player's watching it). */
   watching?(): boolean;
+  /** Where this computer keeps the table's files (phase 4). Without it, none are fetched. */
+  store?: FileStore;
   now?(): number;
 };
 
@@ -138,6 +146,9 @@ export class TableGuest {
   /** Who else is at the table: when each player's computer last said so (this computer's clock), and whether they're watching. */
   private readonly presence = new Map<string, { at: number; watching: boolean }>();
   private presenceBeat: ReturnType<typeof setInterval> | null = null;
+  /** The table's files on this computer (phase 4), if it keeps them. */
+  readonly files: GuestFiles | null;
+  private filesChanged = true;
 
   constructor(
     private readonly deps: GuestDeps,
@@ -146,6 +157,7 @@ export class TableGuest {
     state.stream ??= randomUUID();
     state.q ??= 0;
     state.outbox ??= [];
+    this.files = deps.store ? new GuestFiles({ server: deps.server, space: () => this.space, store: deps.store, told: deps.told }) : null;
   }
 
   get space() {
@@ -182,6 +194,7 @@ export class TableGuest {
 
   /** Looks for whether you're let in (waiting, every few seconds), then catches up and listens; and says you're here. */
   async connect(): Promise<void> {
+    this.syncFiles();
     await this.check();
     this.poll = setInterval(() => {
       void this.check().catch(() => {});
@@ -230,6 +243,7 @@ export class TableGuest {
       this.deps.told?.();
       this.sayHere();
       void this.flush(true);
+      this.files?.again();
     }
   }
 
@@ -302,6 +316,7 @@ export class TableGuest {
       for (const row of later) await this.take(row.audience, row.id, row.version, row.sealed, row.epoch, shown);
       this.state.cursor = page.cursor;
       this.keep();
+      this.syncFiles();
       if (shown.length) this.deps.show(renamed(shown, this.deps.account.userId, this.deps.local));
       if (!page.records.length) break;
     }
@@ -341,7 +356,28 @@ export class TableGuest {
     const at = `${audience}/${rid}`;
     if ((this.state.records[at]?.version ?? 0) >= version) return;
     this.state.records[at] = { version, change };
-    shown.push(this.effective(change.collection, change.id));
+    // (What's said of a file is for this computer, not Play's window.)
+    if (change.collection === 'media') this.filesChanged = true;
+    else shown.push(this.effective(change.collection, change.id));
+  }
+
+  /** The manifests this computer has (a player's own over the table's), to the files it keeps: what's missing is fetched. */
+  private syncFiles() {
+    if (!this.files || !this.filesChanged) return;
+    this.filesChanged = false;
+    const manifests = new Map<string, { audience: string; m: unknown }>();
+    for (const [at, r] of Object.entries(this.state.records)) {
+      if (r.change?.collection !== 'media' || !r.change.record) continue;
+      const audience = at.slice(0, at.indexOf('/'));
+      if (audience === 'table' && manifests.get(r.change.id)?.audience !== undefined) continue;
+      manifests.set(r.change.id, { audience, m: r.change.record });
+    }
+    this.files.sync(manifests);
+  }
+
+  /** Where one of the table's files is, for Play's window: waiting (up to `wait` ms) while it's on its way. */
+  file(name: string, wait = FILE_WAIT): Promise<FileWhere> {
+    return this.files ? this.files.where(name, wait) : Promise.resolve({ where: 'none', why: 'gone' });
   }
 
   /** A record as this player sees it: their own audience's, or else the table's. */
@@ -483,6 +519,7 @@ export class TableGuest {
     const m = data.m;
     m.changes.forEach((c, i) => this.apply(audience, ver[i][0] as string, ver[i][1] as number, c, shown));
     this.keep();
+    this.syncFiles();
     if (shown.length) this.deps.show(renamed(shown, this.deps.account.userId, this.deps.local));
   }
 
@@ -614,7 +651,7 @@ export class TableGuest {
     let version = 1;
     const own = new Map<string, TableChange>();
     for (const [at, r] of Object.entries(this.state.records)) {
-      if (!r.change) continue;
+      if (!r.change || r.change.collection === 'media') continue;
       if (at.startsWith('table/')) {
         if (r.change.collection === 'meta') version = (r.change.record as { version?: number } | null)?.version ?? version;
         else if (r.change.record) (out[r.change.collection] ??= {})[r.change.id] = r.change.record;
@@ -641,6 +678,8 @@ export class TableGuest {
     this.state.state = 'out';
     this.close();
     await this.deps.server.removeMember(this.space, this.deps.account.userId).catch(() => false);
+    // (Its files go too: they were the table's.)
+    await this.deps.store?.clear().catch(() => {});
     this.deps.keep(null);
   }
 
@@ -649,6 +688,7 @@ export class TableGuest {
     if (this.poll) clearInterval(this.poll);
     if (this.presenceBeat) clearInterval(this.presenceBeat);
     for (const gap of this.gaps.values()) clearTimeout(gap);
+    this.files?.close();
     this.channel?.leave();
     this.channel = null;
   }

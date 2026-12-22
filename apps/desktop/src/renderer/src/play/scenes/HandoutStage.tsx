@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { penInUse } from '@/components/ink/engine';
 import { HandwriteButton, NoteFace, NoteInkTools, useNoteInk } from '@/components/ink/NoteSheet';
 import { Hint } from '@/components/shared/Hint';
-import { mediaSrc } from '@/components/shared/Portrait';
+import { MediaNote, useMediaPicture } from '@/components/shared/Portrait';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { usePreferences } from '@/stores/preferences';
@@ -40,6 +40,7 @@ export function HandoutStage({ handout, access, shown, onBack }: { handout: Hand
   const writer = useNoteInk({ strokes: handout.ink ?? [], save: (ink) => updateHandout(handout.id, { ink }), writing, editable: gm, onDone: () => setWriting(false) });
   const finger = usePreferences((s) => s.inkFinger);
   const area = useRef<HTMLDivElement>(null);
+  const picture = useMediaPicture(handout.image || undefined);
   const box = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState({ w: 0, h: 0 });
@@ -134,10 +135,11 @@ export function HandoutStage({ handout, access, shown, onBack }: { handout: Hand
       <div ref={area} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[repeating-conic-gradient(var(--muted)_0%_25%,transparent_0%_50%)] [background-size:24px_24px]">
         <div ref={box} className={cn('relative shrink-0 overflow-hidden rounded-md shadow-[0_0_0_1px_rgb(0_0_0/0.15),0_12px_40px_rgb(0_0_0/0.3)]', !handout.image && 'bg-card')} style={{ width: fit.w, height: fit.h }}>
           {handout.image ? (
-            <img src={mediaSrc(handout.image)} alt={handout.name} draggable={false} className="pointer-events-none size-full select-none" />
+            <img key={picture.key} src={picture.src} alt={handout.name} draggable={false} onLoad={picture.onLoad} onError={picture.onError} className="pointer-events-none size-full select-none" />
           ) : (
             <NoteFace ink={writer} text={handout.text} height={handout.height} writing={writing} onText={gm && !marking ? (text) => updateHandout(handout.id, { text }) : undefined} />
           )}
+          {handout.image && <MediaNote what="Picture" picture={picture} />}
           {fit.w > 0 && <MarkSheet onId={handout.id} access={access} width={fit.w} height={fit.h} e={ink} px={units()} />}
           {marking && <div ref={overlay} tabIndex={-1} aria-label="Marking up the handout" className="absolute inset-0 cursor-crosshair outline-none" style={{ touchAction: finger && !penInUse() ? 'none' : 'pan-x pan-y' }} />}
         </div>

@@ -17,6 +17,9 @@
  *                  the GM's computer, which made the link, can read it and lets them in (host.ts)
  *   records        each sealed with its audience's key (the table's, or one player's own) and signed by the GM
  *   live           the same, as live messages: signed by the GM with a count that only goes up, and when it was sent
+ *   files          a map, a picture or a track (phase 4): sealed with a key of its own (worked out from the GM's account
+ *                  key, the table, its audience and a hash of its bytes), which goes to the players only in its
+ *                  manifest, a record sealed for its audience; named at the table by a keyed hash, so it says nothing
  */
 import { keyPrint, openFromOwner, openPage, openRecord, randomBytes, sealFromOwner, sealPage, sealRecord, signAs, signedBy, toBase64, fromBase64, KEY_BYTES, SIGNATURE_BYTES, sealLive, openLive, type Account, type Bytes, type SpaceKeys, type RecordPlace } from '../../../shared/cloud/seal';
 import type { KeyRow } from './server';
@@ -148,3 +151,24 @@ export async function openLiveFrame(frame: LiveFrame, keys: SpaceKeys, space: st
     return undefined;
   }
 }
+
+// ── Files (phase 4: maps and music) ──────────────────────────────────────
+
+/**
+ * A file at the table: its name there and its own key, both worked out on the GM's computer from the GM's account key
+ * (which only the GM's computers have), the table, who it's for, and a hash of its bytes. So the same picture is one
+ * file however often it's shown (and the server learns neither its name nor what's in it); one for a player alone is
+ * a file of its own, whose key goes only in their own records. Its key travels in its manifest, sealed with the
+ * table's key (or the player's own), so the table's new key (somebody taken out) doesn't mean sending every map again.
+ */
+async function fileMac(gm: Account, label: string, space: string, audience: string, hash: string): Promise<Bytes> {
+  const key = await crypto.subtle.importKey('raw', gm.accountKey, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', key, utf8.encode(`ballad-table-file\u0000${label}\u0000${space}\u0000${audience}\u0000${hash}`)));
+}
+export const fileName = async (gm: Account, space: string, audience: string, hash: string): Promise<string> => [...(await fileMac(gm, 'name', space, audience, hash)).subarray(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('');
+export const fileKey = (gm: Account, space: string, audience: string, hash: string): Promise<Bytes> => fileMac(gm, 'key', space, audience, hash);
+
+/** A file's bytes sealed with its key (AES-GCM, bound to the table and the file's name, as a record is). */
+const filePlace = (space: string, name: string) => ({ space, id: `file/${name}`, epoch: 1 });
+export const sealFile = (key: Bytes, bytes: Uint8Array, space: string, name: string): Promise<Bytes> => sealRecord(bytes, new Map([[1, key]]), filePlace(space, name));
+export const openFile = (key: Bytes, sealed: Uint8Array, space: string, name: string): Promise<Bytes | null> => openRecord(sealed, new Map([[1, key]]), filePlace(space, name));

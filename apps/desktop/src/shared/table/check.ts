@@ -12,10 +12,11 @@
  * the pattern.
  */
 import type { TableChange } from '../ipc';
+import { manifestHolds, mediaKind } from './media';
 import { isTableMessage, type RecordsView } from './protocol';
 
-/** The collections a campaign online shows (main/table/referee.ts onlineView), and the GM's vault version. */
-export const ONLINE_COLLECTIONS = new Set(['worlds', 'playScenes', 'tokens', 'handouts', 'marks', 'templates', 'tableLog', 'gameLog', 'pcs', 'macros', 'music', 'monsters', 'entries', 'meta']);
+/** The collections a campaign online shows (main/table/referee.ts onlineView), the GM's vault version, and what's said of its files (media: phase 4, never shown to Play's window). */
+export const ONLINE_COLLECTIONS = new Set(['worlds', 'playScenes', 'tokens', 'handouts', 'marks', 'templates', 'tableLog', 'gameLog', 'pcs', 'macros', 'music', 'monsters', 'entries', 'meta', 'media']);
 
 const DEEPEST = 60;
 const RECORD_MOST = 1_500_000;
@@ -54,11 +55,12 @@ const SHAPES: Record<string, (r: Record<string, unknown>, worldId: string) => bo
   monsters: (r) => picture(r.image),
   entries: (r) => picture(r.image),
   meta: (r) => Number.isSafeInteger(r.version),
+  media: (r) => manifestHolds(r, String(r.id)),
 };
 
 /** One change from the GM's computer, as a campaign online (`worldId`) may have it: a known collection, an id that's an id, and a record shaped as Play counts on (or null: gone). */
 export function changeHolds(c: unknown, worldId: string): c is TableChange {
-  if (!isObj(c) || typeof c.collection !== 'string' || !ONLINE_COLLECTIONS.has(c.collection) || typeof c.id !== 'string' || !ID.test(c.id)) return false;
+  if (!isObj(c) || typeof c.collection !== 'string' || !ONLINE_COLLECTIONS.has(c.collection) || typeof c.id !== 'string' || !(c.collection === 'media' ? mediaKind(c.id) : ID.test(c.id))) return false;
   if (c.record === null) return true;
   if (!isObj(c.record) || (c.collection !== 'meta' && c.record.id !== c.id) || !walkable(c.record)) return false;
   if (JSON.stringify(c.record).length > RECORD_MOST) return false;

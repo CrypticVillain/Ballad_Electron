@@ -51,3 +51,13 @@ test('a sound played joins those still sounding; those over are let go', () => {
   for (let i = 0; i < 12; i++) sounds = withSound(sounds, { trackId: 'rain', volume: 1 }, tracks, `x${i}`, at(41));
   assert.equal(sounds.length, 8, 'no more than eight at once');
 });
+
+test('a track whose file comes late (online: still on its way from the GM\'s table) starts where the table is when it comes, not from the top', () => {
+  const start = '2026-12-22T20:00:00.000Z';
+  const at = (s: number) => Date.parse(start) + s * 1000;
+  // Started for the table at 0; this window has the file 42 s later.
+  assert.equal(placeIn(start, 180, true, at(42)), 42);
+  // A minute and a half later still: further on, as everyone else is.
+  assert.equal(placeIn(start, 180, true, at(132)), 132);
+  assert.equal(placeIn(start, 30, false, at(42)), null, 'played once, and over by then: it doesn’t start');
+});

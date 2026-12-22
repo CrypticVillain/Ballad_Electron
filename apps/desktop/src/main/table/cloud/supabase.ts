@@ -10,7 +10,17 @@ import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { fromBase64, fromBytea, toBase64, toBytea, type Bytes } from '../../../shared/cloud/seal';
 import { failure } from '../../cloud/failure';
 import { LIVE_EVENTS } from './live';
-import { CloudError, type MemberRow, type RecordRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
+import { CloudError, type FileAt, type FileRoom, type MemberRow, type RecordRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
+
+/** Storage's bucket for the table's sealed files (0038), and where one is in it. */
+const BUCKET = 'ballad';
+const pathOf = (space: string, at: FileAt) => `${space}/${at.audience}/${at.name}`;
+/** What Storage's answer says went wrong: its status (a number, or a string of one), else nothing. */
+const statusOf = (e: unknown): number => {
+  const x = e as { statusCode?: unknown; status?: unknown; originalError?: { status?: unknown } } | null;
+  const v = x?.statusCode ?? x?.status ?? x?.originalError?.status;
+  return typeof v === 'number' ? v : typeof v === 'string' && /^\d{3}$/.test(v) ? Number(v) : 0;
+};
 
 type Row = Record<string, unknown>;
 const wrong = () => new CloudError('other', 'The cloud’s answer wasn’t what it should be.');
@@ -59,7 +69,7 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
     if (error) throw failure(error);
     return rows(data);
   };
-  return {
+  const server: TableServer = {
     me,
     spaces: async () => {
       const mine = await select('members', 'space_id, role, admitted', (q) => q.eq('user_id', me));
@@ -112,6 +122,42 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
       });
       return { records, cursor: o.cursor ?? cursor ?? null };
     },
+    putFile: async (space, at, sealed) => {
+      const { error } = await client.storage.from(BUCKET).upload(pathOf(space, at), new Blob([sealed]), { upsert: false, contentType: 'application/octet-stream' });
+      if (!error) return 'ok';
+      const status = statusOf(error);
+      if (status === 409 || /already exists/i.test(error.message)) return 'exists';
+      // (Storage's rules refused it: the room's 0038's, so it's asked whether that's why.)
+      if (status === 403 || status === 400 || /row-level security/i.test(error.message)) {
+        const room = await server.room(space).catch(() => null);
+        if (room && (room.used + sealed.length > room.most || room.gmUsed + sealed.length > room.gmMost)) return 'full';
+      }
+      throw failure(error);
+    },
+    getFile: async (space, at) => {
+      const { data, error } = await client.storage.from(BUCKET).download(pathOf(space, at));
+      if (error) {
+        const status = statusOf(error);
+        if (status === 404 || status === 400 || /not found/i.test(error.message)) return null;
+        throw failure(error);
+      }
+      return new Uint8Array(await data.arrayBuffer());
+    },
+    deleteFiles: async (space, list) => {
+      for (let i = 0; i < list.length; i += 100) {
+        const { error } = await client.storage.from(BUCKET).remove(list.slice(i, i + 100).map((at) => pathOf(space, at)));
+        if (error) throw failure(error);
+      }
+    },
+    files: async (space) =>
+      rows(await call('table_files', { p_space: space })).map((r) => {
+        if (typeof r.name !== 'string' || !/^[0-9a-f]{32}$/.test(r.name) || typeof r.audience !== 'string') throw wrong();
+        return { audience: r.audience, name: r.name, size: whole(r.size) };
+      }),
+    room: async (space): Promise<FileRoom> => {
+      const o = obj(await call('file_room', { p_space: space }));
+      return { used: whole(o.used), most: whole(o.most), gmUsed: whole(o.owner_used), gmMost: whole(o.owner_most) };
+    },
     time: async () => {
       const at = await call('server_time', {});
       const ms = typeof at === 'string' ? Date.parse(at) : NaN;
@@ -140,4 +186,5 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
       return out;
     },
   };
+  return server;
 }

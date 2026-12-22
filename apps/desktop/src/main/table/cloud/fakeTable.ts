@@ -17,6 +17,18 @@ import { TableGuest, type GuestState } from './guest';
 import { TableHost, type HostState } from './host';
 import type { TableChange } from '../../../shared/ipc';
 import { CloudTransport } from './transport';
+import type { FileStore } from './files';
+
+/** Files on the computers (phase 4): the GM's own (by name), the Library's (by a hash of their bytes), and what a player's keeps (by "<kind>/<name>"). */
+export type TableMedia = { gm: Map<string, Uint8Array>; library?: Map<string, string>; player: Map<string, Uint8Array>; /** (How the GM's computer reads one, if not at once from `gm`.) */ read?: (name: string) => Promise<Uint8Array | undefined> };
+
+/** A player's computer's files, in memory. */
+export const memoryStore = (files: Map<string, Uint8Array>, library: (lib: string) => boolean = () => true): FileStore => ({
+  has: async (kind, name) => files.has(`${kind}/${name}`),
+  write: async (kind, name, bytes) => void files.set(`${kind}/${name}`, new Uint8Array(bytes)),
+  clear: async () => files.clear(),
+  library: async (lib) => library(lib),
+});
 
 const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 
@@ -42,7 +54,7 @@ export type CloudTable = {
  * A GM (`gmUser` online; `gmLocal` on their computer) with a campaign (`worldId`) online, and a player (`playerUser`
  * online, `playerLocal` on theirs) who joined it with an invite link and was let in.
  */
-export async function cloudTable(o: { gm: TableAccount; player: TableAccount; gmVault: VaultFile; playerVault: VaultFile; worldId: string; gmUser?: string; playerUser?: string; admit?: boolean }): Promise<CloudTable> {
+export async function cloudTable(o: { gm: TableAccount; player: TableAccount; gmVault: VaultFile; playerVault: VaultFile; worldId: string; gmUser?: string; playerUser?: string; admit?: boolean; media?: TableMedia; now?: () => number }): Promise<CloudTable> {
   const cloud = new FakeTableCloud();
   const gmUser = o.gmUser ?? o.gm.id;
   const playerUser = o.playerUser ?? o.player.id;
@@ -61,6 +73,8 @@ export async function cloudTable(o: { gm: TableAccount; player: TableAccount; gm
     show: (changes: TableChange[]) => void (gm.playing?.ownerId === o.gm.id && gm.window.push(copy(changes))),
     watching: () => gm.playing?.worldId === o.worldId,
     keep: (s: HostState | null) => (kept.host = s && copy(s)),
+    ...(o.media ? { media: { read: async (_kind: string, name: string) => (o.media!.read ? await o.media!.read(name) : o.media!.gm.get(name)) ?? null, library: async () => o.media!.library ?? new Map<string, string>() } } : {}),
+    ...(o.now ? { now: o.now } : {}),
   };
   let host = await TableHost.start(hostDeps, o.worldId);
   let hostOn = true;
@@ -79,6 +93,7 @@ export async function cloudTable(o: { gm: TableAccount; player: TableAccount; gm
         player.side.mirror(gmUser, changes);
       },
       watching: () => player.playing?.ownerId === gmUser,
+      ...(o.media ? { store: memoryStore(o.media.player) } : {}),
     },
     link,
   );
@@ -88,6 +103,7 @@ export async function cloudTable(o: { gm: TableAccount; player: TableAccount; gm
       if (hostOn) await host.settle();
       await guest.pull().catch(() => {});
       await guest.settle();
+      await guest.files?.settle();
     }
   };
   if (o.admit !== false) {

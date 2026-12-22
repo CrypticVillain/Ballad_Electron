@@ -12,16 +12,27 @@
  * Play window (table.ts showMine). Who's at the table, whether this computer
  * reaches it, and the server's clock are what Play's window asks for (`here`).
  *
+ * Maps and music (phase 4): the GM's TableHost reads the GM's own files
+ * (beside their vault) and the Library's hashes (media.ts); a player's
+ * TableGuest keeps the table's files beside the player's vault, under
+ * tables/<space>/, and Play's window loads them through ballad-media://
+ * (media.ts asks `fileFor`). The one-computer table uses none of it.
+ *
  * The end-to-end tests have no cloud: a copy of Ballad that isn't a release
  * build, started with BALLAD_TABLE_SERVER, talks to the test's own server in
  * memory (table/cloud/wire.ts) instead, as a made-up account of its own.
  */
 import { app, BrowserWindow } from 'electron';
 import { randomUUID } from 'node:crypto';
+import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { makeAccount, type Account } from '../../shared/cloud/seal';
 import { IPC, type OnlineAnswer } from '../../shared/ipc';
 import type { JoinedCampaign, OnlineCampaign, OnlineHere } from '../../shared/table/online';
-import { activeAccountId, getRegistry } from '../accounts';
+import { activeAccountId, accountDir, getRegistry } from '../accounts';
+import { libraryByHash, libraryFile, setOnlineMedia } from '../media';
+import { mediaKind, type MediaKind } from '../../shared/table/media';
+import type { FileStore } from './cloud/files';
 import { onAccount, readyAccount } from '../cloud/account';
 import { CloudError } from '../cloud/failure';
 import { Secret } from '../cloud/project';
@@ -71,8 +82,57 @@ const tell = () => {
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(IPC.tableOnlineChanged);
 };
 
+/** One of the open account's own files (a picture or a track beside its vault). */
+const ownFile = (local: string) => async (kind: MediaKind, name: string) => {
+  const dir = accountDir(local);
+  if (!dir || mediaKind(name) !== kind) return null;
+  return readFile(path.join(dir, kind, name)).then(
+    (b) => new Uint8Array(b),
+    () => null,
+  );
+};
+
+/** Where a player's computer keeps one table's files: beside the open account's vault, tables/<space>/maps and music. */
+function tableStore(local: string, space: () => string): FileStore {
+  const dir = () => path.join(accountDir(local) ?? '', 'tables', space().replace(/[^0-9a-f-]/g, ''));
+  const file = (kind: MediaKind, name: string) => (mediaKind(name) === kind ? path.join(dir(), kind, name) : null);
+  return {
+    has: async (kind, name) => {
+      const f = file(kind, name);
+      return Boolean(f) && (await access(f!).then(() => true, () => false));
+    },
+    write: async (kind, name, bytes) => {
+      const f = file(kind, name);
+      if (!f || !accountDir(local)) return;
+      await mkdir(path.dirname(f), { recursive: true });
+      await writeFile(`${f}.part`, bytes);
+      await rm(f, { force: true });
+      await writeFile(f, bytes);
+      await rm(`${f}.part`, { force: true });
+    },
+    clear: async () => {
+      if (accountDir(local)) await rm(dir(), { recursive: true, force: true });
+    },
+    library: async (lib) => {
+      const f = libraryFile(lib);
+      return Boolean(f) && (await access(f!).then(() => true, () => false));
+    },
+  };
+}
+
+/** A file of a campaign online's (its GM `owner` on another computer), for Play's window: where it is here, once it is; null, it can't be had. */
+async function fileFor(owner: string, name: string): Promise<string | null> {
+  const g = [...guests.values()].find((x) => x.gm.user === owner && x.state.state === 'in');
+  if (!g || !context) return null;
+  const where = await g.file(name);
+  if (where.where === 'library') return libraryFile(where.lib);
+  if (where.where === 'table') return path.join(accountDir(context.local) ?? '', 'tables', g.space, where.kind, where.name);
+  return null;
+}
+
 function hostDeps(c: Context, worldId: string) {
   return {
+    media: { read: ownFile(c.local), library: libraryByHash },
     server: c.server,
     account: c.account,
     name: c.name,
@@ -89,6 +149,7 @@ function hostDeps(c: Context, worldId: string) {
 let keptGuests: Record<string, GuestState> = {};
 function guestDeps(c: Context, space: () => string, worldId: () => string, gm: () => string) {
   return {
+    store: tableStore(c.local, space),
     server: c.server,
     account: c.account,
     name: c.name,
@@ -177,6 +238,7 @@ export function startOnline(): void {
       tell();
     },
   });
+  setOnlineMedia(fileFor);
   onAccount(() => void restartOnline());
   void restartOnline();
   app.on('before-quit', () => stopAll());
@@ -205,7 +267,14 @@ const needed = (): Context => {
 function campaignState(worldId: string): OnlineCampaign {
   if (!context) return { available: false, why: TEST_SERVER ? 'Starting…' : 'Sign in to your Monospace account in Account Settings to put a campaign online.', online: false, people: [], invites: 0 };
   if (!host || host.worldId !== worldId) return { available: true, why: host ? 'Another of your campaigns is online: one at a time.' : null, online: false, people: [], invites: 0 };
-  return { available: true, why: null, online: true, ...host.status() };
+  return { available: true, why: null, online: true, ...host.status(), room: hostRoom };
+}
+
+/** The table's room, as last asked (the Online card shows it; asked again whenever it looks). */
+let hostRoom: OnlineCampaign['room'] = null;
+async function campaignStateNow(worldId: string): Promise<OnlineCampaign> {
+  if (host && host.worldId === worldId) hostRoom = await host.room().catch(() => hostRoom);
+  return campaignState(worldId);
 }
 
 /** The page's calls (window.api.table.online), by name. */
@@ -213,7 +282,7 @@ export async function onlineCall(call: unknown, a: unknown, b: unknown): Promise
   const worldId = typeof a === 'string' ? a : '';
   switch (call) {
     case 'state':
-      return campaignState(worldId);
+      return campaignStateNow(worldId);
     case 'start':
       return answer(async () => {
         const c = needed();

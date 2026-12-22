@@ -5,6 +5,7 @@
  * when it's made or pasted.
  */
 import { typedLink } from '../cloud/seal';
+import type { TableRoom } from './media';
 
 /** An invite link: what's after # never leaves the computer that opens it (Libretto's links, docs/cloud.md). */
 const LINK = 'https://monospacelabs.dev/ballad/join#';
@@ -28,10 +29,10 @@ export type OnlinePerson = { user: string; name: string; state: 'waiting' | 'in'
 export type TablePerson = { user: string; name: string; role: 'gm' | 'player'; here: boolean; watching: boolean; you: boolean };
 
 /**
- * A campaign of yours, online: whether it can be (`available`; not: `why`, in words), whether it is, and who's at it.
- * `link`: an invite link just made (shown once: it isn't kept anywhere you can read it back).
+ * A campaign of yours, online: whether it can be (`available`; not: `why`, in words), whether it is, and who's at it;
+ * its room for maps and music (phase 4: used and the limits, the biggest files, what didn't fit).
  */
-export type OnlineCampaign = { available: boolean; why: string | null; online: boolean; people: OnlinePerson[]; invites: number };
+export type OnlineCampaign = { available: boolean; why: string | null; online: boolean; people: OnlinePerson[]; invites: number; room?: TableRoom | null };
 
 /** What an invite link offers, before joining: whose campaign, and what you are at it already. */
 export type JoinOffer = { gm: string; campaign: string; mine: 'gm' | 'player' | 'waiting' | null };

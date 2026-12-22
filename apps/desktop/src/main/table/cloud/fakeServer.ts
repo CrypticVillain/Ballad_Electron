@@ -11,7 +11,8 @@
  * one is tested by the suite's supabase/tests/ballad_security.test.sql.
  */
 import { tokenHash, type Bytes } from '../../../shared/cloud/seal';
-import { CloudError, type ChannelEvent, type MemberRow, type RecordRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
+import { GM_FILES_MOST, TABLE_FILES_MOST } from '../../../shared/table/media';
+import { CloudError, type ChannelEvent, type FileAt, type MemberRow, type RecordRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
 
 type Member = { role: TableRole; admitted: boolean; hello: Bytes | null };
 type Space = { owner: string; epoch: number; members: Map<string, Member>; keys: Map<string, Bytes> };
@@ -20,12 +21,23 @@ type Row = RecordRow & { tx: number };
 type Listener = { user: string; heard: (m: ChannelEvent) => void };
 
 const copy = (b: Bytes): Bytes => new Uint8Array(b);
+/** A file's place, as 0038's Storage rules take it: "<space>/<table or a player's id>/<32 hex>". */
+const fileAt = (space: string, at: FileAt): FileAt => {
+  if (!/^[0-9a-f-]{36}$/.test(space) || !(at.audience === 'table' || /^[0-9a-f-]{36}$/.test(at.audience)) || !/^[0-9a-f]{32}$/.test(at.name)) throw new CloudError('other', 'Not a file’s place');
+  return at;
+};
 const json = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 
 export class FakeTableCloud {
   readonly spaces = new Map<string, Space>();
   readonly invites = new Map<string, Invite>();
   readonly records = new Map<string, Map<string, Row>>();
+  /** Sealed files (phase 4), by "<space>/<audience>/<name>", as Storage's bucket keeps them. */
+  readonly files = new Map<string, Bytes>();
+  /** Tables deleted with files still there (0038's ballad.deleted_spaces): space → its GM. The nightly function empties them (`nightly`). */
+  readonly deletedSpaces = new Map<string, string>();
+  /** 0038's room: the most a file may be (the bucket's limit), a table's files, and all of one GM's tables' together. */
+  limits = { file: 50 * 1024 * 1024, table: TABLE_FILES_MOST, gm: GM_FILES_MOST };
   /** Who's on each table's channel. */
   readonly listening = new Map<string, Set<Listener>>();
   /** Every call, as `<user> <call>`. */
@@ -50,6 +62,27 @@ export class FakeTableCloud {
   private tell(space: string, event: string, from: string | null = null, payload: Record<string, unknown> = {}) {
     if (this.down) return;
     for (const l of [...(this.listening.get(space) ?? [])]) if (l.user !== from && !this.cut.has(l.user)) l.heard({ event, payload: json(payload) });
+  }
+
+  /** A table's files' bytes (0038 file_bytes). */
+  fileBytes(space: string): number {
+    let n = 0;
+    for (const [k, b] of this.files) if (k.startsWith(`${space}/`)) n += b.length;
+    return n;
+  }
+  /** All of one GM's tables' files, the deleted ones' that are still there included (0038 owner_file_bytes). */
+  ownerBytes(owner: string): number {
+    const spaces = [...this.spaces].filter(([, s]) => s.owner === owner).map(([id]) => id);
+    return [...spaces, ...[...this.deletedSpaces].filter(([, o]) => o === owner).map(([id]) => id)].reduce((n, id) => n + this.fileBytes(id), 0);
+  }
+  /** The suite's nightly function (delete-due-accounts, emptyBalladSpaces): the files of deleted tables removed, and the list forgotten. How many tables. */
+  nightly(): number {
+    const done = [...this.deletedSpaces.keys()];
+    for (const space of done) {
+      for (const k of [...this.files.keys()]) if (k.startsWith(`${space}/`)) this.files.delete(k);
+      this.deletedSpaces.delete(space);
+    }
+    return done.length;
   }
 
   /** The cloud as one person talks to it. */
@@ -82,6 +115,8 @@ export class FakeTableCloud {
       deleteSpace: async (id) => {
         if (this.spaces.get(id)?.owner !== user) return false;
         this.tell(id, 'people');
+        // (Files can't be deleted with the table's rows: it's written down, and they count toward its GM until the nightly function removes them.)
+        if (this.fileBytes(id) > 0 || [...this.files.keys()].some((k) => k.startsWith(`${id}/`))) this.deletedSpaces.set(id, user);
         this.spaces.delete(id);
         this.records.delete(id);
         for (const [k, i] of this.invites) if (i.space === id) this.invites.delete(k);
@@ -188,6 +223,37 @@ export class FakeTableCloud {
         return { written, refused };
       },
       time: async () => Date.now() + this.skew,
+      putFile: async (id, at, sealed) => {
+        const s = gmOf(id);
+        fileAt(id, at);
+        const audienceOk = at.audience === 'table' || (s.members.get(at.audience)?.role === 'player' && s.members.get(at.audience)!.admitted);
+        if (!audienceOk) throw new CloudError('denied', 'Not an audience at this table');
+        if (sealed.length > this.limits.file) throw new CloudError('other', 'The object exceeded the maximum allowed size');
+        const key = `${id}/${at.audience}/${at.name}`;
+        if (this.files.has(key)) return 'exists';
+        if (this.fileBytes(id) + sealed.length > this.limits.table || this.ownerBytes(s.owner) + sealed.length > this.limits.gm) return 'full';
+        this.files.set(key, copy(sealed));
+        return 'ok';
+      },
+      getFile: async (id, at) => {
+        const role = roleIn(id);
+        fileAt(id, at);
+        if (!role || (role !== 'gm' && at.audience !== 'table' && at.audience !== user)) throw new CloudError('denied', 'Not yours to read');
+        const b = this.files.get(`${id}/${at.audience}/${at.name}`);
+        return b ? copy(b) : null;
+      },
+      deleteFiles: async (id, list) => {
+        gmOf(id);
+        for (const at of list) this.files.delete(`${id}/${fileAt(id, at).audience}/${at.name}`);
+      },
+      files: async (id) => {
+        gmOf(id);
+        return [...this.files].filter(([k]) => k.startsWith(`${id}/`)).map(([k, b]) => ({ audience: k.split('/')[1]!, name: k.split('/')[2]!, size: b.length }));
+      },
+      room: async (id) => {
+        const s = gmOf(id);
+        return { used: this.fileBytes(id), most: this.limits.table, gmUsed: this.ownerBytes(s.owner), gmMost: this.limits.gm };
+      },
       pullRecords: async (id, cursor) => {
         const role = roleIn(id);
         if (!role) throw new CloudError('denied', 'You’re not at this table');
@@ -235,14 +301,20 @@ export class FakeTableCloud {
     });
   }
 
-  /** Everything a person could ever have been sent: every record they may pull and every live message on their tables' channels (for "nothing hidden" tests). */
-  reachable(user: string): { records: RecordRow[]; live: unknown[] } {
+  /** Everything a person could ever have been sent: every record they may pull, every live message on their tables' channels, and every file they may read (for "nothing hidden" tests). */
+  reachable(user: string): { records: RecordRow[]; live: unknown[]; files: { space: string; audience: string; name: string; sealed: Bytes }[] } {
+    const files: { space: string; audience: string; name: string; sealed: Bytes }[] = [];
+    for (const [k, sealed] of this.files) {
+      const [space, audience, name] = k.split('/') as [string, string, string];
+      const m = this.spaces.get(space)?.members.get(user);
+      if (m?.admitted && (m.role === 'gm' || audience === 'table' || audience === user)) files.push({ space, audience, name, sealed });
+    }
     const records: RecordRow[] = [];
     for (const [space, rows] of this.records) {
       const m = this.spaces.get(space)?.members.get(user);
       if (!m?.admitted) continue;
       for (const r of rows.values()) if (m.role === 'gm' || r.audience === 'table' || r.audience === user) records.push(r);
     }
-    return { records, live: this.wire.filter((w) => this.spaces.get(w.space)?.members.get(user)?.admitted && w.from !== user).map((w) => w.payload) };
+    return { records, files, live: this.wire.filter((w) => this.spaces.get(w.space)?.members.get(user)?.admitted && w.from !== user).map((w) => w.payload) };
   }
 }

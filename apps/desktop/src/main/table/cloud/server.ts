@@ -27,6 +27,11 @@ export type RecordRow = { audience: string; id: string; sealed: Bytes; version: 
 /** A record to write, in place of version `base` (0: none yet). */
 export type RecordPut = { audience: string; id: string; sealed: Bytes; base: number };
 export type InvitePeek = { space: string; invite: string; owner: string; card: Bytes; mine: Standing };
+/** A sealed file at a table (phase 4: maps and music): its audience's folder ('table', or one player's id) and its name (a keyed hash: 32 hex). */
+export type FileAt = { audience: string; name: string };
+export type FileRow = FileAt & { size: number };
+/** A table's room for files, and all of its GM's tables' together (bytes used, and the most). */
+export type FileRoom = { used: number; most: number; gmUsed: number; gmMost: number };
 
 /** What happens on a table's live channel ('records', 'people': the server telling everyone something changed, nothing about what). */
 export type ChannelEvent = { event: string; payload: Record<string, unknown> };
@@ -66,6 +71,18 @@ export interface TableServer {
   rotateKey(space: string, from: number, keys: { user: string; sealed: Bytes }[]): Promise<'ok' | 'key_changed' | 'people_changed'>;
   putRecords(space: string, epoch: number, records: RecordPut[]): Promise<{ written: Record<string, number>; refused: string[] } | { keyChanged: number }>;
   pullRecords(space: string, cursor: unknown): Promise<{ records: RecordRow[]; cursor: unknown }>;
+  /**
+   * A sealed file, written once (its name says what's in it: 'exists', it's there already). 'full': the table, or its
+   * GM's tables together, have no room for it (0038's limits, held by Storage's rules). The GM's alone.
+   */
+  putFile(space: string, at: FileAt, sealed: Bytes): Promise<'ok' | 'exists' | 'full'>;
+  /** A sealed file, for whoever may read it (the table's: everyone let in; a player's: theirs and the GM's). Null: it isn't there. */
+  getFile(space: string, at: FileAt): Promise<Bytes | null>;
+  deleteFiles(space: string, files: FileAt[]): Promise<void>;
+  /** Every file at a table, and its size (the GM's). */
+  files(space: string): Promise<FileRow[]>;
+  /** The table's room (the GM's). */
+  room(space: string): Promise<FileRoom>;
   /** The server's clock now (ms since 1970): everyone's music starts by it (0038 server_time). */
   time(): Promise<number>;
   channel(space: string): TableChannel;
