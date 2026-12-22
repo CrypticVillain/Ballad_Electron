@@ -1,13 +1,18 @@
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, SquareIcon, SwordsIcon, UserPlusIcon, XIcon } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { rulesetOf } from '@/lib/rulesets';
 import { cn } from '@/lib/utils';
+import { useVault } from '@/stores/vault';
 import { useBoardUi } from '@/tabletop/battlemap/ui';
 import type { TokenView } from '@/tabletop/battlemap/tokens/resolve';
 import type { PlayScene } from '../scenes/model';
-import { endCombat, endTurn, joinCombat, leaveCombat, setCombat, startCombat, type Speaker } from './actions';
+import { endCombat, endTurn, joinCombat, leaveCombat, setCombat, setSurprised as setSurprisedNow, startCombat, type Speaker } from './actions';
 import { activeToken, ordered, stepTurn } from './logic';
 import { useFrozen } from './history';
+import { tableRules } from './rules';
+import { passTurn } from './surprise';
 
 /**
  * A scene's turn order, over the board's corner: the round, everyone in the
@@ -19,6 +24,12 @@ import { useFrozen } from './history';
  */
 export function TurnOrder({ scene, views, gm, speaker }: { scene: PlayScene; views: TokenView[]; gm: boolean; speaker: Speaker }) {
   const [open, setOpen] = useState(true);
+  // Start Combat with some surprised: who (play/table/surprise.ts).
+  const [surprise, setSurprise] = useState(false);
+  const [surprised, setSurprised] = useState<string[]>([]);
+  const world = useVault((s) => s.vault.worlds[scene.worldId]);
+  const rules = rulesetOf(world ?? null);
+  const auto = tableRules(world).applyRules;
   const selected = useBoardUi((s) => s.selected);
   // The GM undid something: the fight waits till they Save or Redo.
   const frozen = useFrozen(scene.worldId);
@@ -26,10 +37,40 @@ export function TurnOrder({ scene, views, gm, speaker }: { scene: PlayScene; vie
   const byId = new Map(views.map((v) => [v.token.id, v]));
   if (!order) {
     if (!gm || !views.length) return null;
+    if (surprise)
+      return (
+        <section aria-label="Who is surprised" className="flex w-60 flex-col gap-1.5 rounded-xl border bg-background/95 p-2 shadow-md backdrop-blur">
+          <span className="text-[12.5px] font-semibold">Who’s Surprised?</span>
+          <span className="text-[11px] text-muted-foreground">{rules.play.surprise.text}</span>
+          <ul className="flex max-h-[min(240px,40vh)] flex-col overflow-y-auto">
+            {views.map((v) => (
+              <li key={v.token.id}>
+                <label className={cn('flex items-center gap-2 rounded px-1 py-0.5 text-[12.5px] hover:bg-muted', v.token.hidden && 'opacity-60')}>
+                  <Checkbox checked={surprised.includes(v.token.id)} onCheckedChange={(on) => setSurprised(on === true ? [...surprised, v.token.id] : surprised.filter((id) => id !== v.token.id))} aria-label={`${v.name} is surprised`} />
+                  <span className="min-w-0 flex-1 truncate">{v.name}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <span className="flex gap-1.5">
+            <Button size="xs" className="flex-1" disabled={frozen} onClick={() => (startCombat(scene, views, speaker, surprised), setSurprise(false), setSurprised([]))}>
+              <SwordsIcon /> Start Combat
+            </Button>
+            <Button size="xs" variant="ghost" onClick={() => (setSurprise(false), setSurprised([]))}>
+              Cancel
+            </Button>
+          </span>
+        </section>
+      );
     return (
-      <Button size="sm" variant="outline" disabled={frozen} className="rounded-full bg-background/95 shadow-md backdrop-blur" onClick={() => startCombat(scene, views, speaker)}>
-        <SwordsIcon /> Start Combat
-      </Button>
+      <span className="flex items-center gap-1">
+        <Button size="sm" variant="outline" disabled={frozen} className="rounded-full bg-background/95 shadow-md backdrop-blur" onClick={() => startCombat(scene, views, speaker)}>
+          <SwordsIcon /> Start Combat
+        </Button>
+        <Button size="sm" variant="outline" disabled={frozen} title="Start combat with some combatants surprised" className="rounded-full bg-background/95 shadow-md backdrop-blur" onClick={() => setSurprise(true)}>
+          Surprise…
+        </Button>
+      </span>
     );
   }
   const active = activeToken(order);
@@ -58,7 +99,7 @@ export function TurnOrder({ scene, views, gm, speaker }: { scene: PlayScene; vie
             <Button variant="ghost" size="icon-xs" aria-label="Previous turn" disabled={frozen} onClick={() => setCombat(scene, stepTurn(order, -1))}>
               <ChevronLeftIcon />
             </Button>
-            <Button size="xs" disabled={frozen} onClick={() => setCombat(scene, stepTurn(order, 1))}>
+            <Button size="xs" disabled={frozen} onClick={() => setCombat(scene, passTurn(order, auto))}>
               Next <ChevronRightIcon />
             </Button>
             <Button variant="ghost" size="icon-xs" aria-label="End combat" title="End Combat" disabled={frozen} onClick={() => endCombat(scene, speaker)}>
@@ -95,6 +136,16 @@ export function TurnOrder({ scene, views, gm, speaker }: { scene: PlayScene; vie
                   <span className="w-8 shrink-0 text-center font-mono text-[12px] text-muted-foreground">{e.initiative ?? '–'}</span>
                 )}
                 <span className="min-w-0 flex-1 truncate">{v.name}</span>
+                {e.surprised &&
+                  (gm ? (
+                    <button type="button" aria-label={`${v.name} is no longer surprised`} title={`Surprised: ${rules.play.surprise.text} Click when it’s over.`} onClick={() => setSurprisedNow(scene, e.tokenId, false)} className="rounded bg-amber-500/20 px-1 font-mono text-[10px] text-amber-700 uppercase hover:bg-amber-500/30 dark:text-amber-300">
+                      Surprised
+                    </button>
+                  ) : (
+                    <span title={rules.play.surprise.text} className="rounded bg-amber-500/20 px-1 font-mono text-[10px] text-amber-700 uppercase dark:text-amber-300">
+                      Surprised
+                    </span>
+                  ))}
                 {v.hp && v.hp.current <= 0 && <span className="font-mono text-[10px] text-muted-foreground uppercase">Down</span>}
                 {gm && (
                   <button type="button" aria-label={`Take ${v.name} out of the fight`} onClick={() => leaveCombat(scene, [e.tokenId])} className="invisible rounded p-0.5 text-muted-foreground group-hover:visible hover:text-foreground">
@@ -106,7 +157,7 @@ export function TurnOrder({ scene, views, gm, speaker }: { scene: PlayScene; vie
           })}
           {gm && picked.length > 0 && (
             <li className="p-1">
-              <Button variant="outline" size="xs" className="w-full" onClick={() => joinCombat(scene, picked.map((id) => byId.get(id)!))}>
+              <Button variant="outline" size="xs" className="w-full" onClick={() => joinCombat(scene, picked.map((id) => byId.get(id)!), speaker)}>
                 <UserPlusIcon /> Add {picked.length === 1 ? byId.get(picked[0]!)!.name : `The ${picked.length} Picked`}
               </Button>
             </li>

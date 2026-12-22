@@ -11,14 +11,19 @@ import { useLive } from '@/lib/hooks';
 import { classLine, hitDice, isMulticlass } from '@/lib/multiclass';
 import { ABILITY_NAME, damage, heal, modifier, saveBonus, signed, skillBonus, SKILLS, spellAttack, spellSaveDc } from '@/lib/tabletop';
 import { canAct, diedOfExhaustion, effectiveSpeed, exhaustionLevel, withExhaustion } from '@/lib/rulesets/conditions';
-import { attackMastery } from '@/lib/rulesets/mastery';
+import { attackMastery, withoutModifier } from '@/lib/rulesets/mastery';
+import { attackRules, attacksPerAction, hasPactBlade, keepsOffHandModifier, rageFeature, rageNote, weaponAbility, weaponTraits } from '@/lib/rulesets/fighting';
+import { onInitiative } from '@/lib/rulesets/initiative';
+import { combineEdges } from '@/lib/rulesets/conditions';
+import { Switch } from '@/components/ui/switch';
 import { longRestBy, NO_LONG_REST, shortRestBy } from '@/lib/rulesets/rest';
 import { findByRuleset } from '@/lib/rulesets/lookup';
 import type { Ability, Monster, PlayerCharacter, World } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { usePreferences } from '@/stores/preferences';
 import type { BoardAccess } from '@/tabletop/battlemap/tokens/resolve';
-import { postCard, putInitiative, type Speaker } from '../table/actions';
+import { postCard, putInitiative, surprisedNow, type Speaker } from '../table/actions';
+import { withAttackRules, withRefills } from './tableRules';
 import { checkConcentration, endConcentration, startConcentration } from '../table/apply';
 import { useTableRules } from '../table/rules';
 import { usePlayUi } from '../scenes/ui';
@@ -141,7 +146,14 @@ function PcSheet({ pc, world, options: picked, send, speaker }: { pc: PlayerChar
   const options: SheetOptions = { ...picked, affected: { rules, who: pc } };
   const exhaustion = exhaustionLevel(pc, rules.exhaustion.max);
   const speed = effectiveSpeed(rules, pc, pc.speed);
-  const concentration = useTableRules(world.id).concentration;
+  const table = useTableRules(world.id);
+  const concentration = table.concentration;
+  // Table Settings → Apply Rules Automatically: features act by themselves; off, they're said on the card and done by hand.
+  const auto = table.applyRules;
+  const rage = rageFeature(pc.traits);
+  const raging = Boolean(rage && pc.raging);
+  // Raging: Advantage on Strength checks and saves (with automation on).
+  const strength = (o: SheetOptions): SheetOptions => (raging && auto ? { ...o, mode: combineEdges([o.mode === 'normal' ? null : o.mode, 'advantage']) } : o);
   const [tab, setTab] = useState<Tab>('actions');
   const spells = useSpells();
   const items = useItems();
@@ -152,12 +164,23 @@ function PcSheet({ pc, world, options: picked, send, speaker }: { pc: PlayerChar
   const itemInfo = (name: string) => findByRuleset(items, name, rules);
   const n = Number.parseInt(amount, 10);
 
-  /** Initiative: rolled, and (in a fight on the scene the table sees) put in the turn order. */
+  /**
+   * Initiative: rolled (with Disadvantage if the GM marked them surprised, under
+   * the 2024 rules), and (in a fight on the scene the table sees) put in the
+   * turn order. Their features that act as it's rolled do, or are offered, on its card.
+   */
   const rollInitiative = () => {
-    const sent = initiativeCard(pc.name, pcInitiative(pc), options);
+    const surprised = auto && rules.play.surprise.edge === 'disadvantage' && surprisedNow(world, pc.id);
+    const o = surprised ? { ...options, mode: combineEdges([options.mode === 'normal' ? null : options.mode, 'disadvantage']) } : options;
+    const { refills, traits } = onInitiative(rules, pc, auto);
+    const rolled = initiativeCard(`${pc.name}${surprised ? ' · Surprised' : ''}`, pcInitiative(pc), o);
+    const sent = withRefills(traits ? { ...rolled, changes: { traits } } : rolled, pc.id, refills);
     send(sent);
     putInitiative(world, pc.id, sent.card.rolls[0]!.total);
   };
+
+  /** An attack with the rules at the table on it (lib/rulesets/fighting.ts): what they add, or (automation off) say to add. */
+  const rulesFor = (a: PlayerCharacter['attacks'][number]) => attackRules(a, { rules, pc, info: itemInfo(a.name), item: itemInfo, auto });
 
   const dc = spellSaveDc(pc);
   const atk = spellAttack(pc);
@@ -239,6 +262,15 @@ function PcSheet({ pc, world, options: picked, send, speaker }: { pc: PlayerChar
             </Button>
           </div>
         )}
+        {rage && (
+          <label aria-label="Rage" className={cn('flex items-start gap-2 rounded-md px-2 py-1 text-[12px]', raging ? 'bg-orange-500/12 text-orange-800 dark:text-orange-300' : 'text-muted-foreground')}>
+            <Switch checked={raging} onCheckedChange={(on) => set({ raging: on })} aria-label="Raging" className="mt-0.5" />
+            <span className="min-w-0 flex-1">
+              <b>Raging</b>
+              {raging && <span role="status"> · {rageNote(rules, pc)}{auto ? '' : ' (add it by hand)'}</span>}
+            </span>
+          </label>
+        )}
         {pc.hp.current === 0 && (
           <div className="flex items-center gap-2 text-[12px]">
             <Button variant="outline" size="xs" onClick={() => send(deathSaveCard(pc))}>
@@ -265,15 +297,15 @@ function PcSheet({ pc, world, options: picked, send, speaker }: { pc: PlayerChar
             {ABILITIES.map((a) => (
               <div key={a} className="flex items-center gap-1 rounded-lg border bg-background px-2 py-1.5">
                 <span className="w-10 font-mono text-[11px] uppercase">{a}</span>
-                <RollButton label={`${ABILITY_NAME[a]} check`} text={signed(modifier(pc.abilities[a]))} onClick={() => send(checkCard(pc.name, a, pc.abilities[a], options))} />
-                <RollButton label={`${ABILITY_NAME[a]} save`} text={`Save ${signed(saveBonus(pc, a))}`} onClick={() => send(saveCard(pc, a, options))} strong={pc.saves.includes(a)} />
+                <RollButton label={`${ABILITY_NAME[a]} check`} text={signed(modifier(pc.abilities[a]))} onClick={() => send(checkCard(pc.name, a, pc.abilities[a], a === 'str' ? strength(options) : options))} />
+                <RollButton label={`${ABILITY_NAME[a]} save`} text={`Save ${signed(saveBonus(pc, a))}`} onClick={() => send(saveCard(pc, a, a === 'str' ? strength(options) : options))} strong={pc.saves.includes(a)} />
               </div>
             ))}
           </div>
           <ul aria-label="Skills" className="flex flex-col">
             {SKILLS.map((s) => (
               <li key={s.name}>
-                <button type="button" aria-label={`${s.name} check`} onClick={() => send(skillCard(pc, s.name, options))} className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left text-[13px] hover:bg-muted">
+                <button type="button" aria-label={`${s.name} check`} onClick={() => send(skillCard(pc, s.name, s.ability === 'str' ? strength(options) : options))} className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left text-[13px] hover:bg-muted">
                   <span className={cn('size-1.5 rounded-full', pc.expertise.includes(s.name) ? 'bg-primary' : pc.skills.includes(s.name) ? 'bg-foreground' : 'border border-muted-foreground')} />
                   <span className="flex-1">{s.name}</span>
                   <span className="font-mono text-[10.5px] text-muted-foreground uppercase">{s.ability}</span>
@@ -289,28 +321,67 @@ function PcSheet({ pc, world, options: picked, send, speaker }: { pc: PlayerChar
         <div className="flex flex-col gap-3 p-3">
           <Group title="Attacks">
             {pc.attacks.length ? (
-              pc.attacks.map((a, i) => {
-                const mastery = attackMastery(rules, pc, a);
+              pc.attacks.map((sheet, i) => {
+                const mastery = attackMastery(rules, pc, sheet);
+                // The rules at the table on it (Rage, a fighting style, the pact weapon): its numbers as rolled, and its card's facts and options.
+                const ar = rulesFor(sheet);
+                const a = { name: sheet.name, bonus: ar.bonus, damage: ar.damage };
+                const decorate = (s: Sent, damage = true) => withAttackRules(s, damage ? ar : { ...ar, gwf: undefined, savage: undefined }, auto);
+                const info = itemInfo(a.name);
+                const w = weaponTraits(info);
+                const mod = modifier(pc.abilities[weaponAbility(info, pc.abilities)]);
+                // Two-Weapon Fighting's (and Nick's) off-hand attack: no ability modifier in its damage, unless they have the style (and the table applies it).
+                const keep = keepsOffHandModifier(pc.traits);
+                const offHand = (s: Sent) => (keep && !auto ? { ...s, card: { ...s.card, facts: [...(s.card.facts ?? []), { label: 'Two-Weapon Fighting', value: `${signed(mod)} damage (not added: add it by hand)` }] } } : s);
+                const count = attacksPerAction(pc, a.name);
                 return (
-                <Row key={i} name={a.name || 'Attack'} meta={`${a.bonus ? `${signed(a.bonus)} to hit · ` : ''}${a.damage}${mastery ? ` · ${mastery.property}` : ''}`}>
-                  <RollButton label={`Attack with ${a.name || 'it'}`} title="Roll to hit, then damage (a natural 20 doubles the damage dice)" text="Attack" strong onClick={() => send(attackCard(pc.name, a, options, undefined, spellInfo(a.name)?.text, mastery))} />
+                <Row key={i} name={a.name || 'Attack'} meta={`${a.bonus ? `${signed(a.bonus)} to hit · ` : ''}${a.damage}${mastery ? ` · ${mastery.property}` : ''}${count > 1 ? ` · ${count} attacks` : ''}${pc.pactWeapon?.name === a.name ? ' · Pact Weapon' : ''}`}>
+                  <RollButton label={`Attack with ${a.name || 'it'}`} title={`Roll to hit, then damage (a natural 20 doubles the damage dice)${count > 1 ? `. The Attack action makes ${count} attacks: click once for each.` : ''}`} text="Attack" strong onClick={() => send(decorate(attackCard(pc.name, a, options, undefined, spellInfo(a.name)?.text, mastery)))} />
                   {(mastery?.property === 'Cleave' || mastery?.property === 'Nick') && (
-                    <RollButton label={`${mastery.property} with ${a.name}`} title={mastery.text} text={mastery.property} onClick={() => send(extraAttackCard(pc.name, a, mastery, options))} />
+                    <RollButton label={`${mastery.property} with ${a.name}`} title={mastery.text} text={mastery.property} onClick={() => send(offHand(decorate(extraAttackCard(pc.name, a, mastery.property === 'Nick' && keep && auto ? { ...mastery, mod: 0 } : mastery, options))))} />
                   )}
-                  <RollButton label={`Roll ${a.name || 'it'} to hit`} title={`Roll to hit only (${signed(a.bonus)})`} text="Hit" onClick={() => send(hitCard(pc.name, a, options))} />
-                  <RollButton label={`Roll ${a.name || 'it'} damage`} title={`Roll damage only (${a.damage})`} text="Dmg" disabled={!splitDamage(a.damage).dice} onClick={() => send(damageCard(pc.name, a, options))} />
-                  <SendButton label={`Send ${a.name || 'it'} to the chat`} onClick={() => send(weaponCard(pc.name, a, itemInfo(a.name)))} />
+                  {w.melee && w.light && mastery?.property !== 'Nick' && (
+                    <RollButton label={`Two-Weapon Fighting with ${a.name}`} title="Two-Weapon Fighting: a Bonus Action attack with a Light weapon in the other hand, no ability modifier in its damage (unless it’s negative)" text="Off" onClick={() => send(offHand(decorate(attackCard(`${pc.name} · Off-Hand`, { ...a, damage: keep && auto ? a.damage : withoutModifier(a.damage, mod) }, options, undefined, undefined, mastery))))} />
+                  )}
+                  <RollButton label={`Roll ${a.name || 'it'} to hit`} title={`Roll to hit only (${signed(a.bonus)})`} text="Hit" onClick={() => send(decorate(hitCard(pc.name, a, options), false))} />
+                  <RollButton label={`Roll ${a.name || 'it'} damage`} title={`Roll damage only (${a.damage})`} text="Dmg" disabled={!splitDamage(a.damage).dice} onClick={() => send(decorate(damageCard(pc.name, a, options)))} />
+                  <SendButton label={`Send ${a.name || 'it'} to the chat`} onClick={() => send(weaponCard(pc.name, a, info))} />
                 </Row>
                 );
               })
             ) : (
               <Empty>No attacks on the sheet.</Empty>
             )}
+            {hasPactBlade(pc.traits) && pc.attacks.length > 0 && (
+              <div aria-label="Pact weapon" className="flex flex-wrap items-center gap-1.5 rounded-lg border border-dashed px-2 py-1.5 text-[12px]">
+                <span className="text-muted-foreground">Pact Weapon</span>
+                <SelectField
+                  label="Which attack is the pact weapon"
+                  variant="chip"
+                  value={pc.pactWeapon?.name ?? null}
+                  onChange={(name) => set({ pactWeapon: name ? { name, ...(pc.pactWeapon?.ability ? { ability: pc.pactWeapon.ability } : {}) } : null })}
+                  options={[{ value: null as string | null, label: 'None' }, ...[...new Set(pc.attacks.map((a) => a.name))].map((name) => ({ value: name as string | null, label: name }))]}
+                />
+                {pc.pactWeapon && (
+                  <SelectField<'cha' | 'own' | null>
+                    label="The pact weapon’s ability"
+                    variant="chip"
+                    value={pc.pactWeapon.ability ?? null}
+                    onChange={(ability) => set({ pactWeapon: { name: pc.pactWeapon!.name, ...(ability ? { ability } : {}) } })}
+                    options={[
+                      { value: null as 'cha' | 'own' | null, label: 'The Better' },
+                      { value: 'cha', label: 'Charisma' },
+                      { value: 'own', label: 'Strength Or Dexterity' },
+                    ]}
+                  />
+                )}
+              </div>
+            )}
           </Group>
           {actionFeatures.length > 0 && (
             <Group title="Features You Use">
               {actionFeatures.map((f) => (
-                <FeatureRow key={f.id} pc={pc} f={f} options={options} send={send} />
+                <FeatureRow key={f.id} pc={pc} f={f} options={options} send={send} auto={auto} />
               ))}
             </Group>
           )}
@@ -397,7 +468,7 @@ function PcSheet({ pc, world, options: picked, send, speaker }: { pc: PlayerChar
 
       {tab === 'features' && (
         <div className="flex flex-col gap-1.5 p-3">
-          {(pc.traits ?? []).length ? (pc.traits ?? []).map((f) => <FeatureRow key={f.id} pc={pc} f={f} options={options} send={send} />) : <Empty>No features on the sheet.</Empty>}
+          {(pc.traits ?? []).length ? (pc.traits ?? []).map((f) => <FeatureRow key={f.id} pc={pc} f={f} options={options} send={send} auto={auto} />) : <Empty>No features on the sheet.</Empty>}
           {pc.features && (
             <Row name="More Notes" meta="">
               <SendButton label="Send More Notes to the chat" onClick={() => send(textCard('Features & Traits', pc.name, pc.features))} />
@@ -466,12 +537,18 @@ function FeatureSpellRow({ pc, f, info, options, send }: { pc: PlayerCharacter; 
   );
 }
 
-function FeatureRow({ pc, f, options, send }: { pc: PlayerCharacter; f: NonNullable<PlayerCharacter['traits']>[number]; options: SheetOptions; send: (s: Sent) => void }) {
+function FeatureRow({ pc, f, options, send, auto }: { pc: PlayerCharacter; f: NonNullable<PlayerCharacter['traits']>[number]; options: SheetOptions; send: (s: Sent) => void; auto: boolean }) {
   const left = f.uses ? f.uses.max - f.uses.used : null;
   const rules = useCharacterRuleset(pc);
   const spells = useSpells();
   // One that casts a spell (Mystic Arcanum) casts it; the rest roll or tick a use.
-  const use = () => send(f.spell ? featureSpellCard(pc, f, spells.find((s) => !s.hidden && sameName(s.name, f.spell!)), options, undefined, rules) : featureCard(pc, f, true, options));
+  const use = () => {
+    if (f.spell) return send(featureSpellCard(pc, f, spells.find((s) => !s.hidden && sameName(s.name, f.spell!)), options, undefined, rules));
+    const sent = featureCard(pc, f, true, options);
+    // Rage used (a use spent, or unlimited): they're raging now (with automation on; else the sheet's Raging switch).
+    const started = auto && f === rageFeature(pc.traits) && (sent.changes || !f.uses) && !pc.raging;
+    send(started ? { ...sent, changes: { ...sent.changes, raging: true } } : sent);
+  };
   return (
     <Row name={f.name || 'Feature'} meta={[f.source, f.spell, left !== null ? `${left}/${f.uses!.max} uses` : '', f.roll].filter(Boolean).join(' · ')}>
       {(f.roll || f.uses || f.spell) && <RollButton label={`Use ${f.name}`} text={f.spell ? 'Cast' : f.roll ? 'Roll' : 'Use'} disabled={left !== null && left <= 0} onClick={use} />}

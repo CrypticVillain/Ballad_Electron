@@ -30,6 +30,14 @@ export type TableRules = {
   playersOpenDoors: boolean;
   /** Players' tokens can't cross walls, closed doors and windows (off, as it was before there were doors: maps drawn for sight alone play the same). */
   wallsStopTokens: boolean;
+  /**
+   * Features act by themselves (play/sheet/tableRules, lib/rulesets/fighting
+   * and initiative): Rage's damage, Archery's +2, Great Weapon Fighting done
+   * as it's rolled, refills as Initiative is rolled, a surprised combatant's
+   * Disadvantage. Off: each is only said (on its card, in the chat) and
+   * offered as a button; the player rolls and changes the sheet by hand.
+   */
+  applyRules: boolean;
 };
 
 export const DEFAULT_TABLE_RULES: TableRules = {
@@ -43,6 +51,7 @@ export const DEFAULT_TABLE_RULES: TableRules = {
   playerWhispers: true,
   playersOpenDoors: PLAYERS_OPEN_DOORS,
   wallsStopTokens: false,
+  applyRules: true,
 };
 
 /** A campaign's table settings, each as chosen or its default. */
@@ -68,6 +77,16 @@ export const TABLE_RULE_INFO: { group: string; rules: { key: keyof TableRules; l
       { key: 'applyFromChat', label: 'Apply Damage From The Chat', note: 'Each damage or healing roll has Apply: full, half or double to its targets or the picked tokens (half on a save that succeeds).' },
       { key: 'playersApply', label: 'Players Apply Damage To Anyone', note: 'Off: a player applies damage and healing only to the tokens they control; the GM, to anyone.', under: 'applyFromChat' },
       { key: 'secretDeathSaves', label: 'Death Saves To The GM Only', note: 'A death save goes to the GM alone: the table doesn’t see how close it was.' },
+    ],
+  },
+  {
+    group: 'Rules At The Table',
+    rules: [
+      {
+        key: 'applyRules',
+        label: 'Apply Rules Automatically',
+        note: 'Features do what they say as they’re used: Rage’s damage, fighting styles, Great Weapon Fighting’s dice, refills when Initiative is rolled, surprise’s Disadvantage. Off: each is only said on its card, with a button to do it; roll and change the sheet by hand.',
+      },
     ],
   },
   {

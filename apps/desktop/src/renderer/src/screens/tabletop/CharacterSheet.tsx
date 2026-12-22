@@ -39,6 +39,8 @@ import { useCharacterRuleset } from '@/lib/rulesets/hooks';
 import { characterRulesetNow } from '@/lib/rulesets/now';
 import { attackMastery } from '@/lib/rulesets/mastery';
 import { longRestBy, NO_LONG_REST } from '@/lib/rulesets/rest';
+import { rageFeature, rageNote } from '@/lib/rulesets/fighting';
+import { Switch } from '@/components/ui/switch';
 import { withExhaustion, exhaustionLevel } from '@/lib/rulesets/conditions';
 import type { Ruleset } from '@/lib/rulesets';
 import { WeaponMastery } from './WeaponMastery';
@@ -628,6 +630,15 @@ export function ConditionsCard({ pc }: { pc: PlayerCharacter }) {
             End
           </Button>
         </div>
+      )}
+      {rageFeature(pc.traits) && (
+        <label aria-label="Rage" className={cn('flex items-start gap-2 rounded-xl px-3 py-1.5 text-[12.5px]', pc.raging ? 'bg-orange-500/12 text-orange-800 dark:text-orange-300' : 'border border-dashed text-muted-foreground')}>
+          <Switch checked={Boolean(pc.raging)} onCheckedChange={(on) => set({ raging: on })} aria-label="Raging" className="mt-0.5" />
+          <span className="min-w-0 flex-1">
+            <b>Raging</b>
+            {pc.raging ? ` · ${rageNote(rules, pc)}` : ' · Off. Using Rage in Play turns it on; a rest ends it.'}
+          </span>
+        </label>
       )}
       <div className="flex flex-wrap gap-1.5">
         {rules.conditions.map((condition) => {

@@ -105,6 +105,8 @@ const AREAS = [
   { when: /lib\/rulesets\/srd52\/origins|lib\/compendium\/classes|screens\/tabletop\/CharacterCreator/, files: ['origins2024'] },
   // Building a class's picks: Expertise, Weapon Mastery, orders, a character made past level 1, set by hand on the sheet.
   { when: /lib\/rulesets\/(building|levelUp|mastery|warlock)|lib\/compendium\/classes|lib\/tabletop|screens\/tabletop\/(CharacterCreator|LevelUp|WeaponMastery|SheetPanels|CharacterSheet|PlayerSheet)/, files: ['building'] },
+  // The rules at the table: surprise, refills as Initiative is rolled, Rage, fighting styles, the pact weapon, Devil's Sight; Table Settings → Apply Rules Automatically.
+  { when: /lib\/rulesets\/(fighting|initiative|rest|srd5[12]\/rules)|play\/sheet\/|play\/table\/(actions|TurnOrder|RulesActions|surprise|rules|TableLog|TableSettings)|tabletop\/battlemap\/board\/Board|screens\/tabletop\/CharacterSheet/, files: ['table-rules'] },
   // Play runs on Tabletop's shared board, music and players.
   { when: /src\/renderer\/src\/tabletop\/(battlemap|music|members|encounters)\/|src\/main\/(table|media)\.ts/, files: ['play', 'play-board'] },
 ];

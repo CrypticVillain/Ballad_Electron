@@ -1,6 +1,8 @@
 import type { DiceLook } from '@/lib/diceLooks';
 import type { Ability, SpellInfo } from '@/lib/model';
 import { natural, roll, type DieGroup, type Roll } from '@/lib/tabletop';
+import type { Edition } from '@/lib/rulesets/fighting';
+import type { Refill } from '@/lib/rulesets/initiative';
 
 /**
  * Play → the sheet's rolls (pure, with tests beside it), as the table's
@@ -69,6 +71,14 @@ export type RollCard = {
   armor?: { pcId: string; ac: number };
   /** Concentration put to the test (damage taken): whose, on what, the save's DC and (once rolled) how it went. */
   check?: { tokenId: string | null; pcId: string | null; spell: string; dc: number; result?: SaveResult };
+  /**
+   * Rules on an attack's damage dice (play/sheet/tableRules.ts), options on
+   * the card: Great Weapon Fighting (its edition; done, with the rolls as they
+   * fell before it) and Savage Attacker (offered; rolled again).
+   */
+  fighting?: { gwf?: Edition; gwfDone?: boolean; before?: CardRoll[]; savage?: boolean; savageDone?: boolean };
+  /** Features that act as Initiative is rolled (lib/rulesets/initiative.ts): whose sheet, and each one, done or offered. */
+  refills?: { pcId: string; list: Refill[] };
 };
 
 const DAMAGE_TYPES = 'acid|bludgeoning|cold|fire|force|lightning|necrotic|piercing|poison|psychic|radiant|slashing|thunder';
