@@ -21,9 +21,12 @@ import type { ConditionEffect, D20Test, RollEdge, Ruleset } from './types';
  * timed effects (lib/rulesets/effects.ts) too, when Play knows them: their
  * own that still count (`effects`), and on an attack, its targets' that
  * count against it (`against`, `attacker`: the roller's token). `remind`:
- * the table doesn't apply rules automatically, so effects are only said.
+ * the table doesn't let effects change rolls by themselves (Table Settings →
+ * Effects Change Rolls And Speed), so they're only said. `conditionsSaid`:
+ * the same for conditions and exhaustion (Conditions And Exhaustion Change
+ * Rolls off): named on the card, "(not applied)", for the table to do by hand.
  */
-export type Afflicted = { conditions?: readonly string[]; exhaustion?: number | null; effects?: readonly ActiveEffect[]; against?: readonly ActiveEffect[]; attacker?: string | null; remind?: boolean };
+export type Afflicted = { conditions?: readonly string[]; exhaustion?: number | null; effects?: readonly ActiveEffect[]; against?: readonly ActiveEffect[]; attacker?: string | null; remind?: boolean; conditionsSaid?: boolean };
 
 /** Their exhaustion level, 0-6 (0: none). */
 export function exhaustionLevel(who: Afflicted | null | undefined, max = 6): number {
@@ -80,6 +83,8 @@ export function adjustRoll(rules: Ruleset, who: Afflicted | null | undefined, te
   const out: RollAdjustment = { edges: [], penalty: 0, bonus: 0, autoFail: false, notes: [], used: [] };
   if (!who) return out;
   const effect = (c: string): ConditionEffect => rules.conditionEffects[c] ?? {};
+  // Conditions and exhaustion only said (the table does them by hand): named, nothing changed.
+  const said = Boolean(who.conditionsSaid);
   for (const c of conditionsInEffect(rules, who.conditions)) {
     if (c === 'Exhaustion') continue;
     const e = effect(c);
@@ -89,25 +94,30 @@ export function adjustRoll(rules: Ruleset, who: Afflicted | null | undefined, te
     else if (test === 'initiative') edge = e.initiative ?? e.checks;
     else if (test === 'save' && ability) {
       if (e.failSaves?.includes(ability)) {
-        out.autoFail = true;
-        out.notes.push(`${c}: Fails Automatically`);
+        if (said) out.notes.push(`${c}: Fails Automatically (not applied)`);
+        else {
+          out.autoFail = true;
+          out.notes.push(`${c}: Fails Automatically`);
+        }
         continue;
       }
       edge = e.saves?.[ability];
     }
     if (edge) {
-      out.edges.push(edge);
-      out.notes.push(`${c}: ${EDGE_WORD[edge]}`);
+      if (!said) out.edges.push(edge);
+      out.notes.push(`${c}: ${EDGE_WORD[edge]}${said ? ' (not applied)' : ''}`);
     }
   }
   const level = exhaustionLevel(who, rules.exhaustion.max);
   if (level > 0) {
     const edge = rules.exhaustion.edge(level, test === 'initiative' ? 'check' : test);
     const penalty = rules.exhaustion.d20Penalty(level);
-    if (edge) out.edges.push(edge);
-    out.penalty += penalty;
+    if (!said) {
+      if (edge) out.edges.push(edge);
+      out.penalty += penalty;
+    }
     const parts = [edge ? EDGE_WORD[edge] : '', penalty ? `−${penalty}` : ''].filter(Boolean);
-    if (parts.length) out.notes.push(`Exhaustion ${level}: ${parts.join(', ')}`);
+    if (parts.length) out.notes.push(`Exhaustion ${level}: ${parts.join(', ')}${said ? ' (not applied)' : ''}`);
   }
   if (who.effects?.length || who.against?.length) {
     const fx = adjustByEffects(test, ability, who.effects, who.against, who.attacker);
@@ -125,6 +135,8 @@ export function adjustRoll(rules: Ruleset, who: Afflicted | null | undefined, te
 /** Their speed, as their conditions and exhaustion leave it (in feet). */
 export function effectiveSpeed(rules: Ruleset, who: Afflicted | null | undefined, base: number): number {
   if (!who) return base;
+  // Conditions and exhaustion only said: their speed is the table's to work out; effects still count if they apply.
+  if (who.conditionsSaid) return who.remind ? base : Math.max(0, base + speedChange(who.effects));
   if (conditionsInEffect(rules, who.conditions).some((c) => rules.conditionEffects[c]?.speedZero)) return 0;
   const level = exhaustionLevel(who, rules.exhaustion.max);
   const speed = level ? Math.max(0, rules.exhaustion.speed(level, base)) : base;

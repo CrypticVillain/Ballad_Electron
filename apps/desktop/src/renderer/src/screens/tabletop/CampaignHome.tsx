@@ -18,6 +18,7 @@ import { HpBar, useParty } from './PartyScreen';
 import { Portrait } from '@/components/shared/Portrait';
 import { confirmRulesetChange, RulesetField } from '@/components/shared/RulesetField';
 import { campaignRulesetId } from '@/lib/rulesets';
+import { TableSettingsButton } from '@/play/table/TableSettings';
 
 /**
  * Campaign Home (/, Tabletop, GM view) — the table at a glance, everything open:
@@ -71,6 +72,7 @@ export function CampaignHome({ world }: { world: World }) {
                   className="tracking-[0.18em] uppercase"
                 />
               }
+              after={<TableSettingsButton world={world} variant="ghost" className="h-5 px-1.5 font-mono text-[10px] tracking-[0.18em] uppercase hover:bg-background-solid/15 hover:text-background-solid" />}
               right={
                 <>
                   Next Session ·

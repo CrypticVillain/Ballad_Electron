@@ -2,6 +2,7 @@ import { PLAYERS_OPEN_DOORS } from '../../../../shared/walls';
 import { tabletopDefaults } from '@/lib/sections';
 import type { World } from '@/lib/model';
 import { useVault } from '@/stores/vault';
+import { setTableSays } from '../sheet/cards';
 
 /**
  * Play → the table's settings: the GM's choices for how a campaign plays,
@@ -19,8 +20,34 @@ export type TableRules = {
    * (play/table/effects: Sap, Slow and Vex on a hit, an effect ending at its
    * turn, a one-time effect used up by its roll). Off: each is only said (on
    * its card, in the chat) and offered as a button; the table does it by hand.
+   * The master switch: each kind of automation has its own toggle under it
+   * (AUTOMATIONS), which counts only while this is on (`automates`).
    */
   applyRules: boolean;
+  /** Conditions and exhaustion change d20 tests and speed (Poisoned's Disadvantage, a Stunned creature's failed save, exhaustion's penalty). */
+  autoConditions: boolean;
+  /** Timed effects change rolls and speed (Sap's Disadvantage, Vex's Advantage, Sundering Blow's +5, Slow). */
+  autoEffectRolls: boolean;
+  /** A one-time effect is ended by the roll it changed (Sap, Vex, Sundering Blow). */
+  autoEffectsUsedUp: boolean;
+  /** Timed effects end at the turn their ending names (the rest stay), get their turn when combat starts, and end with the fight. */
+  autoEffectsEnd: boolean;
+  /** A mastered weapon's Sap, Slow and Vex go on what it hits; Topple's failed save leaves it Prone. */
+  autoMastery: boolean;
+  /** Features add to rolls by themselves: Rage's damage and Advantage, Archery, Dueling, the pact weapon's Charisma, Devil's Sight. */
+  autoFeatures: boolean;
+  /** Great Weapon Fighting is done on the damage dice as they're rolled. */
+  autoGreatWeapon: boolean;
+  /** Features that refill as Initiative is rolled (Persistent Rage, Perfect Focus…) do. */
+  autoInitiativeRefills: boolean;
+  /** Surprise: a surprised combatant's Initiative with Disadvantage (2024), and the mark cleared when their first turn ends. */
+  autoSurprise: boolean;
+  /** Once-a-turn features (Savage Attacker) wait for the next turn once used. */
+  autoOncePerTurn: boolean;
+  /** Rests do what features say: Rage ends, Tireless and Resourceful act. */
+  autoRests: boolean;
+  /** Apply suggests damage as each target's resistances, vulnerabilities and immunities say. */
+  autoDefenses: boolean;
   /** A roll's damage or healing can be put on tokens from the chat (Apply). */
   applyFromChat: boolean;
   /** Players can apply damage to anyone (off: only to the tokens they control). */
@@ -45,6 +72,18 @@ export type TableRules = {
 
 export const DEFAULT_TABLE_RULES: TableRules = {
   applyRules: true,
+  autoConditions: true,
+  autoEffectRolls: true,
+  autoEffectsUsedUp: true,
+  autoEffectsEnd: true,
+  autoMastery: true,
+  autoFeatures: true,
+  autoGreatWeapon: true,
+  autoInitiativeRefills: true,
+  autoSurprise: true,
+  autoOncePerTurn: true,
+  autoRests: true,
+  autoDefenses: true,
   applyFromChat: true,
   playersApply: false,
   targeting: true,
@@ -57,11 +96,44 @@ export const DEFAULT_TABLE_RULES: TableRules = {
   wallsStopTokens: false,
 };
 
+/** One kind of automation: its own toggle, under Apply Rules Automatically. */
+export type Automation = 'autoConditions' | 'autoEffectRolls' | 'autoEffectsUsedUp' | 'autoEffectsEnd' | 'autoMastery' | 'autoFeatures' | 'autoGreatWeapon' | 'autoInitiativeRefills' | 'autoSurprise' | 'autoOncePerTurn' | 'autoRests' | 'autoDefenses';
+
+/**
+ * Whether the table does one kind of automation by itself: Apply Rules
+ * Automatically on, and that kind's toggle on. Off, it's what the master
+ * switch off always meant for it: said (on its card, in the chat) and
+ * offered as a button, or done by hand.
+ */
+export const automates = (rules: Pick<TableRules, 'applyRules' | Automation>, key: Automation): boolean => rules.applyRules && rules[key];
+
+/** Each automation's toggle, for Table Settings: what it does when on, and what you do by hand when it's off. */
+export const AUTOMATIONS: { key: Automation; label: string; note: string }[] = [
+  { key: 'autoConditions', label: 'Conditions And Exhaustion Change Rolls', note: 'Poisoned’s Disadvantage, a Stunned creature’s failed save, exhaustion’s penalty and speed. Off: the card names them (not applied); roll with Adv or Dis and add by hand.' },
+  { key: 'autoEffectRolls', label: 'Effects Change Rolls And Speed', note: 'Timed effects on a roll and speed (Sap, Vex, Sundering Blow, Slow). Off: the card names them (not applied); adjust by hand.' },
+  { key: 'autoEffectsUsedUp', label: 'One-Time Effects Used Up By Their Roll', note: 'Sap, Vex and the like end once the roll they changed is made. Off: they stay till you End them.' },
+  { key: 'autoEffectsEnd', label: 'Timed Effects End On Their Turn', note: 'Only effects whose ending names that turn end as it comes (the rest stay); effects begun before a fight get their turn; turn-based ones end with the fight. Off: each says when it ends, with End.' },
+  { key: 'autoMastery', label: 'Weapon Mastery On A Hit', note: 'Sap, Slow and Vex go on the target hit; Topple’s failed save knocks it Prone. Off: a button on the card for each. Push and Brutal Strike are always buttons.' },
+  { key: 'autoFeatures', label: 'Features Add To Rolls', note: 'Rage’s damage and Advantage on Strength, Archery, Dueling, the pact weapon’s Charisma, Devil’s Sight on the map. Off: the card says what to add.' },
+  { key: 'autoGreatWeapon', label: 'Great Weapon Fighting Applied As Rolled', note: 'Its 1s and 2s on damage dice done as they fall. Off: Great Weapon Fighting is a button on the card.' },
+  { key: 'autoInitiativeRefills', label: 'Refills When Initiative Is Rolled', note: 'Features that give uses back as Initiative is rolled do. Off: a Use button on the card.' },
+  { key: 'autoSurprise', label: 'Surprise At Start Of Combat', note: 'A surprised combatant’s Initiative with Disadvantage (2024), and the mark cleared when their first turn ends. Off: roll again and clear the mark by hand.' },
+  { key: 'autoOncePerTurn', label: 'Limit Once-Per-Turn Features', note: 'Savage Attacker’s button waits for the next turn once used in a fight. Off: keep track yourselves.' },
+  { key: 'autoRests', label: 'Rests Apply Feature Effects', note: 'A rest ends Rage, and Tireless and Resourceful act. Off: change the sheet by hand.' },
+  { key: 'autoDefenses', label: 'Suggest Damage Defenses When Applying', note: 'Apply suggests half, double or none as each target’s resistances say. Off: Apply lists their defenses; pick the amount yourself.' },
+];
+
+/** Every automation's toggle set to `on` (Table Settings' All On, All Off). */
+export const allAutomations = (on: boolean): Pick<TableRules, Automation> => Object.fromEntries(AUTOMATIONS.map((a) => [a.key, on])) as Pick<TableRules, Automation>;
+
 /** A campaign's table settings, each as chosen or its default. */
 export const tableRules = (world: Pick<World, 'tabletop'> | undefined | null): TableRules => ({ ...DEFAULT_TABLE_RULES, ...world?.tabletop?.table });
 
 /** The table settings of a campaign in this window's vault (read outside React). */
 export const rulesOf = (worldId: string): TableRules => tableRules(useVault.getState().vault.worlds[worldId]);
+
+// A character's own rolls from a sheet (Tabletop's, in Play Mode): their conditions as their campaign's table has them.
+setTableSays((pc) => (pc.worldId && !automates(rulesOf(pc.worldId), 'autoConditions') ? { conditionsSaid: true } : {}));
 
 /** A campaign's table settings, kept current. */
 export const useTableRules = (worldId: string | null | undefined): TableRules => tableRules(useVault((s) => (worldId ? s.vault.worlds[worldId] : undefined)));
@@ -72,18 +144,15 @@ export function setTableRules(world: World, changes: Partial<TableRules>) {
   useVault.getState().patch('worlds', world.id, { tabletop: { ...tabletopDefaults(), ...now.tabletop, table: { ...now.tabletop?.table, ...changes } } });
 }
 
-/** What each setting is, for Table Settings: in its group, with a line on what it does. */
+/** Apply Rules Automatically, for Table Settings: the master switch over AUTOMATIONS. */
+export const MASTER_RULE = {
+  key: 'applyRules',
+  label: 'Apply Rules Automatically',
+  note: 'What the rules say simply happens does, as each kind below allows; each is shown, with End or Undo. Off: nothing below is done for you: each is said on its card, with a button to do it; roll, move and change the sheet by hand.',
+} as const;
+
+/** What each other setting is, for Table Settings: in its group, with a line on what it does. */
 export const TABLE_RULE_INFO: { group: string; rules: { key: keyof TableRules; label: string; note: string; under?: keyof TableRules }[] }[] = [
-  {
-    group: 'Rules',
-    rules: [
-      {
-        key: 'applyRules',
-        label: 'Apply Rules Automatically',
-        note: 'What the rules say simply happens does: Rage’s damage, fighting styles, Great Weapon Fighting’s dice, refills when Initiative is rolled, surprise’s Disadvantage; Sap, Slow and Vex on a hit, an effect ending at its turn. Each is shown, with End or Undo. Off: each is only said on its card, with a button to do it; roll, move and change the sheet by hand.',
-      },
-    ],
-  },
   {
     group: 'Rolls In The Chat',
     rules: [

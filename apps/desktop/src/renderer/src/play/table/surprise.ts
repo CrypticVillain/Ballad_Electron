@@ -8,7 +8,7 @@ import type { TurnOrder } from './model';
  * surprised combatant rolls Initiative with Disadvantage; under the 2014
  * rules it can't move or act on its first turn, nor react until that turn
  * ends. The mark shows in the turn order (its words on it) until their first
- * turn ends: with Table Settings → Apply Rules Automatically, it goes then by
+ * turn ends: with Table Settings → Surprise At Start Of Combat, it goes then by
  * itself, and their Initiative is rolled with Disadvantage (2024); else the
  * GM rolls again and clears it by hand.
  */

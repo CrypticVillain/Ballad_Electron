@@ -200,7 +200,7 @@ function useTabletopSheets(world: World, speaker: Speaker) {
         if (act.worldId !== world.id) return;
         const card = act.card as RollCard;
         const posted = postCard(speaker, card);
-        // As Play's Sheet does: one-time effects its roll used end, a mastery's Sap, Slow or Vex goes on (Apply Rules Automatically).
+        // As Play's Sheet does: one-time effects its roll used end, a mastery's Sap, Slow or Vex goes on (Table Settings → Automation).
         afterRoll(posted, speaker, card.by?.tokenId ?? null);
         // The chat opens for it only if Settings → Dice says so; else it stays as you left it.
         if (usePreferences.getState().chatOpensOnRoll) usePlayUi.getState().setLog(true);
