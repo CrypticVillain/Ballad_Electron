@@ -12,14 +12,14 @@ import { updateToken } from '@/tabletop/battlemap/tokens/actions';
 import type { Speaker } from './actions';
 import type { TableEntry } from './model';
 import { pushPath, type PushResult } from './push';
-import { rulesOf, useTableRules } from './rules';
+import { automates, rulesOf, useTableRules, type TableRules } from './rules';
 import { viewOf } from './targets';
 
 /**
  * Play → timed effects at the table (the rules: lib/rulesets/effects.ts):
  * putting one on a token, editing, extending and ending it by hand (anyone
  * may, on the tokens they control and for effects they caused), a hit's
- * effects put on by themselves (Table Settings → Apply Rules Automatically)
+ * effects put on by themselves (Table Settings → Automation)
  * or offered, one-time effects used up by their roll, ended effects tidied
  * away at a turn change or when the fight ends, and a push. Every change is
  * a token's, so the game log records it and the GM can undo it; the table
@@ -150,20 +150,34 @@ export function spendEffects(used: string[], tokenIds: (string | null | undefine
 }
 
 /**
- * A scene's ended effects tidied away (the table applies rules
- * automatically): those whose turn came, whose causer stopped
- * concentrating, or (the fight's over) any that ended at a turn. Only what
- * this window may change; the rest stay till the GM's does.
+ * Which ended effects the table takes away by itself: all of them (Table
+ * Settings → Timed Effects End On Their Turn), or only Savage Attacker's
+ * once-a-turn mark (Limit Once-Per-Turn Features); null: none, each stays
+ * with End.
+ */
+export function endsByItself(rules: TableRules): ((e: ActiveEffect) => boolean) | null {
+  if (automates(rules, 'autoEffectsEnd')) return () => true;
+  if (automates(rules, 'autoOncePerTurn')) return (e) => e.name === SAVAGE_USED;
+  return null;
+}
+
+/**
+ * A scene's ended effects tidied away (Table Settings → Timed Effects End On
+ * Their Turn): only those that ended, whose turn came, whose causer stopped
+ * concentrating, or (the fight's over) any that ended at a turn; every other
+ * effect stays. Only what this window may change; the rest stay till the
+ * GM's does.
  */
 export function tidyEffects(sceneId: string) {
   const scene = store().vault.playScenes[sceneId];
-  if (!scene || !rulesOf(scene.worldId).applyRules) return;
+  const ends = scene ? endsByItself(rulesOf(scene.worldId)) : null;
+  if (!scene || !ends) return;
   const ctx = contextOf(sceneId);
   for (const t of Object.values(store().vault.tokens)) {
     if (t.deletedAt || t.sceneId !== sceneId || !t.effects?.length) continue;
     const view = viewOf(t.id);
     if (!view) continue;
-    const ended = t.effects.filter((e) => hasEnded(e, ctx) && mayHere(view, e)).map((e) => e.id);
+    const ended = t.effects.filter((e) => ends(e) && hasEnded(e, ctx) && mayHere(view, e)).map((e) => e.id);
     if (ended.length) setEffects(t, t.effects.filter((e) => !ended.includes(e.id)));
   }
 }
@@ -176,12 +190,12 @@ export function tidyEffects(sceneId: string) {
 export function fightEnded(sceneId: string) {
   const scene = store().vault.playScenes[sceneId];
   if (!scene) return;
-  const auto = rulesOf(scene.worldId).applyRules;
+  const ends = endsByItself(rulesOf(scene.worldId));
   for (const t of Object.values(store().vault.tokens)) {
     if (t.deletedAt || t.sceneId !== sceneId || !t.effects?.some((e) => turnBased(e.end) && e.at)) continue;
     const view = viewOf(t.id);
     if (!view) continue;
-    const next = t.effects.flatMap((e) => (turnBased(e.end) && e.at && mayHere(view, e) ? (auto ? [] : [{ ...e, due: true }]) : [e]));
+    const next = t.effects.flatMap((e) => (turnBased(e.end) && e.at && mayHere(view, e) ? (ends?.(e) ? [] : [{ ...e, due: true }]) : [e]));
     setEffects(t, next);
   }
 }
@@ -195,7 +209,7 @@ export function fightEnded(sceneId: string) {
  */
 export function combatBegan(sceneId: string, order: Order, starting: boolean) {
   const scene = store().vault.playScenes[sceneId];
-  if (!scene || !rulesOf(scene.worldId).applyRules) return;
+  if (!scene || !automates(rulesOf(scene.worldId), 'autoEffectsEnd')) return;
   for (const t of Object.values(store().vault.tokens)) {
     if (t.deletedAt || t.sceneId !== sceneId || !t.effects?.length) continue;
     const view = viewOf(t.id);
@@ -223,7 +237,8 @@ export function useEffectsKeeper(world: World, sceneId: string | undefined, acce
   const scene = useVault((s) => (sceneId ? s.vault.playScenes[sceneId] : undefined));
   const tokens = useVault((s) => s.vault.tokens);
   const pcs = useVault((s) => s.vault.pcs);
-  const auto = useTableRules(world.id).applyRules;
+  const table = useTableRules(world.id);
+  const auto = Boolean(endsByItself(table));
   const frozen = Boolean(world.tabletop?.frozen);
   useEffect(() => {
     setEffectsAccess(access);
@@ -332,11 +347,11 @@ export function rollerToken(worldId: string, ref: { pcId?: string | null; monste
 }
 
 /** What effects a roller's d20 tests get (lib/rulesets/conditions Afflicted's effect fields). */
-export type RollEffects = { effects: ActiveEffect[]; against: ActiveEffect[]; attacker: string | null; remind: boolean };
+export type RollEffects = { effects: ActiveEffect[]; against: ActiveEffect[]; attacker: string | null; remind: boolean; conditionsSaid: boolean };
 
-/** A roller's effects and their targets' (for attacks against them), as the table has them now; said only, when rules aren't applied automatically. */
+/** A roller's effects and their targets' (for attacks against them), as the table has them now; said only, as Table Settings → Automation says (effects; conditions and exhaustion). */
 export function rollEffects(worldId: string, tokenId: string | null, targetIds: string[]): RollEffects {
-  return { effects: effectsOn(tokenId), against: targetIds.flatMap((id) => effectsOn(id)), attacker: tokenId, remind: !rulesOf(worldId).applyRules };
+  return { effects: effectsOn(tokenId), against: targetIds.flatMap((id) => effectsOn(id)), attacker: tokenId, remind: !automates(rulesOf(worldId), 'autoEffectRolls'), conditionsSaid: !automates(rulesOf(worldId), 'autoConditions') };
 }
 
 /** The d20 test a card's roll was (its first: an attack, a save, a check), for the effects it uses up. */
@@ -359,19 +374,23 @@ export function hitTargets(card: RollCard): { tokenId: string; known: boolean }[
 }
 
 /**
- * After a sheet's card is sent (the table applies rules automatically): the
- * one-time effects its roll used are ended, and a mastered weapon's Sap,
- * Slow or Vex goes on each target it surely hit (kept on the card, with End).
+ * After a sheet's card is sent: the one-time effects its roll used are ended
+ * (Table Settings → One-Time Effects Used Up By Their Roll), and a mastered
+ * weapon's Sap, Slow or Vex goes on each target it surely hit (Weapon
+ * Mastery On A Hit; kept on the card, with End). Off, each stays: End, or
+ * the card's button.
  */
 export function afterRoll(entry: TableEntry, speaker: Speaker, roller: string | null) {
   const card = entry.card;
   // A Dmg joined to its Hit: the Hit's roll did all this when it was sent.
-  if (!card || card.attack?.part === 'both' || !rulesOf(speaker.worldId).applyRules) return;
+  if (!card || card.attack?.part === 'both') return;
+  const rules = rulesOf(speaker.worldId);
   const targets = (card.targets ?? []).map((t) => t.tokenId);
   const test = testOf(card);
-  if (test) spendEffects(adjustByEffects(test, undefined, effectsOn(roller), test === 'attack' ? targets.flatMap((id) => effectsOn(id)) : [], roller).used, [roller, ...targets]);
+  // Only what the roll could have used: effects that changed it (not when they're only said).
+  if (test && automates(rules, 'autoEffectsUsedUp') && automates(rules, 'autoEffectRolls')) spendEffects(adjustByEffects(test, undefined, effectsOn(roller), test === 'attack' ? targets.flatMap((id) => effectsOn(id)) : [], roller).used, [roller, ...targets]);
   const offer = masteryOffer(card.mastery?.property);
-  if (!offer?.automatic) return;
+  if (!offer?.automatic || !automates(rules, 'autoMastery')) return;
   const causer: Causer = { tokenId: roller };
   const added: CardEffect[] = [];
   for (const hit of hitTargets(card).filter((h) => h.known))

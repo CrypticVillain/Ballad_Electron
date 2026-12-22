@@ -10,7 +10,7 @@ import type { Speaker } from './actions';
 import { applyRoll, mayApply, rollConcentration, rollTargetSave } from './apply';
 import { amountFor, attackRollOf, hitOrMiss, type ApplyHow } from './combat';
 import type { TableEntry } from './model';
-import type { TableRules } from './rules';
+import { automates, type TableRules } from './rules';
 import { useTargets, viewOf } from './targets';
 import { useFrozen } from './history';
 import { useState } from 'react';
@@ -123,7 +123,10 @@ export function ApplyMenu({ card, roll, index, ctx }: { card: RollCard; roll: Ca
   // What each target's damage defenses make of this roll's type (resistant: half; vulnerable: double; immune: none), with why.
   const type = roll.heal ? null : damageTypeOf(roll.type || roll.label);
   const calls = to.map((v) => ({ v, call: defenseCall(type, defensesOf(v)) }));
-  const sure = calls.filter((c) => c.call && c.call.how !== 'full');
+  const found = calls.filter((c) => c.call && c.call.how !== 'full');
+  // Table Settings → Suggest Damage Defenses When Applying: picked first; off, their defenses are only listed (pick the amount yourself).
+  const suggest = automates(ctx.rules, 'autoDefenses');
+  const sure = suggest ? found : [];
   const maybe = calls.flatMap((c) => (c.call?.maybe ?? []).map((m) => `${c.v.name}: ${m}`));
   const apply = (how: ApplyHow) => applyRoll(ctx.entry, index, how, to.map((v) => v.token.id), ctx.speaker, ctx.access);
   const targetOf = (v: TokenView) => card.targets?.find((t) => t.tokenId === v.token.id);
@@ -173,6 +176,11 @@ export function ApplyMenu({ card, roll, index, ctx }: { card: RollCard; roll: Ca
             {item('half', `Half Damage (${Math.floor(roll.total / 2)})`)}
             {item('double', `Double Damage (${roll.total * 2})`)}
             {item('none', 'No Damage')}
+            {!suggest && found.length > 0 && (
+              <p aria-label="Their defenses" className="px-2 py-1 text-[10.5px] text-muted-foreground">
+                Their defenses: {found.map(({ v, call }) => `${to.length > 1 ? `${v.name}: ` : ''}${call!.reason}`).join('; ')}
+              </p>
+            )}
             {maybe.length > 0 && <p className="px-2 py-1 text-[10.5px] text-muted-foreground">Might apply: {maybe.join('; ')}</p>}
           </>
         )}

@@ -2,7 +2,7 @@ import { BrickWallIcon, DoorClosedIcon, Grid2x2Icon, CrosshairIcon, SnowflakeIco
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { barriers, isOpen, withOpen, type DoorAnswer } from '../../../../../shared/walls';
 import { templateOutline, templateSize } from '@/play/table/logic';
-import { tableRules } from '@/play/table/rules';
+import { automates, tableRules } from '@/play/table/rules';
 import { devilsSight } from '@/lib/rulesets/fighting';
 import { useVault } from '@/stores/vault';
 import type { BoardTemplate, TemplateShape } from '@/play/table/model';
@@ -180,9 +180,9 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
   const walls = useMemo(() => board.walls ?? [], [board.walls]);
   const sight = board.vision?.enabled && (!gm || playersView) ? board.vision : null;
   const feet = (ft: number) => (ft / Math.max(1, grid.distance)) * grid.size;
-  // Devil's Sight (a warlock's invocation, either ruleset): a party member's token sees 120 ft in the dark, magical or not (Table Settings → Apply Rules Automatically; else set its Darkvision by hand).
+  // Devil's Sight (a warlock's invocation, either ruleset): a party member's token sees 120 ft in the dark, magical or not (Table Settings → Features Add To Rolls; else set its Darkvision by hand).
   const pcs = useVault((s) => s.vault.pcs);
-  const autoRules = useVault((s) => tableRules(s.vault.worlds[board.worldId]).applyRules);
+  const autoRules = useVault((s) => automates(tableRules(s.vault.worlds[board.worldId]), 'autoFeatures'));
   const seesInDark = (v: TokenView) => (autoRules && v.token.kind === 'pc' && v.token.refId ? devilsSight(pcs[v.token.refId]?.traits) : 0);
   const viewers: Viewer[] = useMemo(
     () => (sight ? views.filter((v) => (gm ? v.token.kind === 'pc' : canMove(access, v))).map((v) => ({ x: v.token.x, y: v.token.y, darkvision: feet(Math.max(v.token.darkvision ?? 0, seesInDark(v))) })) : []),

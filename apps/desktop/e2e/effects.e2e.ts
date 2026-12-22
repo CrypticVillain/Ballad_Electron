@@ -230,13 +230,14 @@ describe('Timed effects, pushes and damage defenses', () => {
     await until('Sap ended by hand', () => !effects(sapped).some((e) => e.name === 'Sap'));
     assert.ok(token(sapped).conditions.includes('Prone'));
 
-    // Fire on Ilsa, Half picked by hand (the suggestion is still said).
+    // Fire on Ilsa, Half picked by hand (her defenses listed, not suggested: Table Settings → Automation is off).
     const ilsa = tokenOf('Ilsa Marrow').id;
     await target(ilsa);
     const hp = pc('Ilsa Marrow').hp.current;
     const fire = await attack('Fire Brand', 'Fire Brand');
     await fire.getByRole('button', { name: /^Apply / }).first().click();
-    await play.getByRole('menuitem', { name: /^Suggested: Half Damage/ }).waitFor();
+    await play.getByLabel('Their defenses').getByText('Resistant to fire (Hellish Resistance)').waitFor();
+    assert.equal(await play.getByRole('menuitem', { name: /^Suggested/ }).count(), 0, 'nothing picked for you');
     await play.getByRole('menuitem', { name: /^Half Damage/ }).click();
     const total = sent('Fire Brand').sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1).card.rolls.find((r: any) => r.type === 'fire').total;
     await until('half, by hand', () => pc('Ilsa Marrow').hp.current === Math.max(0, hp - Math.floor(total / 2)));

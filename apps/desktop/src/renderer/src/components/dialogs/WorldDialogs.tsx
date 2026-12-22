@@ -26,6 +26,7 @@ import { useUi } from '@/stores/ui';
 import { CopyCampaignDialog } from '@/tabletop/copy/CopyCampaignDialog';
 import { SequelDialog } from '@/sequel/SequelDialog';
 import { PlayersField } from '@/tabletop/members/Players';
+import { TableSettingsButton } from '@/play/table/TableSettings';
 
 /**
  * The world dialogs, opened from the world menu (the mark at the top of the
@@ -35,7 +36,8 @@ import { PlayersField } from '@/tabletop/members/Players';
  *   New      a name, a genre and the world's "now" (a production's format, a
  *            campaign's ruleset); it opens with a first book (script, session log) ready
  *   Edit     the same, for the open one (Home edits them in place too); a new
- *            ruleset asks first (its characters aren't converted)
+ *            ruleset asks first (its characters aren't converted); a campaign's
+ *            Table Settings (play/table/TableSettings: its automation and more)
  *   Delete   confirms; the toast after can undo it
  *   Copy     Tabletop: a new campaign from one, with what you pick (tabletop/copy)
  *   Sequel   Writing and Filmmaking: a new world or production that follows one, with what you pick (sequel/)
@@ -131,6 +133,15 @@ function WorldForm({ open, id, onClose }: { open: boolean; id: string | null; on
             )}
           </div>
           {world && section === 'tabletop' && <PlayersField worldId={world.id} />}
+          {world && section === 'tabletop' && (
+            <div className="flex flex-col gap-1.5">
+              <span className="label">Table Settings</span>
+              <span className="flex items-center justify-between gap-3">
+                <span className="text-[12.5px] text-muted-foreground">How it plays in Play: what the rules do by themselves, and what’s done by hand.</span>
+                <TableSettingsButton world={world} />
+              </span>
+            </div>
+          )}
           <DialogFooter className="pt-2">
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel

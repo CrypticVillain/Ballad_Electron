@@ -11,7 +11,7 @@ import type { PlayScene } from '../scenes/model';
 import { endCombat, endTurn, joinCombat, leaveCombat, setCombat, setSurprised as setSurprisedNow, startCombat, type Speaker } from './actions';
 import { activeToken, ordered, stepTurn } from './logic';
 import { useFrozen } from './history';
-import { tableRules } from './rules';
+import { automates, tableRules } from './rules';
 import { passTurn } from './surprise';
 
 /**
@@ -29,7 +29,8 @@ export function TurnOrder({ scene, views, gm, speaker }: { scene: PlayScene; vie
   const [surprised, setSurprised] = useState<string[]>([]);
   const world = useVault((s) => s.vault.worlds[scene.worldId]);
   const rules = rulesetOf(world ?? null);
-  const auto = tableRules(world).applyRules;
+  // Table Settings → Surprise At Start Of Combat: the mark cleared as their first turn ends.
+  const auto = automates(tableRules(world), 'autoSurprise');
   const selected = useBoardUi((s) => s.selected);
   // The GM undid something: the fight waits till they Save or Redo.
   const frozen = useFrozen(scene.worldId);

@@ -72,7 +72,7 @@ function SectionHome({ section }: { section: Section }) {
  * editable. `left` and `right` are the mono lines above the name (Writing: the
  * genre and "now").
  */
-export function Faceplate({ world, left, right, lit }: { world: World; left: ReactNode; right: ReactNode; lit?: boolean }) {
+export function Faceplate({ world, left, after, right, lit }: { world: World; left: ReactNode; after?: ReactNode; right: ReactNode; lit?: boolean }) {
   const info = SECTION_INFO[world.section];
   /** "PRD-001": its place among its section's worlds. */
   const number = useSectionWorlds().findIndex((w) => w.id === world.id) + 1;
@@ -81,6 +81,7 @@ export function Faceplate({ world, left, right, lit }: { world: World; left: Rea
       <div className="flex flex-wrap justify-between gap-3 font-mono text-[10px] tracking-[0.18em] uppercase opacity-80">
         <span className="flex items-center gap-2">
           {info.code}-{String(number).padStart(3, '0')} ·{left}
+          {after}
         </span>
         <span className="flex items-center gap-2">
           <Led tone={lit ? 'accent' : 'off'} />

@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router';
-import { tableRules } from '@/play/table/rules';
+import { automates, tableRules } from '@/play/table/rules';
 import { useVault } from '@/stores/vault';
 import { AlertTriangleIcon, MessageSquareShareIcon, CircleIcon, CircleCheckIcon, CircleDotIcon, EyeIcon, GemIcon, HeartIcon, LockIcon, LockOpenIcon, MoonIcon, PencilIcon, PlusIcon, ShieldCheckIcon, SparklesIcon, SwordIcon, Trash2Icon, XIcon } from 'lucide-react';
 import { createContext, Fragment, useContext, useEffect, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
@@ -356,11 +356,11 @@ export function AttackButtons({ pc, attack, info }: { pc: PlayerCharacter; attac
   const rules = useCharacterRuleset(pc);
   // Settings → Dice: Dmg after a Hit's natural 20 is doubled (and joins its card at the table), or is a roll of its own.
   const linked = usePreferences((s) => s.linkHitDamage);
-  // At the table: its rules (Table Settings → Apply Rules Automatically adds them, else the card says to), as Play's Sheet has them.
+  // At the table: its rules (Table Settings → Features Add To Rolls adds them, else the card says to), as Play's Sheet has them.
   const items = useItems();
-  const auto = tableRules(useVault((s) => (pc.worldId ? s.vault.worlds[pc.worldId] : undefined))).applyRules;
+  const table = tableRules(useVault((s) => (pc.worldId ? s.vault.worlds[pc.worldId] : undefined)));
   const itemInfo = (n: string) => findByRuleset(items, n, rules);
-  const atTable = () => sheetAttack(attack, { rules, pc, info: itemInfo(attack.name), item: itemInfo, auto });
+  const atTable = () => sheetAttack(attack, { rules, pc, info: itemInfo(attack.name), item: itemInfo, auto: automates(table, 'autoFeatures'), autoGwf: automates(table, 'autoGreatWeapon') });
   const name = attack.name || 'Attack';
   const dice = splitDamage(attack.damage).dice;
   const both = (e: ReactMouseEvent) => {
@@ -933,8 +933,8 @@ function WeightInput({ value, onChange }: { value: number; onChange: (value: num
 
 /** A long rest by their rules (lib/rulesets/rest.ts: hit dice, exhaustion), with Undo. In Play Mode, the table's told too. Not at 0 hit points. */
 export function takeLongRest(pc: PlayerCharacter, play?: PlayMode | null, rules: Ruleset = characterRulesetNow(pc)) {
-  // Table Settings → Apply Rules Automatically, the campaign's (none: on).
-  const rested = longRestBy(rules, pc, tableRules(useVault.getState().vault.worlds[pc.worldId ?? '']).applyRules);
+  // Table Settings → Rests Apply Feature Effects, the campaign's (none: on).
+  const rested = longRestBy(rules, pc, automates(tableRules(useVault.getState().vault.worlds[pc.worldId ?? '']), 'autoRests'));
   if (!rested) {
     if (play) return play.send(textCard('Long Rest', pc.name, NO_LONG_REST));
     return void toast('No Long Rest', { description: NO_LONG_REST });

@@ -8,6 +8,7 @@ import { greatWeaponFighting, markRefill, savageAttacker } from '../sheet/tableR
 import type { CardContext } from './CardActions';
 import { useFrozen } from './history';
 import { markSavage, rollerToken, savageUsed } from './effects';
+import { automates } from './rules';
 
 /**
  * Play → the buttons a card's rules put under it in the chat (play/sheet/
@@ -39,7 +40,7 @@ export function RulesActions({ card, ctx }: { card: RollCard; ctx: CardContext }
   };
   // Savage Attacker's once a turn: whose token rolled it (a Tabletop sheet's card names only its character).
   const roller = f?.savage ? (card.by?.tokenId ?? (card.by?.pcId ? rollerToken(ctx.entry.worldId, { pcId: card.by.pcId }) : null)) : null;
-  const usedThisTurn = Boolean(f?.savage && !f.savageDone && ctx.rules.applyRules && savageUsed(roller));
+  const usedThisTurn = Boolean(f?.savage && !f.savageDone && automates(ctx.rules, 'autoOncePerTurn') && savageUsed(roller));
   return (
     <span className="flex flex-wrap gap-1">
       {f?.gwf && (
@@ -62,8 +63,8 @@ export function RulesActions({ card, ctx }: { card: RollCard; ctx: CardContext }
           title={usedThisTurn ? 'Savage Attacker is used this turn: it’s back next turn.' : 'Savage Attacker (once a turn): roll the weapon’s damage dice again and use either total.'}
           onClick={() => {
             patch(savageAttacker(card));
-            // In a fight, with the table applying rules: marked used till the turn ends.
-            if (ctx.rules.applyRules) markSavage(roller, ctx.speaker);
+            // In a fight, with Table Settings → Limit Once-Per-Turn Features: marked used till the turn ends.
+            if (automates(ctx.rules, 'autoOncePerTurn')) markSavage(roller, ctx.speaker);
           }}
         >
           {usedThisTurn ? 'Savage Attacker (Used This Turn)' : 'Savage Attacker'}

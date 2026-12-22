@@ -25,7 +25,7 @@ import type { BoardAccess } from '@/tabletop/battlemap/tokens/resolve';
 import { postCard, putInitiative, surprisedNow, type Speaker } from '../table/actions';
 import { sheetAttack, withRefills } from './tableRules';
 import { checkConcentration, endConcentration, startConcentration } from '../table/apply';
-import { useTableRules } from '../table/rules';
+import { automates, useTableRules } from '../table/rules';
 import { usePlayUi } from '../scenes/ui';
 import { attackCard, damageCard, extraAttackCard, hitCard, spellInfoCard, weaponCard, checkCard, deathSaveCard, featureCard, hitDieCard, initiativeCard, itemCard, monsterActionCard, monsterSaveCard, pcInitiative, saveCard, skillCard, spellCard, textCard, type Sent, type SheetOptions, featureSpellCard } from './cards';
 import { splitDamage, type RollMode } from './rolls';
@@ -88,7 +88,7 @@ export function SheetPanel({ world, access, speaker, onClose }: { world: World; 
   const send = ({ card, changes }: Sent) => {
     if (pc && changes) updateRecord('pcs', pc.id, changes);
     const entry = postCard(speaker, { ...card, by: { tokenId: rollerId, pcId: pc?.id ?? null } }, secret ? [] : undefined);
-    // One-time effects its roll used end; a mastered weapon's Sap, Slow or Vex goes on what it hit (Apply Rules Automatically).
+    // One-time effects its roll used end; a mastered weapon's Sap, Slow or Vex goes on what it hit (Table Settings → Automation).
     afterRoll(entry, speaker, rollerId);
     // A spell that needs concentration: they concentrate on it now (Table Settings).
     if (pc && card.concentration) startConcentration(pc.id, card.concentration, speaker);
@@ -161,11 +161,11 @@ function PcSheet({ pc, world, options: picked, send, speaker, fx, tokenId, acces
   const speed = effectiveSpeed(rules, who, pc.speed);
   const table = useTableRules(world.id);
   const concentration = table.concentration;
-  // Table Settings → Apply Rules Automatically: features act by themselves; off, they're said on the card and done by hand.
-  const auto = table.applyRules;
+  // Table Settings → Automation: each kind acts by itself, or (off) is said on the card and done by hand.
+  const auto = automates(table, 'autoFeatures');
   const rage = rageFeature(pc.traits);
   const raging = Boolean(rage && pc.raging);
-  // Raging: Advantage on Strength checks and saves (with automation on).
+  // Raging: Advantage on Strength checks and saves (Features Add To Rolls).
   const strength = (o: SheetOptions): SheetOptions => (raging && auto ? { ...o, mode: combineEdges([o.mode === 'normal' ? null : o.mode, 'advantage']) } : o);
   const [tab, setTab] = useState<Tab>('actions');
   // A ranger's options for their next check (2014 Favored Enemy, Natural Explorer): turned on by the player, off after the roll it changed.
@@ -192,9 +192,9 @@ function PcSheet({ pc, world, options: picked, send, speaker, fx, tokenId, acces
    * turn order. Their features that act as it's rolled do, or are offered, on its card.
    */
   const rollInitiative = () => {
-    const surprised = auto && rules.play.surprise.edge === 'disadvantage' && surprisedNow(world, pc.id);
+    const surprised = automates(table, 'autoSurprise') && rules.play.surprise.edge === 'disadvantage' && surprisedNow(world, pc.id);
     const o = surprised ? { ...options, mode: combineEdges([options.mode === 'normal' ? null : options.mode, 'disadvantage']) } : options;
-    const { refills, changes } = onInitiative(rules, pc, auto);
+    const { refills, changes } = onInitiative(rules, pc, automates(table, 'autoInitiativeRefills'));
     const rolled = initiativeCard(`${pc.name}${surprised ? ' · Surprised' : ''}`, pcInitiative(pc), o);
     const sent = withRefills(changes ? { ...rolled, changes } : rolled, pc.id, refills);
     send(sent);
@@ -202,7 +202,7 @@ function PcSheet({ pc, world, options: picked, send, speaker, fx, tokenId, acces
   };
 
   /** An attack with the rules at the table on it (lib/rulesets/fighting.ts): what they add, or (automation off) say to add. */
-  const rulesFor = (a: PlayerCharacter['attacks'][number]) => sheetAttack(a, { rules, pc, info: itemInfo(a.name), item: itemInfo, auto });
+  const rulesFor = (a: PlayerCharacter['attacks'][number]) => sheetAttack(a, { rules, pc, info: itemInfo(a.name), item: itemInfo, auto, autoGwf: automates(table, 'autoGreatWeapon') });
 
   const dc = spellSaveDc(pc);
   const atk = spellAttack(pc);
@@ -424,10 +424,10 @@ function PcSheet({ pc, world, options: picked, send, speaker, fx, tokenId, acces
                   <HeartIcon /> Spend A d{die} ({max - used}/{max})
                 </Button>
               ))}
-              <Button variant="outline" size="xs" onClick={() => send({ ...textCard('Short Rest', pc.name, rules.play.shortRest), changes: shortRestBy(rules, pc, auto) })}>
+              <Button variant="outline" size="xs" onClick={() => send({ ...textCard('Short Rest', pc.name, rules.play.shortRest), changes: shortRestBy(rules, pc, automates(table, 'autoRests')) })}>
                 <SunIcon /> Short Rest
               </Button>
-              <Button variant="outline" size="xs" onClick={() => { const rested = longRestBy(rules, pc, auto); send(rested ? { ...textCard('Long Rest', pc.name, rules.play.longRest), changes: rested } : textCard('Long Rest', pc.name, NO_LONG_REST)); }}>
+              <Button variant="outline" size="xs" onClick={() => { const rested = longRestBy(rules, pc, automates(table, 'autoRests')); send(rested ? { ...textCard('Long Rest', pc.name, rules.play.longRest), changes: rested } : textCard('Long Rest', pc.name, NO_LONG_REST)); }}>
                 <MoonIcon /> Long Rest
               </Button>
             </div>

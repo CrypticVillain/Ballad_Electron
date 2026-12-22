@@ -15,7 +15,7 @@ import type { PlayScene } from '../scenes/model';
 import { ordered, PING_MS, withoutTokens } from './logic';
 import { initiativeDie, passTurn, surpriseAnnouncement } from './surprise';
 import { aims } from './combat';
-import { rulesOf } from './rules';
+import { automates, rulesOf } from './rules';
 import { currentTargets } from './targets';
 import { combatBegan, turnChanged } from './effects';
 import type { BoardTemplate, TableEntry, TurnOrder } from './model';
@@ -129,7 +129,7 @@ function bonusOf(view: TokenView): number {
 function rollFor(scene: PlayScene, views: TokenView[], speaker: Speaker | null, surprised: ReadonlySet<string> = new Set()): TurnOrder['entries'] {
   const v = store().vault;
   const rules = rulesetOf(v.worlds[scene.worldId] ?? null);
-  const auto = rulesOf(scene.worldId).applyRules;
+  const auto = automates(rulesOf(scene.worldId), 'autoSurprise');
   return views.map((view) => {
     const b = bonusOf(view);
     const s = surprised.has(view.token.id);
@@ -142,12 +142,12 @@ function rollFor(scene: PlayScene, views: TokenView[], speaker: Speaker | null, 
 /**
  * Initiative rolled for a character (Start Combat, a token added to the fight;
  * their sheet's own roll puts it on its card): what their features give back,
- * done (Table Settings → Apply Rules Automatically) or offered, in a card
+ * done (Table Settings → Refills When Initiative Is Rolled) or offered, in a card
  * with Undo or the button to do it.
  */
 export function initiativeRolled(pc: PlayerCharacter, speaker: Speaker) {
   const v = store().vault;
-  const { refills, changes } = onInitiative(rulesetOf(pc, v.worlds), pc, rulesOf(speaker.worldId).applyRules);
+  const { refills, changes } = onInitiative(rulesetOf(pc, v.worlds), pc, automates(rulesOf(speaker.worldId), 'autoInitiativeRefills'));
   if (!refills.length) return;
   if (changes) updateRecord('pcs', pc.id, changes);
   postCard(speaker, refillCard(pc.name || 'Unnamed', pc.id, refills));
@@ -172,7 +172,7 @@ export function startCombat(scene: PlayScene, views: TokenView[], speaker: Speak
   combatBegan(scene.id, combat, true);
   const shown = views.filter((v) => !v.token.hidden);
   const rules = rulesetOf(store().vault.worlds[scene.worldId] ?? null);
-  const startled = surpriseAnnouncement(rules, shown.filter((v) => marked.has(v.token.id)).map((v) => v.name), rulesOf(scene.worldId).applyRules);
+  const startled = surpriseAnnouncement(rules, shown.filter((v) => marked.has(v.token.id)).map((v) => v.name), automates(rulesOf(scene.worldId), 'autoSurprise'));
   announce(speaker, `Combat starts. ${said(shown, entries.filter((e) => shown.some((v) => v.token.id === e.tokenId)))}${startled ? ` ${startled}` : ''}`);
 }
 
@@ -222,7 +222,7 @@ export const leaveCombat = (scene: PlayScene, ids: string[]) => scene.combat && 
 /** A player ends their turn (their token's up): the next one's turn, and the table's told. */
 export function endTurn(scene: PlayScene, name: string, speaker: Speaker) {
   if (!scene.combat) return;
-  setCombat(scene, passTurn(scene.combat, rulesOf(scene.worldId).applyRules));
+  setCombat(scene, passTurn(scene.combat, automates(rulesOf(scene.worldId), 'autoSurprise')));
   announce(speaker, `${name} ends their turn.`);
 }
 

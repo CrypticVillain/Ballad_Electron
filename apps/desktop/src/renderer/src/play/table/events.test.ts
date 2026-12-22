@@ -1,11 +1,12 @@
+import '@/lib/test-env';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { describeEvent, type DescribeContext } from './describe';
 import { diff, eventText, merge, redoable, seesEvent, undoable, withoutSound } from './events';
 import type { GameEvent } from './model';
-import type { TableRules } from './rules';
+import { allAutomations, type TableRules } from './rules';
 
-const DEFAULT_TABLE_RULES: TableRules = { applyRules: true, applyFromChat: true, playersApply: false, targeting: true, playersSeeHits: true, concentration: true, creatureHpBars: true, secretDeathSaves: false, playerWhispers: true, playersOpenDoors: true, wallsStopTokens: false };
+const DEFAULT_TABLE_RULES: TableRules = { applyRules: true, ...allAutomations(true), applyFromChat: true, playersApply: false, targeting: true, playersSeeHits: true, concentration: true, creatureHpBars: true, secretDeathSaves: false, playerWhispers: true, playersOpenDoors: true, wallsStopTokens: false };
 
 const event = (id: string, extra: Partial<GameEvent> = {}): GameEvent => ({ id, createdAt: id, updatedAt: id, deletedAt: null, worldId: 'w', accountId: 'gm', who: 'GM', text: id, changes: [{ collection: 'tokens', id: 't', before: {}, after: {} }], ...extra });
 

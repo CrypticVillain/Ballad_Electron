@@ -76,7 +76,7 @@ export function sheetAttack(attack: { name: string; bonus: number; damage: strin
   return {
     attack: { name: attack.name, bonus: ar.bonus, damage: ar.damage },
     rules: ar,
-    decorate: (s: Sent, damage = true) => withAttackRules(s, damage ? ar : { ...ar, gwf: undefined, savage: undefined }, ctx.auto, rng),
+    decorate: (s: Sent, damage = true) => withAttackRules(s, damage ? ar : { ...ar, gwf: undefined, savage: undefined }, ctx.autoGwf ?? ctx.auto, rng),
   };
 }
 

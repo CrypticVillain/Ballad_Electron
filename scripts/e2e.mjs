@@ -107,8 +107,10 @@ const AREAS = [
   { when: /lib\/rulesets\/srd52\/origins|lib\/compendium\/classes|screens\/tabletop\/CharacterCreator/, files: ['origins2024'] },
   // Building a class's picks: Expertise, Weapon Mastery, orders, a character made past level 1, set by hand on the sheet.
   { when: /lib\/rulesets\/(building|levelUp|mastery|warlock)|lib\/compendium\/classes|lib\/tabletop|screens\/tabletop\/(CharacterCreator|LevelUp|WeaponMastery|SheetPanels|CharacterSheet|PlayerSheet)/, files: ['building'] },
-  // The rules at the table: surprise, refills as Initiative is rolled, Rage, fighting styles, the pact weapon, Devil's Sight; Table Settings → Apply Rules Automatically.
+  // The rules at the table: surprise, refills as Initiative is rolled, Rage, fighting styles, the pact weapon, Devil's Sight; Table Settings → Automation.
   { when: /lib\/rulesets\/(fighting|initiative|rest|srd5[12]\/rules)|play\/sheet\/|play\/table\/(actions|TurnOrder|RulesActions|surprise|rules|TableLog|TableSettings)|tabletop\/battlemap\/board\/Board|screens\/tabletop\/CharacterSheet/, files: ['table-rules'] },
+  // Table Settings → Automation: a toggle for each kind, from Edit Campaign, Campaign Home and Play's window.
+  { when: /play\/table\/(rules|TableSettings|effects|actions|apply|surprise|TurnOrder|RulesActions|CardActions)|play\/sheet\/(SheetPanel|cards|tableRules)|lib\/rulesets\/(conditions|fighting|initiative|rest)|components\/dialogs\/WorldDialogs|screens\/tabletop\/CampaignHome|screens\/home\/HomeScreen/, files: ['automation'] },
   // Timed effects, pushes and damage defenses: the rules, Play's table, the token panel and what the table holds a player to.
   { when: /lib\/rulesets\/(effects|offers|defenses|conditions|mastery)|play\/table\/(effects|push|defenses|HitOffers|EffectsList|DefensesField|CardActions|apply|actions|TurnOrder|rules)|play\/sheet\/|tabletop\/battlemap\/tokens\/|src\/main\/table(Access)?\.ts/, files: ['effects'] },
   // Play runs on Tabletop's shared board, music and players.

@@ -1,5 +1,5 @@
 import { ChevronDownIcon, DicesIcon, FootprintsIcon, PencilIcon, PlusIcon, RefreshCwIcon, ShieldIcon, SwordsIcon, Trash2Icon, ZapIcon, type LucideIcon } from 'lucide-react';
-import { tableRules } from '@/play/table/rules';
+import { automates, tableRules } from '@/play/table/rules';
 import { useVault } from '@/stores/vault';
 import { useState, type ReactNode } from 'react';
 import { confirmDelete } from '@/components/tabletop/Sharing';
@@ -154,8 +154,8 @@ export function FeaturesPanel({ pc }: { pc: PlayerCharacter }) {
     setDialog({});
   };
   const rest = () => {
-    // Table Settings → Apply Rules Automatically, the campaign's (none: on).
-    const rested = shortRestBy(rules, pc, tableRules(useVault.getState().vault.worlds[pc.worldId ?? '']).applyRules);
+    // Table Settings → Rests Apply Feature Effects, the campaign's (none: on).
+    const rested = shortRestBy(rules, pc, automates(tableRules(useVault.getState().vault.worlds[pc.worldId ?? '']), 'autoRests'));
     const before = Object.fromEntries(Object.keys(rested).map((k) => [k, pc[k as keyof PlayerCharacter]])) as Partial<PlayerCharacter>;
     updateRecord('pcs', pc.id, rested);
     toast('Short Rest', { description: rules.play.shortRest, action: { label: 'Undo', onClick: () => updateRecord('pcs', pc.id, before) } });

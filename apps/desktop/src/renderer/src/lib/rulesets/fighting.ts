@@ -192,8 +192,10 @@ export type AttackContext = {
   info: ItemInfo | undefined;
   /** Looks an item up by name (what else they hold: Dueling, a shield). */
   item: (name: string) => ItemInfo | undefined;
-  /** Table Settings → Apply Rules Automatically. */
+  /** Table Settings → Features Add To Rolls: Rage, the fighting styles and the pact weapon added (off: said, to add by hand). */
   auto: boolean;
+  /** Table Settings → Great Weapon Fighting Applied As Rolled (none: as `auto`). */
+  autoGwf?: boolean;
 };
 
 /**

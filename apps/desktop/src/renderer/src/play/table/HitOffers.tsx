@@ -21,7 +21,7 @@ import { viewOf } from './targets';
  * Brutal Strike's extra damage (1d10; 2d10 from 17) is rolled on the card,
  * of the weapon's type, the first time one of its effects is used.
  * What the rules make simply happen (Sap, Slow, Vex; Topple's Prone) the
- * table may have put on by itself (Apply Rules Automatically): it's listed
+ * table may have put on by itself (Table Settings → Weapon Mastery On A Hit): it's listed
  * here with End. Everything else is a button: nothing happens till it's
  * clicked, and the table can always do it by hand instead.
  */

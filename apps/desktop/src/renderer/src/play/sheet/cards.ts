@@ -46,9 +46,17 @@ function conditionFacts(o: SheetOptions, test: D20Test, ability?: Ability): { la
   return notes.length ? [{ label: 'Conditions', value: notes.join(' · ') }] : [];
 }
 
+/**
+ * What the table says about a character's own conditions (Table Settings →
+ * Conditions And Exhaustion Change Rolls, their campaign's): set by
+ * play/table/rules, so this module stays pure. None: they apply.
+ */
+let tableSays: (pc: PlayerCharacter) => Pick<Afflicted, 'conditionsSaid'> = () => ({});
+export const setTableSays = (f: typeof tableSays) => void (tableSays = f);
+
 /** A character's own conditions on a roll, if the options don't say whose (under the rules they were given, else their own). */
 export const forPc = (pc: PlayerCharacter, o: SheetOptions, rules?: Ruleset): SheetOptions => own(pc, o, rules);
-const own = (pc: PlayerCharacter, o: SheetOptions, rules?: Ruleset): SheetOptions => (o.affected ? o : { ...o, affected: { rules: rules ?? rulesetOf(pc), who: pc } });
+const own = (pc: PlayerCharacter, o: SheetOptions, rules?: Ruleset): SheetOptions => (o.affected ? o : { ...o, affected: { rules: rules ?? rulesetOf(pc), who: { ...pc, ...tableSays(pc) } } });
 const ABILITY_OF: Record<string, Ability> = { Strength: 'str', Dexterity: 'dex', Constitution: 'con', Intelligence: 'int', Wisdom: 'wis', Charisma: 'cha' };
 
 export const checkCard = (who: string, ability: Ability, score: number, o: SheetOptions, rng: Rng = Math.random): Sent => ({

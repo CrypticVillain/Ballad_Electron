@@ -13,7 +13,7 @@ import { updatePlayScene } from '../scenes/actions';
 import { announce, postCard, type Speaker } from './actions';
 import { amountFor, concentrationDc, type ApplyHow } from './combat';
 import type { TableEntry } from './model';
-import { rulesOf } from './rules';
+import { automates, rulesOf } from './rules';
 import { viewOf } from './targets';
 import { defensesOf } from './defenses';
 import { damageTypeOf, defenseCall } from '@/lib/rulesets/defenses';
@@ -53,11 +53,11 @@ function saveBonusOf(view: TokenView, ability: Ability): number {
 function rollSave(view: TokenView, ability: Ability, dc: number): SaveResult | null {
   // Its timed effects too (Staggering Blow's Disadvantage), used up by the roll when the table applies rules automatically.
   const fx = rollEffects(view.token.worldId, view.token.id, []);
-  const adj = adjustRoll(rulesetOf(store().vault.worlds[view.token.worldId]), { conditions: view.conditions, exhaustion: view.exhaustion, effects: fx.effects, remind: fx.remind }, 'save', ability);
+  const adj = adjustRoll(rulesetOf(store().vault.worlds[view.token.worldId]), { conditions: view.conditions, exhaustion: view.exhaustion, effects: fx.effects, remind: fx.remind, conditionsSaid: fx.conditionsSaid }, 'save', ability);
   const net = adj.bonus - adj.penalty;
   const r = cardRoll(`${ABILITY_NAME[ability]} Save`, d20Expression(saveBonusOf(view, ability), combineEdges(adj.edges), net ? `${net > 0 ? '+' : ''}${net}` : ''));
   const notes = adj.notes.length ? ` (${adj.notes.join(', ')})` : '';
-  if (r) spendEffects(adj.used, [view.token.id]);
+  if (r && automates(rulesOf(view.token.worldId), 'autoEffectsUsedUp')) spendEffects(adj.used, [view.token.id]);
   return r ? { total: r.total, detail: `${r.expression} → ${r.detail}${notes}`, natural: r.natural ?? null, success: !adj.autoFail && r.total >= dc } : null;
 }
 
@@ -69,8 +69,8 @@ export function rollTargetSave(entry: TableEntry, tokenId: string) {
   const result = rollSave(view, card.save.ability, card.save.dc);
   if (!result) return;
   patchCard(entry, { targets: card.targets.map((t) => (t.tokenId === tokenId ? { ...t, save: result } : t)) });
-  // Topple, on a target it surely hit that fails the save: Prone (Apply Rules Automatically; else Knock Prone is offered).
-  if (card.mastery?.property === 'Topple' && !result.success && rulesOf(view.token.worldId).applyRules && hitTargets(card).some((h) => h.known && h.tokenId === tokenId)) addCondition(view.token, 'Prone');
+  // Topple, on a target it surely hit that fails the save: Prone (Table Settings → Weapon Mastery On A Hit; else Knock Prone is offered).
+  if (card.mastery?.property === 'Topple' && !result.success && automates(rulesOf(view.token.worldId), 'autoMastery') && hitTargets(card).some((h) => h.known && h.tokenId === tokenId)) addCondition(view.token, 'Prone');
 }
 
 /**
