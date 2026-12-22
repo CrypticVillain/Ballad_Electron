@@ -21,6 +21,8 @@ import type { Invocation, PactBoon, Ruleset } from './types';
  *            Charisma modifier to each beam's damage, Eldritch Spear its range.
  *   Magical Cunning (2024), Eldritch Master  Pact Magic slots back: half
  *            (rounded up), or all of them with Eldritch Master.
+ *   Armor of Shadows  Mage Armor on themselves, at will: their Armor Class
+ *            13 + Dexterity modifier (a shield's +2 on top) while they wear no armor.
  */
 
 export const INVOCATION_SOURCE = 'Eldritch Invocation';
@@ -104,6 +106,23 @@ export function spellBoost(pc: Pick<PlayerCharacter, 'traits' | 'abilities'> & C
     range = rules.id === 'srd-5.1' ? '300 feet' : `${feet + 30 * warlockLevel(pc, rules)} feet`;
   }
   return { damage, range };
+}
+
+/** An equipped item that's body armor by its name (Leather Armor, Chain Mail, Breastplate, Plate…); a shield isn't. */
+const ARMOR_NAME = /\b(armor|mail|plate|breastplate|chain shirt|hide)\b/i;
+
+/**
+ * Armor of Shadows cast (Mage Armor on themselves): their Armor Class while
+ * it lasts, 13 + Dexterity modifier and a shield's +2; null for any other
+ * feature, in armor (Mage Armor ends when they don it), or if it's no better
+ * than their Armor Class now.
+ */
+export function shadowArmorAc(pc: Pick<PlayerCharacter, 'abilities' | 'ac' | 'inventory'>, feature: Pick<Feature, 'name'>): number | null {
+  if (feature.name !== 'Armor of Shadows') return null;
+  const worn = (pc.inventory ?? []).filter((it) => it.equipped !== false);
+  if (worn.some((it) => ARMOR_NAME.test(it.name) && !/shield/i.test(it.name))) return null;
+  const ac = 13 + modifier(pc.abilities.dex) + (worn.some((it) => /\bshield\b/i.test(it.name)) ? 2 : 0);
+  return ac > pc.ac ? ac : null;
 }
 
 /**

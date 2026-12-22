@@ -50,6 +50,8 @@ export type MulticlassConfig = {
   /** Half casters (Paladin, Ranger) and third casters (Eldritch Knight, Arcane Trickster): how their levels count toward the shared table, and the class level they cast from. */
   half: { round: 'up' | 'down'; from: number };
   third: { round: 'up' | 'down'; from: number };
+  /** The features a second class doesn't give again (2014: Extra Attack, Unarmored Defense, Channel Divinity's uses); default, the 2014 rules'. */
+  overlaps?: readonly string[];
 };
 
 /** The 2014 rules' (SRD 5.1's) 13s, by class. The 2024 rules' are the same (each class's primary ability). */
@@ -71,9 +73,9 @@ export const PREREQUISITES: Record<string, Ability[][]> = {
 const ALL_SKILLS = SKILLS.map((s) => s.name);
 
 /** How much of a shared feature this is: attacks past the first ("Extra Attack (2)"), uses ("Channel Divinity (2/rest)"). Null: not one that overlaps. */
-function overlap(name: string): { of: string; amount: number } | null {
+function overlap(name: string, overlaps: readonly string[] = ['Extra Attack', 'Unarmored Defense', 'Channel Divinity']): { of: string; amount: number } | null {
   const of = baseName(name);
-  if (!['Extra Attack', 'Unarmored Defense', 'Channel Divinity'].includes(of)) return null;
+  if (!overlaps.includes(of)) return null;
   return { of, amount: of === 'Unarmored Defense' ? 1 : Number(/\((\d+)/.exec(name)?.[1] ?? 1) };
 }
 
@@ -109,9 +111,9 @@ export function makeMulticlass(cfg: MulticlassConfig): MulticlassRules {
     const theirs = traits.filter((f) => others.some((c) => same(c.className, f.source) || same(classOf(c)?.name ?? '', f.source)));
     const out: { gained: T[]; had: (T & { from: string })[]; replaced: string[] } = { gained: [], had: [], replaced: [] };
     for (const g of gained) {
-      const o = overlap(g.trait.name);
-      const rivals = o ? theirs.filter((f) => overlap(f.name)?.of === o.of) : [];
-      const better = rivals.find((f) => overlap(f.name)!.amount >= o!.amount);
+      const o = overlap(g.trait.name, cfg.overlaps);
+      const rivals = o ? theirs.filter((f) => overlap(f.name, cfg.overlaps)?.of === o.of) : [];
+      const better = rivals.find((f) => overlap(f.name, cfg.overlaps)!.amount >= o!.amount);
       if (better) out.had.push({ ...g, from: better.source });
       else {
         out.gained.push(g);

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ClassEntry } from '@/lib/model';
 import { RULESETS } from '../index';
+import { backOnShortRest, longRest, shortRest } from '@/lib/tabletop';
 import { CLASSES_2024, INVOCATIONS_2024 } from './classes';
 
 const r = RULESETS['srd-5.2'];
@@ -129,7 +130,22 @@ test('features on the sheet: uses, dice and spells from the 2024 tables, brought
     const t = c.levels.flatMap((l) => l.features).find((f) => f.name === name)!;
     return r.toFeature(t, c.name, c, level, scores);
   };
-  assert.deepEqual(feature('barbarian', 'Rage', 6).uses, { max: 4, used: 0, reset: 'long' });
+  // Rage, Second Wind, Channel Divinity, Wild Shape: one use back on a short rest, all on a long one.
+  assert.deepEqual(feature('barbarian', 'Rage', 6).uses, { max: 4, used: 0, reset: 'long', recover: 1 });
+  assert.deepEqual(feature('fighter', 'Second Wind', 4).uses, { max: 3, used: 0, reset: 'long', recover: 1 });
+  assert.deepEqual(feature('cleric', 'Channel Divinity', 6).uses, { max: 3, used: 0, reset: 'long', recover: 1 });
+  assert.deepEqual(feature('druid', 'Wild Shape', 6).uses, { max: 3, used: 0, reset: 'long', recover: 1 });
+  assert.deepEqual(feature('fighter', 'Action Surge', 17).uses, { max: 2, used: 0, reset: 'short' });
+  assert.deepEqual(feature('monk', "Monk's Focus", 2).uses, { max: 2, used: 0, reset: 'short' });
+  assert.equal(feature('bard', 'Bardic Inspiration', 4).uses?.reset, 'long', 'before Font of Inspiration');
+  assert.deepEqual([feature('barbarian', 'Brutal Strike', 9).roll, feature('barbarian', 'Brutal Strike', 17).roll], ['1d10', '2d10']);
+  assert.equal(feature('monk', 'Uncanny Metabolism', 5).roll, '1d8+5');
+  assert.deepEqual([feature('paladin', "Paladin's Smite", 2).spell, feature('paladin', "Paladin's Smite", 2).uses?.max], ['Divine Smite', 1]);
+  assert.deepEqual([feature('paladin', 'Faithful Steed', 5).spell, feature('paladin', 'Faithful Steed', 5).uses?.reset], ['Find Steed', 'long']);
+  assert.deepEqual(feature('ranger', 'Tireless', 10).uses, { max: 2, used: 0, reset: 'long' });
+  assert.equal(feature('ranger', 'Tireless', 10).roll, '1d8+2');
+  assert.deepEqual(feature('wizard', 'Signature Spells', 20).uses, { max: 2, used: 0, reset: 'short' });
+  assert.equal(feature('rogue', 'Stroke of Luck', 20).uses?.reset, 'short');
   assert.equal(feature('fighter', 'Second Wind', 4).roll, '1d10+4');
   assert.equal(feature('fighter', 'Second Wind', 4).uses?.max, 3);
   assert.equal(feature('monk', 'Martial Arts', 11).roll, '1d10+3');
@@ -149,7 +165,20 @@ test('features on the sheet: uses, dice and spells from the 2024 tables, brought
   // Leveling a barbarian from 5 to 6: one more rage, the spent one stays spent.
   const rage = { ...feature('barbarian', 'Rage', 5), uses: { max: 3, used: 1, reset: 'long' as const } };
   const [grown] = r.refreshFeatures([rage], [{ className: 'Barbarian', classId: 'barbarian', subclass: '', level: 6 }], scores);
-  assert.deepEqual(grown!.uses, { max: 4, used: 1, reset: 'long' });
+  assert.deepEqual(grown!.uses, { max: 4, used: 1, reset: 'long', recover: 1 });
+  // A sheet from before (all back on a long rest only) gets its short-rest use too.
+  const [old] = r.refreshFeatures([{ ...rage, uses: { max: 3, used: 2, reset: 'long' } }], [{ className: 'Barbarian', classId: 'barbarian', subclass: '', level: 5 }], scores);
+  assert.deepEqual(old!.uses, { max: 3, used: 2, reset: 'long', recover: 1 });
+});
+
+test('2024 rests: Rage, Second Wind, Channel Divinity and Wild Shape give one use back on a short rest, all on a long one', () => {
+  const pc = (used: number, uses: { max: number; reset: 'short' | 'long'; recover?: number }) => ({ id: 'f', name: 'X', source: 'Class', text: '', uses: { ...uses, used } });
+  const traits = [pc(3, { max: 4, reset: 'long', recover: 1 }), pc(2, { max: 2, reset: 'short' }), pc(1, { max: 1, reset: 'long' }), pc(0, { max: 2, reset: 'long', recover: 1 })];
+  const short = shortRest({ traits }).traits!;
+  assert.deepEqual(short.map((f) => f.uses!.used), [2, 0, 1, 0]);
+  assert.deepEqual(shortRest({ traits: short }).traits!.map((f) => f.uses!.used), [1, 0, 1, 0], 'another short rest, another use');
+  assert.deepEqual(longRest({ hp: { current: 1, max: 10, temp: 0 }, slots: [], traits }).traits!.map((f) => f.uses!.used), [0, 0, 0, 0]);
+  assert.deepEqual(traits.map(backOnShortRest), [true, true, false, false]);
 });
 
 test('every feature for Add Feature: rebuilt from the 2024 classes (and the ruleset’s species, backgrounds, feats)', () => {
@@ -187,6 +216,12 @@ test('2024 multiclassing: prerequisites by primary ability, half casters rounded
   const both = mc.multiclassSlots([e('sorcerer', 3), e('warlock', 3)]);
   assert.deepEqual(both.slots!.slice(0, 3), [4, 2, 0]);
   assert.deepEqual(both.pact, { level: 2, max: 2 });
+  // Each class's Channel Divinity is its own in 2024 (a cleric's doesn't stand in for a paladin's); a second Extra Attack still isn't gained.
+  const cd = (source: string) => ({ id: source, name: 'Channel Divinity', source, text: '', uses: null });
+  const settled = mc.settleFeatures([cd('Cleric')], r.featuresAt(cls('paladin'), 3, false), [e('cleric', 6)]);
+  assert.deepEqual([settled.gained.map((g) => g.trait.name), settled.had.length], [['Channel Divinity'], 0]);
+  const attack = { id: 'x', name: 'Extra Attack', source: 'Fighter', text: '', uses: null };
+  assert.equal(mc.settleFeatures([attack], r.featuresAt(cls('paladin'), 5, false), [e('fighter', 5)]).had.map((h) => h.trait.name).join(), 'Extra Attack');
   // The 2014 rules still round down and start half casters at 2.
   assert.equal(RULESETS['srd-5.1'].multiclass.casterLevel([e('wizard', 2), e('paladin', 3)]), 3);
   assert.equal(RULESETS['srd-5.1'].multiclass.castsYet(e('paladin', 1)), false);

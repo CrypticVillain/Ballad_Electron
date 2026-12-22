@@ -164,10 +164,18 @@ export function longRest(pc: Pick<PlayerCharacter, 'hp' | 'slots' | 'pact' | 'hi
   };
 }
 
-/** A short rest: the uses of features that come back on one, and a multiclass warlock's Pact Magic (hit points are spent from hit dice by hand). */
+/**
+ * A short rest: the uses of features that come back on one (all of them; a
+ * long-rest feature's `recover`, that many: 2024's Rage gives one back), and
+ * a multiclass warlock's Pact Magic (hit points are spent from hit dice by hand).
+ */
 export function shortRest(pc: { traits?: Feature[]; pact?: PlayerCharacter['pact'] }): Pick<PlayerCharacter, 'traits' | 'pact'> {
-  return { traits: restoreUses(pc.traits, ['short']), ...(pc.pact ? { pact: { ...pc.pact, used: 0 } } : {}) };
+  const traits = restoreUses(pc.traits, ['short']).map((f) => (f.uses?.reset === 'long' && f.uses.recover && f.uses.used > 0 ? { ...f, uses: { ...f.uses, used: Math.max(0, f.uses.used - f.uses.recover) } } : f));
+  return { traits, ...(pc.pact ? { pact: { ...pc.pact, used: 0 } } : {}) };
 }
+
+/** Whether a short rest gives any of a feature's spent uses back. */
+export const backOnShortRest = (f: Pick<Feature, 'uses'>) => Boolean(f.uses && f.uses.used > 0 && (f.uses.reset === 'short' || (f.uses.reset === 'long' && f.uses.recover)));
 
 const restoreUses = (traits: Feature[] = [], resets: string[]) => traits.map((f) => (f.uses && resets.includes(f.uses.reset) ? { ...f, uses: { ...f.uses, used: 0 } } : f));
 

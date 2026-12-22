@@ -441,7 +441,7 @@ export function FeatureDialog({ pc, id, onClose }: { pc: PlayerCharacter; id?: s
               placeholder="—"
               onChange={(e) => {
                 const max = num(e.target.value, 0, 999);
-                set({ uses: max ? { max, used: Math.min(draft.uses?.used ?? 0, max), reset: draft.uses?.reset ?? 'long' } : null });
+                set({ uses: max ? { ...draft.uses, max, used: Math.min(draft.uses?.used ?? 0, max), reset: draft.uses?.reset ?? 'long' } : null });
               }}
               className="w-10 bg-transparent outline-none"
             />
