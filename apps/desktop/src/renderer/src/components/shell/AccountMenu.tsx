@@ -1,5 +1,6 @@
 import { useNavigate } from '@tanstack/react-router';
-import { CircleUserRoundIcon, KeyboardIcon, LogOutIcon, SettingsIcon, SunMoonIcon, UserCogIcon, UserPlusIcon } from 'lucide-react';
+import { useEffect } from 'react';
+import { CircleUserRoundIcon, CloudIcon, KeyboardIcon, LogOutIcon, SettingsIcon, SunMoonIcon, UserCogIcon, UserPlusIcon } from 'lucide-react';
 import { AccountAvatar } from '@/components/shared/AccountAvatar';
 import {
   DropdownMenu,
@@ -21,10 +22,12 @@ import { placeBefore } from '@/lib/actions';
 import { useDragList } from '@/components/shared/dragList';
 import type { TabletopRole } from '@/lib/model';
 import { accountName, useAccounts, useCurrentAccount } from '@/stores/accounts';
+import { startCloudStatus, useCloud } from '@/stores/cloud';
 import { usePreferences } from '@/stores/preferences';
 import { useUi } from '@/stores/ui';
 import { cn } from '@/lib/utils';
 import { BADGE_DOT, invitesLabel, useInviteCounts } from '@/tabletop/members/invites';
+import { linkedLabel } from '../../../../shared/cloud/status';
 import type { ThemeSource } from '../../../../shared/ipc';
 import { ROLES, switchRole } from './RoleToggle';
 import { useMenuFocus } from './useMenuFocus';
@@ -39,7 +42,8 @@ const THEMES: { value: ThemeSource; label: string }[] = [
  * AccountMenu — the account icon above Settings at the bottom of the rail
  * (Overture's): the current account (Account Settings), the other signed-in
  * accounts to switch to, Add Another Account, Appearance, Settings and Sign
- * Out; in Tabletop, whether you're the GM or a player. Worlds are in the world menu
+ * Out; in Tabletop, whether you're the GM or a player. The account linked to
+ * the Monospace account says so (its email, and a cloud beside it in the list). Worlds are in the world menu
  * (the mark at the top).
  */
 export function AccountMenu({ className }: { className: string }) {
@@ -59,6 +63,10 @@ export function AccountMenu({ className }: { className: string }) {
   const inTabletop = useSection() === 'tabletop';
   const invites = useInviteCounts();
   const anyInvites = accounts.some((a) => invites[a.id]);
+  // The local account linked to the Monospace account, if any (nothing at all without a cloud in this copy).
+  useEffect(startCloudStatus, []);
+  const cloud = useCloud();
+  const linked = linkedLabel(cloud, current?.id);
 
   return (
     <DropdownMenu>
@@ -78,6 +86,11 @@ export function AccountMenu({ className }: { className: string }) {
           <span className="flex min-w-0 flex-col">
             <span className="truncate text-sm font-medium">{name}</span>
             <span className="truncate text-[12px] text-muted-foreground">{current?.plays?.length ? `Plays ${current.plays.join(' & ')}` : current?.email || 'On this computer'}</span>
+            {linked && (
+              <span className="flex items-center gap-1 truncate text-[12px] text-muted-foreground">
+                <CloudIcon className="size-3 shrink-0" /> {linked}
+              </span>
+            )}
           </span>
         </DropdownMenuLabel>
         <DropdownMenuItem onSelect={() => current && ui.openAccount({ kind: 'settings', id: current.id })}>
@@ -113,6 +126,7 @@ export function AccountMenu({ className }: { className: string }) {
                   account.email && <span className="truncate text-[11px] text-muted-foreground">{account.email}</span>
                 )}
               </span>
+              {linkedLabel(cloud, account.id) && <CloudIcon aria-label="Linked to your Monospace account" className="size-3.5 shrink-0 text-muted-foreground" />}
               {invites[account.id] ? <span className="shrink-0 rounded-full bg-primary px-1.5 py-px font-mono text-[10px] text-primary-foreground">{invitesLabel(invites[account.id]!)}</span> : null}
             </DropdownMenuRadioItem>
           ))}

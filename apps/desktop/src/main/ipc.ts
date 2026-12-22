@@ -10,6 +10,10 @@ import path from 'node:path';
 import { IPC, type AppConfig, type SaveBinaryInput, type SavePdfInput, type SaveTextInput, type TableAct, type ThemeSource } from '../shared/ipc';
 import { activeStarter, addAccount, getRegistry, listWorlds, openAccount, reorderAccounts, signInAccount, signOutAccount, updateAccount } from './accounts';
 import { appIconChoice, setAppIconChoice } from './appIcon';
+import type { CloudAnswer } from '../shared/cloud/status';
+import { beginKey, cancelDeletion, cancelKey, cancelSignIn, checkKey, cloudStatus, finishKey, sendCode, signInWithGoogle, signOut, unlock, verifyCode, waitForLink } from './cloud/account';
+import { endDeletionCode, requestDeletion, sendDeletionCode, waitForDeletionLink } from './cloud/deletion';
+import { CloudError } from './cloud/failure';
 import { appUpdateNow, checkForAppUpdate, downloadAppUpdate, restartToUpdate, setAutoUpdate } from './appUpdates';
 import { installerChoice, installerStyle } from './installChoices';
 import { applyLook, applyToAll, suiteLook, watchSuiteLook } from './look';
@@ -93,6 +97,32 @@ export function registerIpcHandlers() {
     closePlayWindow();
     if (!openAccount(id)) throw new Error('That account can’t be opened.');
   });
+
+  // The Monospace account (main/cloud/): without a cloud in this copy, only status() answers (available: false).
+  handle(IPC.cloudStatus, () => cloudStatus());
+  handle(IPC.cloudGoogle, (_event, localId) => signInWithGoogle(localId));
+  handle(IPC.cloudSendCode, (_event, email, localId) => sendCode(email, localId));
+  handle(IPC.cloudWaitForLink, () => waitForLink());
+  handle(IPC.cloudVerifyCode, (_event, email, code) => verifyCode(email, code));
+  handle(IPC.cloudCancelSignIn, () => cancelSignIn());
+  handle(IPC.cloudSignOut, () => signOut());
+  handle(IPC.cloudCheck, async (): Promise<CloudAnswer> => {
+    try {
+      await checkKey();
+      return { ok: true, value: null };
+    } catch (error) {
+      return { ok: false, why: error instanceof CloudError ? error.why : 'other', message: (error as Error).message };
+    }
+  });
+  handle(IPC.cloudBeginKey, () => beginKey());
+  handle(IPC.cloudFinishKey, (_event, lastFour) => finishKey(lastFour));
+  handle(IPC.cloudCancelKey, () => cancelKey());
+  handle(IPC.cloudUnlock, (_event, typed) => unlock(typed));
+  handle(IPC.cloudDeletionCode, () => sendDeletionCode());
+  handle(IPC.cloudDeletionLink, () => waitForDeletionLink());
+  handle(IPC.cloudDeleteAccount, (_event, code) => requestDeletion(code));
+  handle(IPC.cloudEndDeletion, () => endDeletionCode());
+  handle(IPC.cloudCancelDeletion, () => cancelDeletion());
 
   handle(IPC.importMap, (event) => importMapImage(event.sender));
   handle(IPC.importMusic, (event) => importMusic(event.sender));

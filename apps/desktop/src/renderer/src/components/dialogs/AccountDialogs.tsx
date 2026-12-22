@@ -22,17 +22,20 @@ import { Switch } from '@/components/ui/switch';
 import { accountName, useAccounts } from '@/stores/accounts';
 import { useUi } from '@/stores/ui';
 import type { Account } from '../../../../shared/ipc';
+import { MonospaceAccount } from './MonospaceAccount';
 
 /**
  * The account dialogs (Overture's), opened from the account menu (the
  * account icon above Settings) and the world menu:
  *
  *   Add        sign in another account (or sign a signed-out one back in)
- *   Settings   an account's name and email, its worlds, Sign Out
+ *   Settings   an account's name and email, its worlds, its Monospace
+ *              account (MonospaceAccount.tsx), Sign Out
  *   Sign Out   confirms; the account's vault stays on this computer
  *
- * Accounts are kept on this computer until sign-in (with a password, and
- * sync) arrives.
+ * Accounts are local profiles, kept on this computer. One of them can be
+ * linked to the Monospace account you sign in to (its Account Settings);
+ * nothing is synced yet (docs/shared-table.md, phase 1).
  */
 export function AccountDialogs() {
   const dialog = useUi((s) => s.account);
@@ -79,7 +82,7 @@ function AddAccount({ open, onClose }: { open: boolean; onClose: () => void }) {
       <DialogContent className="sm:max-w-[440px]">
         <DialogHeader>
           <DialogTitle>Add Another Account</DialogTitle>
-          <DialogDescription>Each account has its own worlds, and you can stay signed in to several at once. Accounts are kept on this computer until sign-in with a password arrives.</DialogDescription>
+          <DialogDescription>Each account has its own worlds, and you can stay signed in to several at once. Accounts are kept on this computer; one can be linked to your Monospace account from its Account Settings.</DialogDescription>
         </DialogHeader>
         <form
           className="flex flex-col gap-4"
@@ -188,6 +191,7 @@ function AccountSettings({ id, onClose }: { id: string | null; onClose: () => vo
             <Label>{owned.length === 1 ? '1 World' : `${owned.length} Worlds`}</Label>
             <p className="text-[13px] text-muted-foreground">{owned.map((w) => w.name || 'Untitled World').join(' · ') || 'None yet'}</p>
           </div>
+          {id && <MonospaceAccount accountId={id} />}
           <DialogFooter className="sm:justify-between">
             <Button type="button" variant="outline" className="text-destructive" disabled={signedIn < 2} onClick={() => account && useUi.getState().openAccount({ kind: 'signOut', id: account.id })}>
               Sign Out

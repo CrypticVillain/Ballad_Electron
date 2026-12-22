@@ -60,8 +60,27 @@ export const IPC = {
   savePicture: 'files:save-picture',
   openManuscript: 'files:open-manuscript',
   openBackup: 'files:open-backup',
+  cloudStatus: 'cloud:status',
+  cloudChanged: 'cloud:changed',
+  cloudGoogle: 'cloud:google',
+  cloudSendCode: 'cloud:send-code',
+  cloudWaitForLink: 'cloud:wait-for-link',
+  cloudVerifyCode: 'cloud:verify-code',
+  cloudCancelSignIn: 'cloud:cancel-sign-in',
+  cloudSignOut: 'cloud:sign-out',
+  cloudCheck: 'cloud:check',
+  cloudBeginKey: 'cloud:begin-key',
+  cloudFinishKey: 'cloud:finish-key',
+  cloudCancelKey: 'cloud:cancel-key',
+  cloudUnlock: 'cloud:unlock',
+  cloudDeletionCode: 'cloud:deletion-code',
+  cloudDeletionLink: 'cloud:deletion-link',
+  cloudDeleteAccount: 'cloud:delete-account',
+  cloudEndDeletion: 'cloud:end-deletion',
+  cloudCancelDeletion: 'cloud:cancel-deletion',
 } as const;
 
+import type { CloudAnswer, CloudStatus } from './cloud/status';
 import type { Appearance, SuiteAppearance } from './themes/appearance';
 import type { StyleId } from './themes/styles';
 import type { AppUpdateStatus } from './updates';
@@ -173,6 +192,42 @@ export type BalladApi = {
     openManuscript(): Promise<OpenedManuscript | null>;
     /** Settings → Data → Import A Backup: asks for a backup (an Open dialog) and reads it as text; null if cancelled. */
     openBackup(): Promise<{ name: string; text: string } | null>;
+  };
+  /**
+   * The Monospace account (main/cloud/): signing in, linked to one local account, and its key. Never a token, a
+   * session or a key: only what shared/cloud/status.ts says. Without a cloud in this copy, status() says it isn't
+   * available and nothing else does anything.
+   */
+  cloud: {
+    status(): Promise<CloudStatus>;
+    /** Whenever who's signed in, the link, the key or a deletion changes. Returns how to stop listening. */
+    onStatus(listener: (status: CloudStatus) => void): () => void;
+    /** Signs in with Google in the browser, linking local account `localId`; resolves when it comes back. */
+    signInWithGoogle(localId: string): Promise<CloudAnswer>;
+    /** Emails a sign-in code and link, for linking `localId`; then waitForLink() or verifyCode(). */
+    sendCode(email: string, localId: string): Promise<CloudAnswer>;
+    waitForLink(): Promise<CloudAnswer>;
+    verifyCode(email: string, code: string): Promise<CloudAnswer>;
+    cancelSignIn(): Promise<void>;
+    /** Signs out of the Monospace account here, which unlinks the local account (nothing on this computer goes). */
+    signOut(): Promise<void>;
+    /** Asks the account again how its key stands (offline before). */
+    check(): Promise<CloudAnswer>;
+    /** A recovery key: the first computer's (with the account's key), or a new one. Shown once: its letters, in groups. */
+    beginKey(): Promise<CloudAnswer<string>>;
+    /** The recovery key's last four characters, typed back: it's kept. */
+    finishKey(lastFour: string): Promise<CloudAnswer>;
+    cancelKey(): Promise<void>;
+    /** Another computer: the account's key, opened with the recovery key. */
+    unlock(recoveryKey: string): Promise<CloudAnswer>;
+    /** Delete Monospace Account: emails a sign-in code (answers the address). */
+    deletionCode(): Promise<CloudAnswer<string>>;
+    /** True when the email's link was clicked (no code to type). */
+    deletionLink(): Promise<boolean>;
+    /** Asks for the deletion with the code (or the link): answers when it'll be deleted (ms). */
+    deleteAccount(code: string): Promise<CloudAnswer<number>>;
+    endDeletion(): Promise<void>;
+    cancelDeletion(): Promise<CloudAnswer>;
   };
   /** Play's table (main/table.ts: a server's part, on this computer). */
   table: {

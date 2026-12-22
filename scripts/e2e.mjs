@@ -64,6 +64,8 @@ const AREAS = [
   { when: /components\/shell\/(Spaces|layouts)|components\/dialogs\/ManageLayout/, files: ['bible', 'maps', 'sharing', 'settings'] },
   { when: /components\/shell\/|components\/shared\/HistoryArrows/, files: ['core', 'modules', 'settings'] },
   { when: /components\/dialogs\/(Settings|Help|Account)|stores\/(preferences|ui|accounts)|components\/shared\/TimeField|lib\/dates/, files: ['settings'] },
+  // The Monospace account: Account Settings, the account menu, signing in (none without a cloud in the build).
+  { when: /components\/dialogs\/(Account|MonospaceAccount)|components\/shell\/AccountMenu|stores\/(cloud|accounts)|src\/(main|shared)\/cloud\//, files: ['account'] },
   { when: /components\/dialogs\/(Search|New|World)/, files: ['core'] },
   // Sharing between the GM and players.
   { when: /components\/tabletop\/Sharing/, files: ['sharing'] },
