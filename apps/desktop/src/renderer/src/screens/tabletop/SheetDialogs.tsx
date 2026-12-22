@@ -15,6 +15,7 @@ import { newId, type Feature, type Item, type PlayerCharacter } from '@/lib/mode
 import { cn } from '@/lib/utils';
 import type { Ruleset } from '@/lib/rulesets';
 import { useCharacterRuleset } from '@/lib/rulesets/hooks';
+import { INVOCATION_SOURCE, invocationFeature, PACT_BOON_SOURCE, pactBoonFeature } from '@/lib/rulesets/warlock';
 
 /**
  * The sheet's add and edit dialogs for items, spells, features and attacks.
@@ -377,7 +378,7 @@ export function AttackDialog({ pc, index, onClose }: { pc: PlayerCharacter; inde
 
 const KIND_LABEL = { action: 'Action', bonus: 'Bonus Action', reaction: 'Reaction', passive: 'Passive' } as const;
 const RESET_LABEL = { short: 'Short Rest', long: 'Long Rest', none: 'Never' } as const;
-const SOURCES = ['Species', 'Class', 'Subclass', 'Background', 'Feat', 'Other'];
+const SOURCES = ['Species', 'Class', 'Subclass', 'Background', 'Feat', INVOCATION_SOURCE, PACT_BOON_SOURCE, 'Other'];
 
 export function FeatureDialog({ pc, id, onClose }: { pc: PlayerCharacter; id?: string; onClose: () => void }) {
   const rules = useCharacterRuleset(pc);
@@ -387,10 +388,19 @@ export function FeatureDialog({ pc, id, onClose }: { pc: PlayerCharacter; id?: s
   const [draft, setDraft] = useState<Feature>(() => (adding ? { id: newId(), name: '', source: 'Other', text: '', action: 'passive', uses: null } : { ...(pc.traits ?? []).find((f) => f.id === id)! }));
   const [group, setGroup] = useState<string | null>(null);
   const set = (changes: Partial<Feature>) => setDraft((d) => ({ ...d, ...changes }));
+  // The ruleset's features, and a warlock's invocations and (2014) Pact Boons, to set by hand.
+  const entries = useMemo(
+    () => [
+      ...rules.features,
+      ...rules.invocations.map((i) => ({ ...i, source: INVOCATION_SOURCE, group: 'Class' as const })),
+      ...rules.pactBoons.map((b) => ({ ...b, source: PACT_BOON_SOURCE, group: 'Class' as const, level: 3 })),
+    ],
+    [rules],
+  );
   const rows = (query: string) =>
-    rules.features.filter((f) => (!group || f.group === group) && matches(query, f.name, f.source))
+    entries.filter((f) => (!group || f.group === group) && matches(query, f.name, f.source))
       .sort((a, b) => nameRank(query, a.name) - nameRank(query, b.name) || own(b.source) - own(a.source) || (a.level ?? 0) - (b.level ?? 0) || a.name.localeCompare(b.name))
-      .map((f, i) => ({ id: String(rules.features.indexOf(f)), name: f.name, meta: `${f.source}${f.level ? ` · Level ${f.level}` : ''}`, text: f.text, key: i }));
+      .map((f, i) => ({ id: String(entries.indexOf(f)), name: f.name, meta: `${f.source}${f.level ? ` · Level ${f.level}` : ''}`, text: f.text, key: i }));
   const save = () => {
     const feature = { ...draft, name: draft.name.trim() };
     const traits = pc.traits ?? [];
@@ -413,9 +423,11 @@ export function FeatureDialog({ pc, id, onClose }: { pc: PlayerCharacter; id?: s
         </span>
       }
       onPick={(index) => {
-        const f = rules.features[Number(index)]!;
+        const f = entries[Number(index)]!;
         const { cls, level } = rules.featureOwner(classes, f);
-        const picked = rules.toFeature(f, f.source, cls, level, pc.abilities);
+        const invocation = f.source === INVOCATION_SOURCE ? rules.invocations.find((i) => i.name === f.name) : undefined;
+        const boon = f.source === PACT_BOON_SOURCE ? rules.pactBoons.find((b) => b.name === f.name) : undefined;
+        const picked = invocation ? invocationFeature(invocation) : boon ? pactBoonFeature(boon) : rules.toFeature(f, f.source, cls, level, pc.abilities);
         setDraft((d) => ({ ...picked, id: d.id, uses: picked.uses ? { ...picked.uses, used: Math.min(d.uses?.used ?? 0, picked.uses.max) } : picked.uses }));
       }}
       saveLabel={adding ? 'Add Feature' : 'Save'}
@@ -450,6 +462,14 @@ export function FeatureDialog({ pc, id, onClose }: { pc: PlayerCharacter; id?: s
         </Field>
         <Field label="Roll">
           <input value={draft.roll ?? ''} placeholder="1d10+3" onChange={(e) => set({ roll: e.target.value.trim() || undefined })} className={cn(TEXT, 'font-mono')} />
+        </Field>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Casts Without A Slot">
+          <input aria-label="Spell it casts" value={draft.spell ?? ''} placeholder="A Mystic Arcanum's spell, an invocation's" onChange={(e) => set({ spell: e.target.value || undefined })} className={TEXT} />
+        </Field>
+        <Field label="Picked For It">
+          <input aria-label="What was picked for it" value={draft.choice ?? ''} placeholder="Eldritch Blast, a dragon…" onChange={(e) => set({ choice: e.target.value || undefined })} className={TEXT} />
         </Field>
       </div>
       <label className="flex flex-col gap-1.5">

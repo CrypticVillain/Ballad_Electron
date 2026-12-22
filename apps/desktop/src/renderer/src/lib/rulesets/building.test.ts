@@ -10,13 +10,13 @@ import { emptyVault, type Feature, type ItemInfo, type PlayerCharacter, type Spe
 import { skillBonus } from '@/lib/tabletop';
 import { spellCard } from '@/play/sheet/cards';
 import { useVault } from '@/stores/vault';
-import { applyOrder, buildCharacterAt, expertiseAt, expertiseLevels, expertiseOptions, masteryOptions, orderCantrips, ordersAt, proficientWeapons, swapMastery, THIEVES_TOOLS, withExpertise, type BuildPicks, type LevelPicks } from './building';
+import { applyOrder, buildCharacterAt, expertiseAt, expertiseLevels, expertiseOptions, knownLanguages, languageOptions, languagesAt, masteryOptions, orderCantrips, ordersAt, proficientWeapons, swapMastery, THIEVES_TOOLS, withExpertise, withLanguages, type BuildPicks, type LevelPicks } from './building';
 import { RULESETS } from './index';
-import { levelPlan, levelUp, type LevelChoices } from './levelUp';
+import { levelPlan, levelUp, newSpellCounts, type LevelChoices } from './levelUp';
 import { findByRuleset } from './lookup';
 import type { OriginPicks } from './srd52/origins';
 import type { Ruleset } from './types';
-import { mageArmorAc, shadowArmorAc } from './warlock';
+import { arcanumLevel, heldInvocations, invocationsKnown, invocationStatus, mageArmorAc, shadowArmorAc } from './warlock';
 
 const R = RULESETS['srd-5.2'];
 const OLD = RULESETS['srd-5.1'];
@@ -277,4 +277,133 @@ test('what’s set by hand survives Level Up: an Armor Class typed in keeps its 
   assert.match(after.proficiencies!, /Cartographer's Tools/);
   const back = { ...after, ...applyOrder(after, 'Divine Order', null) };
   assert.equal(back.proficiencies, typed.proficiencies, 'the line typed in stays when the order comes off');
+});
+
+// ── Languages ──────────────────────────────────────────────────────────────
+
+test('languages a class level teaches: 2024 Deft Explorer (two, at ranger 2), 2014 Favored Enemy (one at 1, 6 and 14), each in the class table', () => {
+  assert.deepEqual(languagesAt(R, { id: 'ranger' }, 2), { count: 2, feature: 'Deft Explorer' });
+  assert.equal(languagesAt(R, { id: 'ranger' }, 1), null);
+  assert.deepEqual([1, 6, 14].map((l) => languagesAt(OLD, { id: 'ranger' }, l)?.count), [1, 1, 1]);
+  for (const rules of [R, OLD]) {
+    const ranger = rules.classes.find((c) => c.id === 'ranger')!;
+    for (let level = 1; level <= 20; level++) {
+      const grant = languagesAt(rules, ranger, level);
+      if (grant) assert.ok(ranger.levels[level - 1]!.features.some((f) => f.name.startsWith(grant.feature)), `${rules.short} ranger ${level}: ${grant.feature}`);
+    }
+  }
+  // Onto the "Languages:" line (none twice, no more than the count), or a line of their own.
+  const grant = { count: 2, feature: 'Deft Explorer' };
+  assert.equal(withLanguages('Simple Weapons\nLanguages: Common, Elvish', grant, ['elvish', 'Sylvan', 'Giant', 'Orc']), 'Simple Weapons\nLanguages: Common, Elvish, Sylvan, Giant');
+  assert.equal(withLanguages('Simple Weapons', grant, ['Sylvan']), 'Simple Weapons\nLanguages: Sylvan');
+  assert.equal(withLanguages('Simple Weapons', grant, []), 'Simple Weapons', 'skipped: unchanged');
+  assert.deepEqual(knownLanguages('Light Armor\nLanguages: Common, Draconic'), ['Common', 'Draconic']);
+  assert.ok(!languageOptions(R, { proficiencies: 'Languages: Common, Draconic' }).includes('Draconic'));
+  assert.ok(languageOptions(R, { proficiencies: '' }).includes('Undercommon'), 'the rare languages too');
+});
+
+test('Deft Explorer’s languages: picked at Level Up, or in the creator for a ranger made at 2 or more; skipped, set by hand', () => {
+  const d = (level: number, build?: BuildPicks) => draftOf(R, { level, classId: 'ranger', speciesId: 'human', backgroundId: 'soldier', classSkills: ['Survival', 'Perception', 'Stealth'], origin: { languages: ['Elvish', 'Dwarvish'] }, build });
+  const one = make(R, d(1));
+  assert.equal(levelPlan(R, one, { kind: 'advance', index: 0 }).languages?.feature, 'Deft Explorer');
+  const leveled = up(R, one, { languages: ['Sylvan', 'Giant'], expertise: ['Survival'] });
+  assert.deepEqual(knownLanguages(leveled.proficiencies), ['Common', 'Elvish', 'Dwarvish', 'Sylvan', 'Giant']);
+  assert.deepEqual(leveled.expertise, ['Survival'], 'Deft Explorer’s Expertise beside it');
+  const made = make(R, d(3, { levels: { 2: { languages: ['Sylvan', 'Giant'], expertise: ['Survival'] } } }));
+  assert.equal(made.proficiencies, up(R, leveled).proficiencies, 'made at 3 = leveled');
+  const skipped = make(R, d(3));
+  assert.deepEqual(knownLanguages(skipped.proficiencies), ['Common', 'Elvish', 'Dwarvish'], 'skipped: none added');
+  // 2014: Favored Enemy's language at the ranger's first level, in the creator.
+  const old = make(OLD, draftOf(OLD, { classId: 'ranger', speciesId: 'human', backgroundId: 'acolyte', build: { levels: { 1: { languages: ['Giant'] } } } }));
+  assert.ok(knownLanguages(old.proficiencies).includes('Giant'));
+});
+
+// ── A caster made past level 1: invocations, arcanum, spells ────────────────
+
+/**
+ * A class made at `target` by leveling one level at a time, with picks made
+ * the way a player would at each level (what Level Up asks for): new spells
+ * of the class's list up to the level its table gives, a warlock's
+ * invocations they qualify for, a 2014 Pact Boon, a Mystic Arcanum. Returns
+ * the picks and the sheet leveled.
+ */
+function walk(rules: Ruleset, classId: string, target: number) {
+  const listOf = (cls: string) => SPELLS.filter((s) => s.classes.includes(cls));
+  const pickSpells = (cls: string, known: { name: string }[], cantrips: number, spells: number, maxLevel: number) => {
+    const free = listOf(cls).filter((s) => !known.some((k) => k.name === s.name));
+    return [...free.filter((s) => s.level === 0).slice(0, cantrips), ...free.filter((s) => s.level > 0 && s.level <= maxLevel).slice(0, spells)].map((s) => ({ name: s.name, level: s.level }));
+  };
+  const cls = rules.classes.find((c) => c.id === classId)!;
+  const base = { str: 8, dex: 14, con: 13, int: 15, wis: 10, cha: 15 };
+  const first = rules.spellCounts(cls, 1, base);
+  const spells = pickSpells(cls.name, [], first.cantrips, first.spells, first.maxLevel);
+  const levels: Record<number, LevelPicks> = {};
+  const invocations = (pc: PlayerCharacter, classLevel: number, need: number, boon?: string) => {
+    const out: { name: string }[] = [];
+    for (const inv of rules.invocations) {
+      if (out.length >= need) break;
+      if (inv.learns) continue;
+      const have = [...(pc.traits ?? []).map((f) => f.name), ...out.map((o) => o.name), ...(boon ? [boon] : [])];
+      if (invocationStatus(inv, { level: classLevel, have, held: [...heldInvocations(pc.traits), ...out], cantrips: [] }).ok) out.push({ name: inv.name });
+    }
+    return out;
+  };
+  const d = (level: number) => draftOf(rules, { level, classId, speciesId: 'human', backgroundId: rules === R ? 'sage' : 'acolyte', base, spells, build: { levels } });
+  if (classId === 'warlock' && invocationsKnown(rules, 1)) levels[1] = { invocations: invocations(make(rules, d(1)), 1, invocationsKnown(rules, 1)) };
+  let pc = make(rules, d(1));
+  for (let level = 2; level <= target; level++) {
+    const plan = levelPlan(rules, pc, { kind: 'advance', index: 0 });
+    const counts = newSpellCounts(rules, plan.cls, level - 1, level, pc.abilities, pc.abilities);
+    const pick: LevelPicks = { spells: pickSpells(cls.name, pc.spells, counts.cantrips, counts.spells, counts.maxLevel) };
+    if (plan.getsBoon) pick.boon = 'Pact of the Blade';
+    if (plan.warlock) pick.invocations = invocations(pc, plan.classLevel, Math.max(0, plan.invocationsKnown - heldInvocations(pc.traits).length), pick.boon ?? undefined);
+    if (plan.arcanum) pick.arcanumSpell = listOf(cls.name).find((s) => s.level === plan.arcanum)!.name;
+    levels[level] = pick;
+    pc = up(rules, pc, pick);
+  }
+  return { levels, stepped: pc, direct: make(rules, d(target)) };
+}
+
+/** The class's spells on a sheet (not a species' or an invocation's), cantrips and leveled. */
+const classSpells = (pc: PlayerCharacter) => ({ cantrips: pc.spells.filter((s) => s.className === pc.className && s.level === 0).length, spells: pc.spells.filter((s) => s.className === pc.className && s.level > 0).length });
+
+for (const rules of [R, OLD]) {
+  for (const target of [5, 11, 17]) {
+    test(`${rules.short}: a level ${target} warlock made in the creator is the one leveled a level at a time (invocations, arcanum, spells)`, () => {
+      const { stepped, direct } = walk(rules, 'warlock', target);
+      assert.deepEqual(shape(direct), shape(stepped));
+      const warlock = rules.classes.find((c) => c.id === 'warlock')!;
+      assert.equal(heldInvocations(direct.traits).length, invocationsKnown(rules, target), 'every invocation the table gives');
+      const counts = rules.spellCounts(warlock, target, direct.abilities);
+      assert.deepEqual(classSpells(direct), { cantrips: counts.cantrips, spells: counts.spells }, 'cantrips and spells known/prepared by the table');
+      assert.ok(direct.spells.every((s) => s.level <= Math.max(counts.maxLevel, 0) || s.level === 0), 'no spell above the table’s level');
+      const arcana = (direct.traits ?? []).filter((f) => arcanumLevel(f.name) !== null);
+      assert.equal(arcana.length, [11, 13, 15, 17].filter((l) => l <= target).length);
+      for (const f of arcana) assert.equal(SPELLS.find((s) => s.name === f.spell)?.level, arcanumLevel(f.name), `${f.name}: a spell of its level`);
+      if (rules === OLD && target >= 3) assert.ok((direct.traits ?? []).some((f) => f.name === 'Pact of the Blade' && f.source === 'Pact Boon'), 'the 2014 Pact Boon');
+      if (rules === R) assert.ok(heldInvocations(make(rules, draftOf(rules, { classId: 'warlock', build: { levels: { 1: { invocations: [{ name: 'Armor of Shadows' }] } } } })).traits).length === 1, '2024: an invocation at level 1');
+    });
+  }
+  test(`${rules.short}: a level 9 wizard made in the creator is the one leveled a level at a time (spellbook or prepared spells)`, () => {
+    const { stepped, direct } = walk(rules, 'wizard', 9);
+    assert.deepEqual(shape(direct), shape(stepped));
+    const wizard = rules.classes.find((c) => c.id === 'wizard')!;
+    const counts = rules.spellCounts(wizard, 9, direct.abilities);
+    assert.deepEqual(classSpells(direct), { cantrips: counts.cantrips, spells: counts.spells });
+    assert.equal(counts.maxLevel, 5);
+    assert.ok(direct.spells.some((s) => s.level === 5), 'a 5th-level spell picked at 9');
+    if (rules === OLD) assert.equal(counts.spells, 6 + 2 * 8, '2014: six in the spellbook, two more a level');
+  });
+}
+
+test('every pick skipped: a level 11 warlock is still made, with the features to read and the rest left for the sheet', () => {
+  for (const rules of [R, OLD]) {
+    const pc = make(rules, draftOf(rules, { level: 11, classId: 'warlock', speciesId: 'human', backgroundId: rules === R ? 'sage' : 'acolyte' }));
+    assert.equal(pc.level, 11);
+    assert.deepEqual(heldInvocations(pc.traits), []);
+    const arcanum = (pc.traits ?? []).find((f) => arcanumLevel(f.name) === 6);
+    assert.ok(arcanum, 'the Mystic Arcanum feature, to read');
+    assert.equal(arcanum.spell, undefined, 'its spell set on the sheet');
+    assert.equal(pc.spells.length, 0);
+  }
 });

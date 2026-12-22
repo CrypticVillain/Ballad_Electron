@@ -13,9 +13,9 @@ import { updateRecord } from '@/lib/actions';
 import type { Trait } from '@/lib/compendium/classes';
 import { sameName, useItems, useSpells } from '@/lib/compendium';
 import { heldInvocations } from '@/lib/rulesets/warlock';
-import { expertiseOptions, masteryOptions, type OrderId } from '@/lib/rulesets/building';
+import { expertiseOptions, languageOptions, masteryOptions, type OrderId } from '@/lib/rulesets/building';
 import { useCharacterRuleset } from '@/lib/rulesets/hooks';
-import { featsOffered, improvedScores, levelPlan, levelUp, stylesOffered, type FeatPick, type LevelChoices, type LevelTarget } from '@/lib/rulesets/levelUp';
+import { featsOffered, improvedScores, levelPlan, levelUp, newSpellCounts, stylesOffered, type FeatPick, type LevelChoices, type LevelTarget } from '@/lib/rulesets/levelUp';
 import { findByRuleset } from '@/lib/rulesets/lookup';
 import { featById, featScores } from '@/lib/rulesets/srd52/origins';
 import { classLine, isMulticlass } from '@/lib/multiclass';
@@ -44,13 +44,14 @@ import { ArcanumStep, InvocationStep, PactBoonStep, TomeChoice, useCantripFacts,
  * the Epic Boon at 19, with feats picked from its feats (or named by hand). A
  * warlock picks Eldritch Invocations (and may swap one), a 2014 Pact Boon at
  * 3 and a Mystic Arcanum at 11, 13, 15 and 17 (LevelUpWarlock.tsx).
- * A class's Expertise asks for the skills it doubles, a rise in the Weapon
+ * A class's Expertise asks for the skills it doubles, its languages (2024
+ * Deft Explorer, 2014 Favored Enemy) for the ones learned, a rise in the Weapon
  * Mastery count for the new weapons, a 2024 Divine or Primal Order for the
  * role (lib/rulesets/building.ts). Any pick can be left: the sheet takes it
  * by hand later.
  */
-type Step = 'class' | 'hp' | 'subclass' | 'proficiencies' | 'features' | 'expertise' | 'mastery' | 'pact' | 'invocations' | 'arcanum' | 'asi' | 'spells' | 'review';
-const STEP_LABEL: Record<Step, string> = { class: 'Class', hp: 'Hit Points', subclass: 'Subclass', proficiencies: 'Proficiencies', features: 'Features', expertise: 'Expertise', mastery: 'Weapon Mastery', pact: 'Pact Boon', invocations: 'Invocations', arcanum: 'Mystic Arcanum', asi: 'Ability Scores', spells: 'Spells', review: 'Review' };
+type Step = 'class' | 'hp' | 'subclass' | 'proficiencies' | 'features' | 'expertise' | 'languages' | 'mastery' | 'pact' | 'invocations' | 'arcanum' | 'asi' | 'spells' | 'review';
+const STEP_LABEL: Record<Step, string> = { class: 'Class', hp: 'Hit Points', subclass: 'Subclass', proficiencies: 'Proficiencies', features: 'Features', expertise: 'Expertise', languages: 'Languages', mastery: 'Weapon Mastery', pact: 'Pact Boon', invocations: 'Invocations', arcanum: 'Mystic Arcanum', asi: 'Ability Scores', spells: 'Spells', review: 'Review' };
 
 /** The level goes in a class they have, one of the SRD's they take up, or another class they name. */
 type Target = { kind: 'advance'; index: number } | { kind: 'join'; id: string } | { kind: 'other' };
@@ -83,10 +84,10 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
   const styleOptions = plan.styles ? stylesOffered(rules, pc) : [];
   const [style, setStyle] = useState<string | null>(null);
   const scores = asi ? (asiMode === 'feat' && featRules ? featScores(pc.abilities, featRules, feat.choices ?? {}) : improvedScores(pc, asiMode, picks)) : pc.abilities;
-  const before = rules.spellCounts(cls, entry.level, pc.abilities);
-  const after = rules.spellCounts(cls, classLevel, scores);
-  const newCantrips = Math.max(0, after.cantrips - before.cantrips);
-  const newSpells = Math.max(0, after.spells - before.spells);
+  const counts = newSpellCounts(rules, cls, entry.level, classLevel, pc.abilities, scores);
+  const after = counts.total;
+  const newCantrips = counts.cantrips;
+  const newSpells = counts.spells;
   const [spells, setSpells] = useState<{ name: string; level: number }[]>([]);
   // A warlock's choices: a Pact Boon (2014, level 3), invocations (and one swapped), a Mystic Arcanum.
   const { arcanum, getsBoon } = plan;
@@ -115,6 +116,8 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
   const [expertise, setExpertise] = useState<string[]>([]);
   const [masteries, setMasteries] = useState<string[]>([]);
   const [order, setOrder] = useState<OrderId | null>(null);
+  const [languages, setLanguages] = useState<string[]>([]);
+  const languageFrom = plan.languages ? languageOptions(rules, { proficiencies }) : [];
   const expertiseFrom = plan.expertise ? expertiseOptions({ ...pc, skills: skill ? [...pc.skills, skill] : pc.skills }, plan.expertise) : [];
   const masteryFrom = plan.newMasteries ? masteryOptions(rules, { proficiencies }).filter((w) => !(pc.masteries ?? []).includes(w)) : [];
   const choices: LevelChoices = {
@@ -134,6 +137,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
     skill,
     instrument,
     expertise,
+    languages,
     masteries,
     order,
   };
@@ -149,6 +153,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
     ...(joined && (gives.proficiencies.length || skillChoices.length) ? (['proficiencies'] as Step[]) : []),
     'features',
     ...(plan.expertise ? (['expertise'] as Step[]) : []),
+    ...(plan.languages ? (['languages'] as Step[]) : []),
     ...(plan.newMasteries > 0 ? (['mastery'] as Step[]) : []),
     ...(getsBoon ? (['pact'] as Step[]) : []),
     ...(known > 0 ? (['invocations'] as Step[]) : []),
@@ -188,6 +193,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
     setExpertise([]);
     setMasteries([]);
     setOrder(null);
+    setLanguages([]);
   };
   const addAnother = () => {
     setChoosing(true);
@@ -467,6 +473,24 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
             </div>
           )}
 
+          {step === 'languages' && plan.languages && (
+            <div className="flex flex-col gap-4">
+              <p className="text-[14px] text-muted-foreground">
+                {plan.languages.feature}: {plan.languages.count === 1 ? 'a language' : `${plan.languages.count} languages`} of their choice{plan.languages.feature === 'Favored Enemy' ? ' (one their favored enemies speak, if they speak one)' : ''}. Or leave it, and add them to Proficiencies & Training on the sheet.
+              </p>
+              <div role="group" aria-label="Languages to learn" className="flex flex-wrap gap-1.5">
+                {languageFrom.map((l) => (
+                  <Pick key={l} on={languages.includes(l)} onClick={() => setLanguages(languages.includes(l) ? languages.filter((x) => x !== l) : [...languages, l].slice(-plan.languages!.count))}>
+                    {l}
+                  </Pick>
+                ))}
+              </div>
+              <p className="font-mono text-[12.5px] text-muted-foreground">
+                {languages.length} / {plan.languages.count}
+              </p>
+            </div>
+          )}
+
           {step === 'mastery' && (
             <div className="flex flex-col gap-4">
               <p className="text-[14px] text-muted-foreground">
@@ -598,6 +622,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
               {style && <Line label="Fighting Style">{featById(style)?.name}</Line>}
               {order && <Line label={plan.orders[0]?.feature ?? 'Order'}>{plan.orders.find((o) => o.id === order)?.name}</Line>}
               {plan.expertise && <Line label="Expertise">{expertise.join(', ') || 'None picked (set it on the sheet)'}</Line>}
+              {plan.languages && <Line label="Languages">{languages.join(', ') || 'None picked (add them on the sheet)'}</Line>}
               {plan.newMasteries > 0 && <Line label="Weapon Mastery">{masteries.join(', ') || 'None picked (set it on the sheet)'}</Line>}
               {result.changes.ac !== undefined && result.changes.ac !== pc.ac && (
                 <Line label="Armor Class">
