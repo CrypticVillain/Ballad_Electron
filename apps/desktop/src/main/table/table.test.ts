@@ -232,6 +232,8 @@ test('a character leaving a campaign: the GM\'s copy goes, the player\'s stays',
   player.side.leave('pc1', 'w1');
   assert.equal(record(gm.vault, 'pcs', 'pc1')?.deletedAt, net.now);
   assert.equal(record(player.vault, 'pcs', 'pc1')?.deletedAt, undefined);
+  // Their own Play window, open on that campaign (the GM's), is told: the character goes from the table there too.
+  assert.ok(player.window.flat().some((c) => c.collection === 'pcs' && c.id === 'pc1' && (c.record as { deletedAt?: string }).deletedAt === net.now));
   // The GM can't take a player's character out this way.
   gm.side.leave('pc1', 'w1');
   assert.equal(gm.window.length, 0);

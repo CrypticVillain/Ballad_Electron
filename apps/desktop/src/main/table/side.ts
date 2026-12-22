@@ -131,9 +131,9 @@ export class TableSide {
     const gone = leftSheet(tableMessage({ type: 'leaveSheet', from: me, ownerId: gm, worldId, pcId, at: this.now() }), this.read(gm));
     if (!gone) return;
     this.deliver(gm, gone);
-    // The player's own Play window, on that campaign: the character goes from the table there too.
+    // The player's own Play window, on that campaign (the GM's): the character goes from the table there too.
     const playing = this.hooks.playing();
-    if (playing?.ownerId === me && playing.worldId === worldId) this.hooks.show(gone);
+    if (playing?.ownerId === gm && playing.worldId === worldId) this.hooks.show(gone);
   }
 
   /** The campaigns the open account is invited to, not yet answered. */
