@@ -148,14 +148,15 @@ export const baseName = (name: string) => name.replace(/ \((d\d+|\d+|\d+ (uses?|
 
 /**
  * Adds features to a list; one that grows an earlier one ("Bardic Inspiration
- * (d8)" after "(d6)") takes its place, keeping the uses already spent.
+ * (d8)" after "(d6)") takes its place, keeping the uses already spent and
+ * what was picked for it (a 2014 ranger's favored enemies).
  */
 export function mergeFeatures(list: Feature[], added: Feature[]): Feature[] {
   const out = [...list];
   for (const f of added) {
     const at = out.findIndex((x) => x.source === f.source && baseName(x.name) === baseName(f.name) && x.name !== f.name);
     if (at < 0) out.push(f);
-    else out[at] = { ...f, id: out[at]!.id, uses: f.uses ? { ...f.uses, used: Math.min(out[at]!.uses?.used ?? 0, f.uses.max) } : f.uses };
+    else out[at] = { ...f, id: out[at]!.id, uses: f.uses ? { ...f.uses, used: Math.min(out[at]!.uses?.used ?? 0, f.uses.max) } : f.uses, ...(out[at]!.picks?.length && !f.picks ? { picks: out[at]!.picks } : {}) };
   }
   return out;
 }

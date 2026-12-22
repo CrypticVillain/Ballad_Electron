@@ -3,6 +3,7 @@ import type { Feature, ItemInfo, PlayerCharacter } from '@/lib/model';
 import { modifier, SKILLS } from '@/lib/tabletop';
 import { levelUp, type LevelChoices } from './levelUp';
 import { masteryCount } from './mastery';
+import { addFavored } from './ranger';
 import { FINESSE_WEAPONS, LIGHT_WEAPONS, WEAPON_MASTERY } from './srd52/rules';
 import type { Ruleset } from './types';
 import { invocationFeature, invocationsKnown } from './warlock';
@@ -31,12 +32,16 @@ import { invocationFeature, invocationsKnown } from './warlock';
  *                   "Languages:" line: 2024 Ranger 2 (Deft Explorer, two from
  *                   the language tables); 2014 Ranger 1, 6 and 14 (Favored
  *                   Enemy, one their favored enemy speaks).
+ *   Favored         (2014 ranger) favored enemies at 1, 6 and 14, favored
+ *                   terrains at 1, 6 and 10, kept on the features (ranger.ts).
  *   Past level 1    a character made at a higher level is made at level 1
  *                   (with level 1's picks: Expertise, an order, a 2024
- *                   warlock's invocation, a 2014 ranger's language) and taken
+ *                   warlock's invocation, a 2014 ranger's language, favored enemy
+ *                   and terrain) and taken
  *                   up a level at a time by Level Up's own logic (levelUp.ts),
  *                   with the picks made for each level: hit points, subclass,
- *                   Fighting Style, Expertise, languages, a 2014 Pact Boon,
+ *                   Fighting Style, Expertise, languages, favored enemies and
+ *                   terrains, a 2014 Pact Boon,
  *                   invocations, a Mystic Arcanum, ability scores or a feat,
  *                   and the level's new spells (newSpellCounts).
  */
@@ -314,6 +319,8 @@ export function buildSteps(rules: Ruleset, d: Draft, item: (name: string) => Ite
   }
   const first = picks.levels?.[1];
   pc = { ...pc, expertise: withExpertise(pc, expertiseAt(rules, cls, 1), first?.expertise), proficiencies: withLanguages(pc.proficiencies, languagesAt(rules, cls, 1), first?.languages) };
+  // A 2014 ranger's first favored enemy and terrain.
+  if (first?.favored) pc = { ...pc, traits: addFavored(addFavored(pc.traits ?? [], 'enemy', first.favored.enemy), 'terrain', first.favored.terrain) };
   // A 2024 warlock's first invocation (and Pact of the Tome's book), as Level Up adds them.
   const invocations = cls?.id === 'warlock' ? (first?.invocations ?? []).map((p) => ({ inv: rules.invocations.find((i) => i.name === p.name && i.level <= 1), choice: p.choice })).filter((p) => p.inv).slice(0, invocationsKnown(rules, 1)) : [];
   if (invocations.length) {

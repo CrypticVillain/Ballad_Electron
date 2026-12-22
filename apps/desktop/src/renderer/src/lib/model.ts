@@ -406,6 +406,12 @@ export type Feature = {
   /** What was picked for it: the cantrip an invocation improves (Agonizing Blast's Eldritch Blast), a 2024 cleric's Divine Order (Thaumaturge). */
   choice?: string;
   /**
+   * What was picked for it, one or more as it grows (kept when it grows): a
+   * 2014 ranger's favored enemies ("Undead", "Humanoids: Gnolls and Orcs")
+   * and favored terrains ("Forest"). lib/rulesets/ranger.ts.
+   */
+  picks?: string[];
+  /**
    * A bonus it adds to ability checks with some skills (lib/tabletop skillBonus):
    * an ability's modifier (at least `min`) and/or a flat number. Thaumaturge:
    * Wisdom (minimum +1) to Arcana and Religion. Gone with the feature.

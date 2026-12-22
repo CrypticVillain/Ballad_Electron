@@ -40,6 +40,8 @@ import { useVault } from '@/stores/vault';
 import { bringCharacter } from '@/tabletop/members/actions';
 import { campaignOptions, useCampaigns } from '@/tabletop/members/campaigns';
 import { ABILITIES, type Abilities, type Ability, type ItemInfo, type PlayerCharacter } from '@/lib/model';
+import { favoredAt, favoredPicks, type FavoredKind } from '@/lib/rulesets/ranger';
+import { FavoredPicks } from './RangerPicks';
 import { buildCharacterAt, buildSteps, expertiseAt, expertiseOptions, languageOptions, languagesAt, masteryOptions, orderCantrips, ordersAt, THIEVES_TOOLS, type BuildPicks, type LanguageGrant, type LevelPicks } from '@/lib/rulesets/building';
 import { featsOffered, improvedScores, levelPlan, newSpellCounts, stylesOffered } from '@/lib/rulesets/levelUp';
 import { heldInvocations, INVOCATION_SOURCE, invocationsKnown } from '@/lib/rulesets/warlock';
@@ -92,7 +94,7 @@ export function CharacterCreator() {
   const firstSpells = rules.spellCounts(cls, 1, rules.creation.finalScores(draft));
   const casts = firstSpells.maxLevel > 0 || firstSpells.cantrips > 0;
   // Class Choices: after the scores, when there's something to pick.
-  const choosing = draft.level > 1 || Boolean(cls && (ordersAt(rules, cls, 1).length || expertiseAt(rules, cls, 1) || languagesAt(rules, cls, 1) || (cls.id === 'warlock' && invocationsKnown(rules, 1)) || masteryCount(rules, { className: cls.name, classId: cls.id, level: draft.level })));
+  const choosing = draft.level > 1 || Boolean(cls && (ordersAt(rules, cls, 1).length || expertiseAt(rules, cls, 1) || languagesAt(rules, cls, 1) || favoredAt(rules, cls, 1) || (cls.id === 'warlock' && invocationsKnown(rules, 1)) || masteryCount(rules, { className: cls.name, classId: cls.id, level: draft.level })));
   const steps: Step[] = rules.creation.steps.filter((s) => s !== 'spells' || casts).flatMap((s): Step[] => (s === 'abilities' && choosing ? ['abilities', 'choices'] : [s]));
   const [step, setStep] = useState<Step>('basics');
   const at = Math.max(0, steps.indexOf(step));
@@ -808,6 +810,7 @@ function ChoicesStep({ draft, set, rules, itemNamed, spellLevel }: StepProps & {
   // Level 1's picks from the sheet before them (without the picks themselves).
   const firstFrom = first ? expertiseOptions({ ...steps[0]!, expertise: [] }, first) : [];
   const firstLanguages = languagesAt(rules, cls, 1);
+  const firstFavored = favoredAt(rules, cls, 1);
   const firstInvocations = cls?.id === 'warlock' ? invocationsKnown(rules, 1) : 0;
   return (
     <>
@@ -838,6 +841,11 @@ function ChoicesStep({ draft, set, rules, itemNamed, spellLevel }: StepProps & {
       )}
       {first && <ExpertisePicks title={`Level 1 · ${first.feature}`} from={firstFrom} count={first.count} picked={one.expertise ?? []} onChange={(expertise) => setLevel(1, { expertise })} />}
       {firstLanguages && <LanguagePicks title={`Level 1 · ${firstLanguages.feature}`} rules={rules} proficiencies={steps[0]!.proficiencies} grant={firstLanguages} picked={one.languages ?? []} onChange={(languages) => setLevel(1, { languages })} />}
+      {firstFavored && (
+        <section data-slot="card" aria-label="Level 1 favored enemy and terrain" className="flex flex-col gap-2 rounded-2xl border px-5 py-4">
+          <FavoredLevelPicks title="Level 1" totals={firstFavored} have={{ enemy: [], terrain: [] }} pick={one} onChange={(favored) => setLevel(1, { favored })} />
+        </section>
+      )}
       {firstInvocations > 0 && (
         <section data-slot="card" aria-label="Eldritch Invocations at 1st level" className="flex flex-col gap-2 rounded-2xl border px-5 py-4">
           <Label>Level 1 · Eldritch Invocations</Label>
@@ -906,6 +914,7 @@ function LevelCard({ rules, level, pc, after, pick, onChange }: { rules: Ruleset
       )}
       {plan.expertise && <ExpertisePicks title={plan.expertise.feature} from={expFrom} count={plan.expertise.count} picked={pick.expertise ?? []} onChange={(expertise) => onChange({ expertise })} />}
       {plan.languages && <LanguagePicks title={plan.languages.feature} rules={rules} proficiencies={pc.proficiencies} grant={plan.languages} picked={pick.languages ?? []} onChange={(languages) => onChange({ languages })} />}
+      {plan.favored && <FavoredLevelPicks title={`Level ${level}`} totals={plan.favored} have={{ enemy: favoredPicks(pc.traits, 'enemy'), terrain: favoredPicks(pc.traits, 'terrain') }} pick={pick} onChange={(favored) => onChange({ favored })} />}
       {plan.getsBoon && <PactBoonStep boons={rules.pactBoons} pick={pick.boon ?? null} onPick={(boon) => onChange({ boon: pick.boon === boon ? null : boon, tome: [] })} cantrips={pick.tome ?? []} onCantrips={(tome) => onChange({ tome })} sources={rules.sources} />}
       {needInvocations > 0 && (
         <section aria-label="Eldritch Invocations" className="flex flex-col gap-1.5">
@@ -980,6 +989,24 @@ function InvocationPicks({ rules, pc, level, need, pick, onChange }: { rules: Ru
       {!rules.pactBoons.length && chosen.some((p) => p.name === 'Pact of the Tome') && <TomeChoice picked={pick.tome ?? []} onChange={(tome) => onChange({ tome })} sources={rules.sources} />}
       {!cantrips.length && <p className="text-[12.5px] text-muted-foreground">Invocations that need a cantrip ask for one they know: pick cantrips on the Spells step first.</p>}
     </>
+  );
+}
+
+/**
+ * A 2014 ranger's favored enemies and terrains a level brings (as many as the
+ * feature holds now, less those picked at earlier levels); each can be left
+ * and picked on the feature's card later.
+ */
+export function FavoredLevelPicks({ title, totals, have, pick, onChange }: { title: string; totals: Record<FavoredKind, number>; have: Record<FavoredKind, string[]>; pick: Pick<LevelPicks, 'favored'>; onChange: (favored: NonNullable<LevelPicks['favored']>) => void }) {
+  const kinds = (['enemy', 'terrain'] as const).filter((k) => totals[k] - have[k].length > 0);
+  if (!kinds.length) return null;
+  return (
+    <div className="flex flex-col gap-2">
+      {kinds.map((k) => (
+        <FavoredPicks key={k} kind={k} title={`${title} · ${k === 'enemy' ? 'Favored Enemy' : 'Natural Explorer'}`} picked={pick.favored?.[k] ?? []} count={totals[k] - have[k].length} taken={have[k]} onChange={(picked) => onChange({ ...pick.favored, [k]: picked })} />
+      ))}
+      <p className="text-[12.5px] text-muted-foreground">Advantage on Survival checks to track a favored enemy and on Intelligence checks to recall what you know of it; the proficiency bonus twice on proficient Intelligence and Wisdom checks about a favored terrain. Or leave them, and pick on the feature’s card later.</p>
+    </div>
   );
 }
 

@@ -45,7 +45,9 @@ import { mageArmorAc } from '@/lib/rulesets/warlock';
 import { longRestBy, NO_LONG_REST } from '@/lib/rulesets/rest';
 import { rageFeature, rageNote } from '@/lib/rulesets/fighting';
 import { Switch } from '@/components/ui/switch';
-import { withExhaustion, exhaustionLevel } from '@/lib/rulesets/conditions';
+import { combineEdges, withExhaustion, exhaustionLevel } from '@/lib/rulesets/conditions';
+import { favoredRoll } from '@/lib/rulesets/ranger';
+import { FavoredToggles, useFavoredArmed } from './RangerPicks';
 import type { Ruleset } from '@/lib/rulesets';
 import { WeaponMastery } from './WeaponMastery';
 import { findByRuleset } from '@/lib/rulesets/lookup';
@@ -172,7 +174,7 @@ export function CharacterSheet({ pc, world, readOnly, crumb = 'Party' }: { pc: P
                   {ABILITIES.map((ability) => (
                     <div key={ability} className="flex flex-col items-center gap-1 rounded-xl border bg-muted/40 px-2 py-2.5">
                       <span className="label max-w-full truncate text-[9.5px]">{ABILITY_NAME[ability]}</span>
-                      <RollValue bonus={modifier(pc.abilities[ability])} label={`${ABILITY_NAME[ability]} Check`} big card={(o) => checkCard(pc.name, ability, pc.abilities[ability], forPc(pc, o, rules))} />
+                      <AbilityCheckValue pc={pc} ability={ability} rules={rules} />
                       <NumberInput
                         label={`${ABILITY_NAME[ability]} score`}
                         value={pc.abilities[ability]}
@@ -973,8 +975,10 @@ export function SkillsCard({ pc }: { pc: PlayerCharacter }) {
   const set = (changes: Partial<PlayerCharacter>) => updateRecord('pcs', pc.id, changes);
   const rules = useCharacterRuleset(pc);
   const tools = hasThievesTools(pc);
+  const favored = useFavoredArmed(pc);
   return (
     <Card title="Skills" meta="◉ Proficient · ● Expertise">
+      <FavoredToggles pc={pc} />
       <ul className="flex flex-col">
         {SKILLS.map((skill) => {
           const level = pc.expertise.includes(skill.name) ? 2 : pc.skills.includes(skill.name) ? 1 : 0;
@@ -1000,7 +1004,7 @@ export function SkillsCard({ pc }: { pc: PlayerCharacter }) {
                 ))}
               </span>
               <span className="w-7 font-mono text-[10px] text-muted-foreground uppercase">{skill.ability}</span>
-              <RollValue bonus={skillBonus(pc, skill.name)} label={skill.name} card={(o) => skillCard(pc, skill.name, o)} />
+              <RollValue bonus={skillBonus(pc, skill.name)} label={skill.name} card={(o) => skillCard(pc, skill.name, o)} offer={{ ...favoredRoll(pc, { skill: skill.name }, favored.armed), used: favored.used }} />
             </li>
           );
         })}
@@ -1019,28 +1023,52 @@ export function SkillsCard({ pc }: { pc: PlayerCharacter }) {
 
 // ── Pieces ───────────────────────────────────────────────────────────────
 
+/** What options the player turned on do to a roll (a 2014 ranger's Favored Enemy and Natural Explorer), and `used` to turn them off after it. */
+export type RollOffer = { advantage: boolean; bonus: number; notes: string[]; used: () => void };
+
 /**
  * A bonus you click to roll a d20 with it (Shift: advantage, Alt: disadvantage).
  * In Play Mode it rolls at the table: as `card` makes it (an attack with its
- * damage, a skill check), else as a plain d20 with the bonus.
+ * damage, a skill check), else as a plain d20 with the bonus. `offer`: what
+ * options the player turned on add (advantage, a bonus, the words on the
+ * roll), once; with none on, the roll is the plain one.
  */
-export function RollValue({ bonus, label, big, card }: { bonus: number; label: string; big?: boolean; card?: (o: SheetOptions) => Sent }) {
+export function RollValue({ bonus, label, big, card, offer }: { bonus: number; label: string; big?: boolean; card?: (o: SheetOptions) => Sent; offer?: RollOffer }) {
   const play = usePlayMode();
+  const extra = offer?.bonus ?? 0;
+  const changed = Boolean(offer && (offer.advantage || extra));
+  const roll = (e: ReactMouseEvent) => {
+    const picked = rollOptions(e);
+    const o: SheetOptions = changed ? { ...picked, mode: offer!.advantage ? combineEdges([picked.mode === 'normal' ? null : picked.mode, 'advantage']) : picked.mode, d20Extra: extra ? `${picked.d20Extra}+${extra}` : picked.d20Extra } : picked;
+    const notes = changed ? offer!.notes : [];
+    if (play) {
+      const sent = (card ?? ((x) => bonusCard(label, play.who, bonus, x)))(o);
+      play.send(notes.length ? { ...sent, card: { ...sent.card, facts: [...(sent.card.facts ?? []), { label: 'Options', value: notes.join(' · ') }] } } : sent);
+    } else rollCheckWith(bonus + extra, notes.length ? `${label} · ${notes.join(' · ')}` : label, o.mode);
+    if (changed) offer!.used();
+  };
   return (
-    <Hint label={`${label}: ${play ? 'Click to roll at the table · Shift: advantage · Alt: disadvantage' : ROLL_HINT}`}>
+    <Hint label={`${label}${changed ? ` (${offer!.notes.join(', ')})` : ''}: ${play ? 'Click to roll at the table · Shift: advantage · Alt: disadvantage' : ROLL_HINT}`}>
       <button
         type="button"
         aria-label={`Roll ${label}`}
-        onClick={(e) => (play ? play.send((card ?? ((o) => bonusCard(label, play.who, bonus, o)))(rollOptions(e))) : rollCheckWith(bonus, label, rollOptions(e).mode))}
+        onClick={roll}
         className={cn(
           'rounded-md px-1.5 font-mono tabular-nums transition-colors hover:bg-primary hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
           big ? 'font-display text-[30px] leading-none font-black' : 'text-[13px] font-semibold',
+          changed && 'ring-1 ring-primary',
         )}
       >
-        {signed(bonus)}
+        {signed(bonus + extra)}
       </button>
     </Hint>
   );
+}
+
+/** An ability's check, to roll: with what options the player turned on add (a 2014 ranger's Favored Enemy on an Intelligence check). */
+export function AbilityCheckValue({ pc, ability, rules }: { pc: PlayerCharacter; ability: Ability; rules: Ruleset }) {
+  const favored = useFavoredArmed(pc);
+  return <RollValue bonus={modifier(pc.abilities[ability])} label={`${ABILITY_NAME[ability]} Check`} big card={(o) => checkCard(pc.name, ability, pc.abilities[ability], forPc(pc, o, rules))} offer={{ ...favoredRoll(pc, { ability }, favored.armed), used: favored.used }} />;
 }
 
 /** Play Mode: sends something to the table's chat, just its words. */
