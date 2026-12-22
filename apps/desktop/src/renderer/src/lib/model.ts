@@ -434,6 +434,8 @@ export type PlayerCharacter = BaseRecord & {
   className: string;
   subclass: string;
   background: string;
+  /** Lawful Good…, or unset (2024: optional). */
+  alignment?: string;
   level: number;
   /** Experience points (an encounter's rewards add them; the sheet says when there's enough for the next level). */
   xp?: number;
@@ -445,6 +447,8 @@ export type PlayerCharacter = BaseRecord & {
   hp: { max: number; current: number; temp: number };
   ac: number;
   speed: number;
+  /** Medium or Small (the 2024 rules' species that pick one); unset: the species'. */
+  size?: string;
   /** Added to the DEX modifier for initiative (feats, items). */
   initiativeBonus: number;
   /** Spell slots per level 1-9: [max, used]. */
@@ -475,6 +479,8 @@ export type PlayerCharacter = BaseRecord & {
   notes: string;
   /** The SRD's species, class and subclass they were built from (lib/compendium/classes.ts), for leveling up. */
   speciesId?: string;
+  /** The 2024 rules' lineage, legacy or ancestry of their species (Drow, Infernal, Red…), for what it brings at later levels. */
+  lineageId?: string;
   classId?: string;
   subclassId?: string;
   /** The class's hit die (d8: 8). */
