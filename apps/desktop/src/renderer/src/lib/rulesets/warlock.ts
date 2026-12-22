@@ -107,6 +107,16 @@ export function spellBoost(pc: Pick<PlayerCharacter, 'traits' | 'abilities'> & C
 }
 
 /**
+ * What an invocation's spell does to the sheet, as facts for its card: Armor
+ * of Shadows' Mage Armor makes their Armor Class 13 + their Dexterity
+ * modifier while they wear no armor (both rulesets).
+ */
+export function invocationFacts(pc: Pick<PlayerCharacter, 'abilities'>, feature: Pick<Feature, 'source' | 'spell'>): { label: string; value: string }[] {
+  if (feature.source !== INVOCATION_SOURCE || feature.spell?.toLowerCase() !== 'mage armor') return [];
+  return [{ label: 'Armor Class', value: `${13 + modifier(pc.abilities.dex)} while unarmored (13 + Dex)` }];
+}
+
+/**
  * Pact Magic slots a feature gives back when used: Magical Cunning (2024)
  * half the slots, rounded up (all with 2024's Eldritch Master); the 2014
  * Eldritch Master (a use per long rest) all of them. Undefined: it gives none.

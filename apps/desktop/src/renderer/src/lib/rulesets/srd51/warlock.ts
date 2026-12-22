@@ -14,7 +14,7 @@ export const INVOCATIONS_2014: Invocation[] = [
   { name: 'Beast Speech', level: 1, spell: 'Speak with Animals', text: 'You can cast *Speak with Animals* at will, without expending a spell slot.' },
   { name: 'Beguiling Influence', level: 1, text: 'You gain proficiency in the Deception and Persuasion skills.' },
   { name: 'Bewitching Whispers', level: 7, learns: 'Compulsion', uses: 1, text: 'You can cast *Compulsion* once using a warlock spell slot. You can’t do so again until you finish a long rest.' },
-  { name: 'Book of Ancient Secrets', level: 1, requires: 'Pact of the Tome', text: 'You can write rituals in your Book of Shadows. Choose two 1st-level spells with the ritual tag from any class’s spell list; they appear in the book, and you can cast them as rituals while you hold it (not otherwise, unless you have them prepared). When you find a ritual spell on your adventures of no more than half your warlock level (rounded up), you can copy it into the book with 2 hours and 50 gp of rare inks per spell level.' },
+  { name: 'Book of Ancient Secrets', level: 1, requires: 'Pact of the Tome', text: 'You can write rituals in your Book of Shadows. Choose two 1st-level spells with the ritual tag from any class’s spell list; they appear in the book, and you can cast them as rituals while you hold it (and not otherwise, unless you’ve learned them some other way). When you find a ritual spell on your adventures of no more than half your warlock level (rounded up), you can copy it into the book with 2 hours and 50 gp of rare inks per spell level.' },
   { name: 'Chains of Carceri', level: 15, requires: 'Pact of the Chain', spell: 'Hold Monster', text: 'You can cast *Hold Monster* at will, without expending a spell slot or material components, but only on a celestial, fiend or elemental. Once you’ve cast it on a creature this way, you can’t do so on that creature again until you finish a long rest.' },
   { name: "Devil's Sight", level: 1, text: 'You see normally in darkness, magical or not, out to 120 feet.' },
   { name: 'Dreadful Word', level: 7, learns: 'Confusion', uses: 1, text: 'You can cast *Confusion* once using a warlock spell slot. You can’t do so again until you finish a long rest.' },
@@ -46,7 +46,7 @@ export const INVOCATIONS_2014: Invocation[] = [
 export const PACT_BOONS_2014: PactBoon[] = [
   {
     name: 'Pact of the Blade',
-    text: 'As an action, you create a pact weapon in your empty hand, a melee weapon of a form you choose each time. You’re proficient with it while you wield it, and it counts as magical. It disappears if it’s more than 5 feet from you for a minute or more, if you make another, dismiss it (no action needed) or die. With a one-hour ritual (which can be done during a short rest) you can make a magic weapon you touch your pact weapon instead; it then appears in your hand when you summon your pact weapon.',
+    text: 'As an action, you create a pact weapon in your empty hand, a melee weapon of a form you choose each time. You’re proficient with it while you wield it, and it counts as magical. It disappears if it’s more than 5 feet from you for a minute or more, if you make another, dismiss it (no action needed) or die. With a one-hour ritual (which can be done during a short rest) you can bind a magic weapon you hold, other than an artifact or a sentient weapon, as your pact weapon: you can then send it away, and it appears whenever you create your pact weapon. The bond ends if you die, bind another weapon, or perform the ritual again to break it.',
   },
   {
     name: 'Pact of the Chain',
@@ -56,6 +56,6 @@ export const PACT_BOONS_2014: PactBoon[] = [
   {
     name: 'Pact of the Tome',
     cantrips: 3,
-    text: 'Your patron gives you a Book of Shadows. Choose three cantrips from any class’s spell list (they needn’t be from the same list); while the book is on you, you can cast them at will, and they count as warlock cantrips for you. If you lose the book, a one-hour ceremony during a short or long rest makes a new one (the old one is destroyed).',
+    text: 'Your patron gives you a Book of Shadows. Choose three cantrips from any class’s spell list (they needn’t be from the same list); while the book is on you, you can cast them at will, they count as warlock cantrips for you, and they don’t count against the number of cantrips you know. If you lose the book, a one-hour ceremony during a short or long rest makes a new one (the old one is destroyed).',
   },
 ];

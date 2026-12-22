@@ -5,7 +5,7 @@ import { castDice, cardRoll, d20Expression, damageRolls, itemHealing, parseActio
 import { rulesetOf, type D20Test, type Ruleset } from '@/lib/rulesets';
 import { adjustRoll, combineEdges, type Afflicted } from '@/lib/rulesets/conditions';
 import { attackMastery, withoutModifier, type AttackMastery } from '@/lib/rulesets/mastery';
-import { pactRestored, spellBoost } from '@/lib/rulesets/warlock';
+import { invocationFacts, pactRestored, spellBoost } from '@/lib/rulesets/warlock';
 import { classesOf } from '@/lib/multiclass';
 
 /**
@@ -222,7 +222,9 @@ export function featureSpellCard(pc: PlayerCharacter, feature: Feature, info: Sp
   const owner = rules.featureOwner(classesOf(pc), feature).cls?.name;
   const sent = spellCard(pc, feature.spell ?? '', info, 0, o, rng, { rules, free: feature.name, ...(owner ? { className: owner } : {}) });
   const traits = feature.uses ? (pc.traits ?? []).map((t) => (t.id === feature.id ? { ...t, uses: { ...feature.uses!, used: feature.uses!.used + 1 } } : t)) : undefined;
-  return { card: sent.card, changes: { ...sent.changes, ...(traits ? { traits } : {}) } };
+  // Armor of Shadows: the Armor Class its Mage Armor gives them.
+  const facts = [...(sent.card.facts ?? []), ...invocationFacts(pc, feature)];
+  return { card: { ...sent.card, ...withFacts(facts) }, changes: { ...sent.changes, ...(traits ? { traits } : {}) } };
 }
 
 /** A feature: its text; used (`use`), a use ticked and its roll (Second Wind's 1d10 + level), and what it gives back (Magical Cunning's Pact Magic slots). */
