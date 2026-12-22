@@ -241,7 +241,7 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
   // The table's overlay (the turn order) top right, clear of the tools top left: when the board's too narrow
   // for both side by side (panels open, a tool's options out), it goes below them.
   const overlaySlot = useRef<HTMLDivElement>(null);
-  const [overlayTop, setOverlayTop] = useState(12);
+  const [overlayAt, setOverlayAt] = useState({ top: 12, maxHeight: 0 });
   useLayoutEffect(() => {
     const host = ref.current;
     const slot = overlaySlot.current;
@@ -252,9 +252,12 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
       let top = 12;
       for (const el of host.querySelectorAll<HTMLElement>('[data-toolbar]:not([data-overlay])')) {
         const r = el.getBoundingClientRect();
-        if (r.width && r.right - box.left > left) top = Math.max(top, r.bottom - box.top + 8);
+        // (What sits along the board's foot, the targets, isn't in its way: it stops above them, below.)
+        if (r.width && r.right - box.left > left && r.top - box.top < box.height / 2) top = Math.max(top, r.bottom - box.top + 8);
       }
-      setOverlayTop(top);
+      // (And no lower than the board's foot, less what sits there: the targets, the tool's hint. A long turn order scrolls.)
+      const maxHeight = Math.max(120, box.height - top - 52);
+      setOverlayAt((at) => (at.top === top && at.maxHeight === maxHeight ? at : { top, maxHeight }));
     };
     const observer = new ResizeObserver(place);
     observer.observe(host);
@@ -658,6 +661,7 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
   const draftTemplate = draft ? { shape: templateShape, x: draft.from.x, y: draft.from.y, angle: Math.atan2(draft.to.y - draft.from.y, draft.to.x - draft.from.x), length: Math.hypot(draft.to.x - draft.from.x, draft.to.y - draft.from.y), color: table?.color ?? '#f97316', id: 'draft' } : null;
   const templateShapes = [...(table?.templates ?? []), ...(draftTemplate ? [draftTemplate] : [])];
 
+  // (overflow-clip: the board never scrolls, not even to show a token past its edge, so its toolbars and the turn order stay where they're put.)
   return (
     <div
       ref={ref}
@@ -672,7 +676,7 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
       onDragOver={onDragOver}
       onDrop={onDrop}
       style={{ cursor }}
-      className="relative min-w-0 flex-1 touch-none overflow-hidden bg-[repeating-conic-gradient(var(--muted)_0%_25%,transparent_0%_50%)] [background-size:24px_24px] outline-none select-none"
+      className="relative min-w-0 flex-1 touch-none overflow-clip bg-[repeating-conic-gradient(var(--muted)_0%_25%,transparent_0%_50%)] [background-size:24px_24px] outline-none select-none"
     >
       {camera && (
         <div
@@ -772,11 +776,6 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
           );
         })}
       </svg>
-      {frozen && (
-        <div data-toolbar role="status" aria-label="Board frozen" className="absolute top-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-sky-500/40 bg-background/95 px-3 py-1 text-[12.5px] text-sky-700 shadow-md backdrop-blur dark:text-sky-300">
-          <SnowflakeIcon className="size-3.5" /> {gm ? 'Frozen: Save or Redo in the Log' : 'Frozen: the GM is rewinding the game'}
-        </div>
-      )}
       {table?.targets && targetNames.length > 0 && (
         <div data-toolbar role="status" aria-label="Targets" className="absolute bottom-3 left-3 flex max-w-[calc(100%-24px)] items-center gap-2 rounded-full border bg-background/95 py-1 pr-1 pl-3 text-[12.5px] shadow-md backdrop-blur">
           <CrosshairIcon className="size-3.5 shrink-0 text-destructive" />
@@ -787,7 +786,7 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
         </div>
       )}
       {table?.overlay && (
-        <div ref={overlaySlot} data-toolbar data-overlay className="absolute right-3 max-w-[calc(100%-24px)]" style={{ top: overlayTop }}>
+        <div ref={overlaySlot} data-toolbar data-overlay className="absolute right-3 flex max-w-[calc(100%-24px)] flex-col" style={{ top: overlayAt.top, maxHeight: overlayAt.maxHeight || undefined }}>
           {table.overlay}
         </div>
       )}
@@ -797,11 +796,6 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
       )}
       {step && stepMeasure && <DistanceLabel at={toScreen(step.to)} distance={formatDistance(grid, stepMeasure)} detail={`${stepMeasure.cells} ${stepMeasure.cells === 1 ? unitName : `${unitName}s`} moved`} label="Moved" />}
 
-      {marking && marks && (
-        <div data-toolbar className="absolute top-[60px] left-3 max-w-[calc(100%-24px)]">
-          <MarkTools e={ink} onId={marks.onId} access={access} onDone={() => setTool('select')} className="rounded-xl border bg-background/95 p-1 shadow-md backdrop-blur" />
-        </div>
-      )}
       <Toolbar
         gm={gm}
         markable={Boolean(marks)}
@@ -840,9 +834,17 @@ export function Board({ board, views, access, onMapChange, encounter, marks, tab
         onZoom={zoomBy}
         onRotate={rotate}
         onFit={() => setCamera(fit(board, size.w, size.h, camera?.rotation ?? 0))}
-      />
+      >
+        {/* Under the tools, in their column (never over them, however narrow the board): the pen's options, and the board frozen. */}
+        {marking && marks && <MarkTools e={ink} onId={marks.onId} access={access} onDone={() => setTool('select')} className="max-w-full rounded-xl border bg-background/95 p-1 shadow-md backdrop-blur" />}
+        {frozen && (
+          <div role="status" aria-label="Board frozen" className="flex max-w-full items-center gap-2 rounded-full border border-sky-500/40 bg-background/95 px-3 py-1 text-[12.5px] text-sky-700 shadow-md backdrop-blur dark:text-sky-300">
+            <SnowflakeIcon className="size-3.5 shrink-0" /> {gm ? 'Frozen: Save or Redo in the Log' : 'Frozen: the GM is rewinding the game'}
+          </div>
+        )}
+      </Toolbar>
       {gm && tray && <TokenTray views={views} encounter={encounter} onAdd={(source) => place(source, viewCenter(), true)} onAddEncounter={(e, missing) => placeEncounter(e, missing)} onClose={() => setTray(false)} />}
-      <ToolHint tool={activeTool} measuring={Boolean(ruler && !ruler.done)} cell={unitName} picked={selectedIds.length} gm={gm} fogShape={fogShape} drawing={Boolean(poly)} wallKind={wallKind} />
+      <ToolHint raised={Boolean(table?.targets && targetNames.length > 0)} tool={activeTool} measuring={Boolean(ruler && !ruler.done)} cell={unitName} picked={selectedIds.length} gm={gm} fogShape={fogShape} drawing={Boolean(poly)} wallKind={wallKind} />
     </div>
   );
 }
@@ -915,7 +917,9 @@ function Toolbar({
   onZoom,
   onRotate,
   onFit,
+  children,
 }: {
+  children?: ReactNode;
   gm: boolean;
   markable: boolean;
   areas: boolean;
@@ -945,32 +949,37 @@ function Toolbar({
   onFit: () => void;
 }) {
   return (
-    <div data-toolbar className="absolute top-3 left-3 flex flex-col items-start gap-1.5">
-      <div className="flex items-center gap-1 rounded-xl border bg-background/95 p-1 shadow-md backdrop-blur">
-        <div role="toolbar" aria-label="Tools" className="flex gap-0.5">
+    // The tools top left, as wide as the board lets them: on a narrow one they wrap, a group at a time (and the turn order goes under them).
+    <div data-toolbar className="absolute top-3 left-3 flex max-w-[calc(100%-24px)] flex-col items-start gap-1.5">
+      <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 rounded-xl border bg-background/95 p-1 shadow-md backdrop-blur">
+        <div role="toolbar" aria-label="Tools" className="flex flex-wrap gap-0.5">
           {TOOLS.filter((t) => (gm || !t.gm) && (markable || !t.marks) && (areas || !t.areas)).map((t) => (
             <ToolButton key={t.tool} label={`${t.label} (${t.key})`} on={tool === t.tool} onClick={() => setTool(t.tool)} icon={t.icon} />
           ))}
         </div>
         {gm && (
-          <>
+          <span className="flex items-center gap-1">
             <span className="mx-1 h-5 w-px bg-border" />
             <ToolButton label="Add Tokens (T)" on={tray} onClick={() => setTray(!tray)} icon={UserRoundPlusIcon} />
-          </>
+          </span>
         )}
-        <span className="mx-1 h-5 w-px bg-border" />
-        <ToolButton label="Turn Left (Q)" onClick={() => onRotate(-90)} icon={RotateCcwIcon} />
-        <ToolButton label="Turn Right (E)" onClick={() => onRotate(90)} icon={RotateCwIcon} />
-        <span className="mx-1 h-5 w-px bg-border" />
-        <ToolButton label="Zoom Out (−)" onClick={() => onZoom(0.8)} icon={MinusIcon} />
-        <span aria-label="Zoom" className="w-12 text-center font-mono text-[11px] text-muted-foreground">
-          {Math.round(zoom * 100)}%
+        <span className="flex items-center gap-1">
+          <span className="mx-1 h-5 w-px bg-border" />
+          <ToolButton label="Turn Left (Q)" onClick={() => onRotate(-90)} icon={RotateCcwIcon} />
+          <ToolButton label="Turn Right (E)" onClick={() => onRotate(90)} icon={RotateCwIcon} />
         </span>
-        <ToolButton label="Zoom In (+)" onClick={() => onZoom(1.25)} icon={PlusIcon} />
-        <ToolButton label="Fit The Map (0)" onClick={onFit} icon={MaximizeIcon} />
+        <span className="flex items-center gap-1">
+          <span className="mx-1 h-5 w-px bg-border" />
+          <ToolButton label="Zoom Out (−)" onClick={() => onZoom(0.8)} icon={MinusIcon} />
+          <span aria-label="Zoom" className="w-12 text-center font-mono text-[11px] text-muted-foreground">
+            {Math.round(zoom * 100)}%
+          </span>
+          <ToolButton label="Zoom In (+)" onClick={() => onZoom(1.25)} icon={PlusIcon} />
+          <ToolButton label="Fit The Map (0)" onClick={onFit} icon={MaximizeIcon} />
+        </span>
       </div>
       {areas && tool === 'template' && (
-        <div role="toolbar" aria-label="Areas" className="flex items-center gap-1 rounded-xl border bg-background/95 p-1 shadow-md backdrop-blur">
+        <div role="toolbar" aria-label="Areas" className="flex flex-wrap items-center gap-1 rounded-xl border bg-background/95 p-1 shadow-md backdrop-blur">
           {TEMPLATE_TOOLS.map((t) => (
             <ToolButton key={t.shape} label={t.label} on={templateShape === t.shape} onClick={() => setTemplateShape(t.shape)} icon={t.icon} />
           ))}
@@ -983,7 +992,7 @@ function Toolbar({
         </div>
       )}
       {gm && tool === 'walls' && (
-        <div role="toolbar" aria-label="Walls" className="flex items-center gap-1 rounded-xl border bg-background/95 p-1 shadow-md backdrop-blur">
+        <div role="toolbar" aria-label="Walls" className="flex flex-wrap items-center gap-1 rounded-xl border bg-background/95 p-1 shadow-md backdrop-blur">
           <ToolButton label="Draw Walls" on={wallKind === 'wall'} onClick={() => setWallKind('wall')} icon={BrickWallIcon} />
           <ToolButton label="Draw Doors (on a wall, or in a gap)" on={wallKind === 'door'} onClick={() => setWallKind('door')} icon={DoorClosedIcon} />
           <ToolButton label="Draw Windows (on a wall, or in a gap)" on={wallKind === 'window'} onClick={() => setWallKind('window')} icon={Grid2x2Icon} />
@@ -996,7 +1005,7 @@ function Toolbar({
         </div>
       )}
       {gm && tool === 'fog' && (
-        <div role="toolbar" aria-label="Fog" className="flex items-center gap-1 rounded-xl border bg-background/95 p-1 shadow-md backdrop-blur">
+        <div role="toolbar" aria-label="Fog" className="flex flex-wrap items-center gap-1 rounded-xl border bg-background/95 p-1 shadow-md backdrop-blur">
           <ToolButton label="Reveal" on={fogMode === 'reveal'} onClick={() => setFogMode('reveal')} icon={EyeIcon} />
           <ToolButton label="Hide" on={fogMode === 'hide'} onClick={() => setFogMode('hide')} icon={EyeOffIcon} />
           <span className="mx-1 h-5 w-px bg-border" />
@@ -1019,11 +1028,12 @@ function Toolbar({
           )}
         </div>
       )}
+      {children}
     </div>
   );
 }
 
-function ToolHint({ tool, measuring, cell, picked, gm, fogShape, drawing, wallKind }: { tool: BoardTool; measuring: boolean; cell: string; picked: number; gm: boolean; fogShape: 'rect' | 'poly' | 'brush'; drawing: boolean; wallKind: 'wall' | 'door' | 'window' }) {
+function ToolHint({ raised, tool, measuring, cell, picked, gm, fogShape, drawing, wallKind }: { raised: boolean; tool: BoardTool; measuring: boolean; cell: string; picked: number; gm: boolean; fogShape: 'rect' | 'poly' | 'brush'; drawing: boolean; wallKind: 'wall' | 'door' | 'window' }) {
   const text =
     tool === 'walls' && wallKind !== 'wall'
       ? `Click a ${wallKind}’s two ends, on a wall or in a gap · ${wallKind === 'door' ? 'click a door’s icon to open or close it, right-click it for more' : 'sight and light pass, tokens don’t · click its icon for more'}`
@@ -1054,5 +1064,6 @@ function ToolHint({ tool, measuring, cell, picked, gm, fogShape, drawing, wallKi
             : gm
               ? 'Click a token to pick it · Shift + drag picks with a box · drag the map to move around'
               : 'Drag your token to move it · drag the map to move around · Q and E turn it';
-  return <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-background/90 px-3 py-1 text-[12px] whitespace-nowrap text-muted-foreground shadow-sm backdrop-blur">{text}</div>;
+  // (Above the targets, when there are some: they sit along the board's foot from the left.)
+  return <div title={text} className={cn('pointer-events-none absolute left-1/2 max-w-[calc(100%-24px)] -translate-x-1/2 truncate rounded-full bg-background/90 px-3 py-1 text-[12px] whitespace-nowrap text-muted-foreground shadow-sm backdrop-blur', raised ? 'bottom-12' : 'bottom-3')}>{text}</div>;
 }

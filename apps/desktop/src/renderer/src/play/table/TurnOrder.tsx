@@ -39,10 +39,10 @@ export function TurnOrder({ scene, views, gm, speaker }: { scene: PlayScene; vie
     if (!gm || !views.length) return null;
     if (surprise)
       return (
-        <section aria-label="Who is surprised" className="flex w-60 flex-col gap-1.5 rounded-xl border bg-background/95 p-2 shadow-md backdrop-blur">
+        <section aria-label="Who is surprised" className="flex min-h-0 w-60 max-w-full flex-col gap-1.5 rounded-xl border bg-background/95 p-2 shadow-md backdrop-blur">
           <span className="text-[12.5px] font-semibold">Who’s Surprised?</span>
           <span className="text-[11px] text-muted-foreground">{rules.play.surprise.text}</span>
-          <ul className="flex max-h-[min(240px,40vh)] flex-col overflow-y-auto">
+          <ul className="flex max-h-[min(240px,40vh)] min-h-0 flex-col overflow-y-auto">
             {views.map((v) => (
               <li key={v.token.id}>
                 <label className={cn('flex items-center gap-2 rounded px-1 py-0.5 text-[12.5px] hover:bg-muted', v.token.hidden && 'opacity-60')}>
@@ -63,7 +63,7 @@ export function TurnOrder({ scene, views, gm, speaker }: { scene: PlayScene; vie
         </section>
       );
     return (
-      <span className="flex items-center gap-1">
+      <span className="flex flex-wrap items-center justify-end gap-1">
         <Button size="sm" variant="outline" disabled={frozen} className="rounded-full bg-background/95 shadow-md backdrop-blur" onClick={() => startCombat(scene, views, speaker)}>
           <SwordsIcon /> Start Combat
         </Button>
@@ -85,8 +85,9 @@ export function TurnOrder({ scene, views, gm, speaker }: { scene: PlayScene; vie
     setCombat(scene, { ...order, entries, turn });
   };
   return (
-    <section aria-label="Turn order" className="flex w-60 flex-col rounded-xl border bg-background/95 shadow-md backdrop-blur">
-      <header className="flex items-center gap-1 px-2 py-1.5">
+    // (Its slot on the board sets how tall it may be: the list scrolls rather than run off the board.)
+    <section aria-label="Turn order" className="flex min-h-0 w-60 max-w-full flex-col rounded-xl border bg-background/95 shadow-md backdrop-blur">
+      <header className="flex shrink-0 items-center gap-1 px-2 py-1.5">
         <button type="button" aria-label={open ? 'Fold the turn order' : 'Unfold the turn order'} aria-expanded={open} onClick={() => setOpen(!open)} className="rounded p-0.5 text-muted-foreground hover:text-foreground">
           <ChevronDownIcon className={cn('size-4 transition-transform', !open && '-rotate-90')} />
         </button>
@@ -114,7 +115,7 @@ export function TurnOrder({ scene, views, gm, speaker }: { scene: PlayScene; vie
         )}
       </header>
       {open && (
-        <ol className="flex max-h-[min(360px,50vh)] flex-col overflow-y-auto border-t p-1">
+        <ol className="flex max-h-[min(360px,50vh)] min-h-0 flex-col overflow-y-auto border-t p-1">
           {rows.map((e) => {
             const v = byId.get(e.tokenId)!;
             const now = e.tokenId === active;
