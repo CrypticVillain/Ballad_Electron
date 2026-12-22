@@ -22,6 +22,8 @@ import { sameName, useSpells } from '@/lib/compendium';
 import { pactRestored } from '@/lib/rulesets/warlock';
 import { applyOrder, ordersOf } from '@/lib/rulesets/building';
 import { ancestriesFor, applyAncestry, isDragonborn } from '@/lib/rulesets/ancestry';
+import { favoredKindOf } from '@/lib/rulesets/ranger';
+import { FavoredPicker } from './RangerPicks';
 import { rollOptions, usePlayMode } from '@/play/sheet/playMode';
 import { Card, SendToTableButton, useEditable } from './CharacterSheet';
 import { FeatureDialog } from './SheetDialogs';
@@ -265,6 +267,7 @@ function FeatureCard({ pc, feature, onEdit }: { pc: PlayerCharacter; feature: Fe
       )}
       {ordersOf(feature.name).length > 0 && <OrderPicker pc={pc} feature={feature} />}
       {feature.name === 'Draconic Ancestry' && isDragonborn(pc) && <AncestryPicker pc={pc} />}
+      {favoredKindOf(feature) && <FavoredPicker pc={pc} feature={feature} />}
       {long && (
         <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-1 self-start font-mono text-[10.5px] tracking-[0.08em] text-muted-foreground uppercase hover:text-foreground">
           <ChevronDownIcon className={cn('size-3.5 transition-transform', open && 'rotate-180')} /> {open ? 'Less' : 'More'}

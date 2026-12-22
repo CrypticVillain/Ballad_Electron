@@ -22,7 +22,8 @@ import { classLine, isMulticlass } from '@/lib/multiclass';
 import { ABILITY_NAME, averageLevelHp, modifier, signed } from '@/lib/tabletop';
 import { ABILITIES, type Ability, type PlayerCharacter } from '@/lib/model';
 import { cn } from '@/lib/utils';
-import { FeatPicks, SpellPicker } from './CharacterCreator';
+import { FavoredLevelPicks, FeatPicks, SpellPicker } from './CharacterCreator';
+import { favoredPicks } from '@/lib/rulesets/ranger';
 import { ArcanumStep, InvocationStep, PactBoonStep, TomeChoice, useCantripFacts, type InvocationPick } from './LevelUpWarlock';
 
 /**
@@ -45,13 +46,14 @@ import { ArcanumStep, InvocationStep, PactBoonStep, TomeChoice, useCantripFacts,
  * warlock picks Eldritch Invocations (and may swap one), a 2014 Pact Boon at
  * 3 and a Mystic Arcanum at 11, 13, 15 and 17 (LevelUpWarlock.tsx).
  * A class's Expertise asks for the skills it doubles, its languages (2024
- * Deft Explorer, 2014 Favored Enemy) for the ones learned, a rise in the Weapon
+ * Deft Explorer, 2014 Favored Enemy) for the ones learned, a 2014 ranger's
+ * favored enemies and terrains, a rise in the Weapon
  * Mastery count for the new weapons, a 2024 Divine or Primal Order for the
  * role (lib/rulesets/building.ts). Any pick can be left: the sheet takes it
  * by hand later.
  */
-type Step = 'class' | 'hp' | 'subclass' | 'proficiencies' | 'features' | 'expertise' | 'languages' | 'mastery' | 'pact' | 'invocations' | 'arcanum' | 'asi' | 'spells' | 'review';
-const STEP_LABEL: Record<Step, string> = { class: 'Class', hp: 'Hit Points', subclass: 'Subclass', proficiencies: 'Proficiencies', features: 'Features', expertise: 'Expertise', languages: 'Languages', mastery: 'Weapon Mastery', pact: 'Pact Boon', invocations: 'Invocations', arcanum: 'Mystic Arcanum', asi: 'Ability Scores', spells: 'Spells', review: 'Review' };
+type Step = 'class' | 'hp' | 'subclass' | 'proficiencies' | 'features' | 'expertise' | 'favored' | 'languages' | 'mastery' | 'pact' | 'invocations' | 'arcanum' | 'asi' | 'spells' | 'review';
+const STEP_LABEL: Record<Step, string> = { class: 'Class', hp: 'Hit Points', subclass: 'Subclass', proficiencies: 'Proficiencies', features: 'Features', expertise: 'Expertise', favored: 'Favored Enemy & Terrain', languages: 'Languages', mastery: 'Weapon Mastery', pact: 'Pact Boon', invocations: 'Invocations', arcanum: 'Mystic Arcanum', asi: 'Ability Scores', spells: 'Spells', review: 'Review' };
 
 /** The level goes in a class they have, one of the SRD's they take up, or another class they name. */
 type Target = { kind: 'advance'; index: number } | { kind: 'join'; id: string } | { kind: 'other' };
@@ -117,6 +119,10 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
   const [masteries, setMasteries] = useState<string[]>([]);
   const [order, setOrder] = useState<OrderId | null>(null);
   const [languages, setLanguages] = useState<string[]>([]);
+  // A 2014 ranger's favored enemies and terrains (ranger.ts), as many as the feature holds now less those picked before.
+  const [favored, setFavored] = useState<NonNullable<LevelChoices['favored']>>({});
+  const favoredHave = { enemy: favoredPicks(pc.traits, 'enemy'), terrain: favoredPicks(pc.traits, 'terrain') };
+  const asksFavored = Boolean(plan.favored && (plan.favored.enemy > favoredHave.enemy.length || plan.favored.terrain > favoredHave.terrain.length));
   const languageFrom = plan.languages ? languageOptions(rules, { proficiencies }) : [];
   const expertiseFrom = plan.expertise ? expertiseOptions({ ...pc, skills: skill ? [...pc.skills, skill] : pc.skills }, plan.expertise) : [];
   const masteryFrom = plan.newMasteries ? masteryOptions(rules, { proficiencies }).filter((w) => !(pc.masteries ?? []).includes(w)) : [];
@@ -138,6 +144,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
     instrument,
     expertise,
     languages,
+    favored,
     masteries,
     order,
   };
@@ -153,6 +160,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
     ...(joined && (gives.proficiencies.length || skillChoices.length) ? (['proficiencies'] as Step[]) : []),
     'features',
     ...(plan.expertise ? (['expertise'] as Step[]) : []),
+    ...(asksFavored ? (['favored'] as Step[]) : []),
     ...(plan.languages ? (['languages'] as Step[]) : []),
     ...(plan.newMasteries > 0 ? (['mastery'] as Step[]) : []),
     ...(getsBoon ? (['pact'] as Step[]) : []),
@@ -194,6 +202,7 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
     setMasteries([]);
     setOrder(null);
     setLanguages([]);
+    setFavored({});
   };
   const addAnother = () => {
     setChoosing(true);
@@ -470,6 +479,13 @@ export function LevelUpDialog({ pc, onClose }: { pc: PlayerCharacter; onClose: (
               <p className="font-mono text-[12.5px] text-muted-foreground">
                 {expertise.length} / {plan.expertise.count}
               </p>
+            </div>
+          )}
+
+          {step === 'favored' && plan.favored && (
+            <div className="flex flex-col gap-4">
+              <p className="text-[14px] text-muted-foreground">Favored Enemy and Natural Explorer grow: pick what’s new, or leave it for the feature’s card on the sheet.</p>
+              <FavoredLevelPicks title="Pick" totals={plan.favored} have={favoredHave} pick={{ favored }} onChange={setFavored} />
             </div>
           )}
 

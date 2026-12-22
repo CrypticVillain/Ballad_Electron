@@ -9,7 +9,9 @@
  * with its invocations, Mystic Arcanum and each level's spells; and a
  * dragonborn ranger and a warlock with every pick skipped, then the
  * ancestry, Deft Explorer's languages, an invocation, the arcanum's spell
- * and a spell set by hand.
+ * and a spell set by hand. A 2014 ranger made at level 6 with two favored
+ * enemies and a terrain, and their options on the sheet's checks; another
+ * with them skipped, then set on the features' cards (with Undo).
  */
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
@@ -269,6 +271,91 @@ describe('Building', () => {
     await dialog.waitFor({ state: 'detached' });
     await t.saved();
     assert.ok(pc('Oren Vask').spells.some((s: any) => s.name === 'Hellish Rebuke'));
+  });
+
+  /** The creator's first steps under the 2014 rules: a name, no campaign, the ruleset, a level, a ranger and its skills. */
+  async function start2014Ranger(name: string, level: number) {
+    await go(t.win, '/create');
+    await t.win.getByRole('textbox', { name: 'Character name' }).fill(name);
+    await choose(t.win, 'Campaign', 'No Campaign');
+    await choose(t.win, 'Ruleset', '5e 2014 Rules (SRD 5.1)');
+    for (let l = 1; l < level; l++) await main().getByRole('button', { name: 'More' }).click();
+    await step('Class');
+    await main().getByRole('button', { name: /^Ranger/ }).click();
+    for (const s of ['Survival', 'Nature', 'Stealth']) await chip(group(/^Pick \d Skills$/), s);
+  }
+  const picksOf = (name: string, feature: RegExp) => pc(name).traits.find((f: any) => feature.test(f.name))?.picks;
+
+  test('a 2014 ranger made at level 6: two favored enemies and a terrain; their options offered on the sheet’s checks', async () => {
+    await start2014Ranger('Sable Thornwood', 6);
+    await step('Class Choices');
+    const one = main().getByRole('region', { name: 'Level 1 favored enemy and terrain' });
+    await chip(group('Level 1 · Favored Enemy picks', one), 'Undead');
+    await chip(group('Level 1 · Natural Explorer picks', one), 'Forest');
+    // Level 6: two humanoid races as the second favored enemy; the second terrain left.
+    const six = group('Level 6 · Favored Enemy picks', main().getByRole('region', { name: 'Level 6', exact: true }));
+    await six.getByRole('textbox', { name: 'Level 6 · Favored Enemy: first humanoid race' }).fill('Gnolls');
+    await six.getByRole('textbox', { name: 'Level 6 · Favored Enemy: second humanoid race' }).fill('Orcs');
+    await six.getByRole('button', { name: 'Add Humanoids' }).click();
+    await main().getByRole('button', { name: 'Skip, Fill In The Sheet' }).click();
+    await t.saved();
+
+    const sable = pc('Sable Thornwood');
+    assert.equal(sable.ruleset, 'srd-5.1');
+    assert.equal(sable.level, 6);
+    assert.deepEqual(picksOf('Sable Thornwood', /^Favored Enemy/), ['Undead', 'Humanoids: Gnolls and Orcs']);
+    assert.deepEqual(picksOf('Sable Thornwood', /^Natural Explorer/), ['Forest']);
+    assert.equal(sable.traits.filter((f: any) => f.name.startsWith('Favored Enemy')).length, 1, 'one feature, grown to 2 types');
+
+    // On the sheet: what they picked above the skills, each option a toggle for the next check.
+    await go(t.win, '/sheet/actions');
+    const options = group('Ranger roll options');
+    await options.getByText('Undead, Humanoids: Gnolls and Orcs').waitFor();
+    const survival = main().getByRole('button', { name: 'Roll Survival' });
+    const plain = Math.floor((sable.abilities.wis - 10) / 2) + 3;
+    const sign = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
+    assert.equal(await survival.textContent(), sign(plain), 'off: the plain check');
+    await options.getByRole('button', { name: 'Favored Terrain · Proficiency ×2' }).click();
+    await options.getByRole('button', { name: 'Favored Enemy · Advantage' }).click();
+    assert.equal(await survival.textContent(), sign(plain + 3), 'the proficiency bonus once more');
+    // Stealth (Dexterity) isn't one they change.
+    const stealth = await main().getByRole('button', { name: 'Roll Stealth' }).textContent();
+    await survival.click();
+    // Used up by the roll: both off again.
+    await options.getByRole('button', { name: 'Favored Enemy · Advantage', pressed: false }).waitFor();
+    await options.getByRole('button', { name: 'Favored Terrain · Proficiency ×2', pressed: false }).waitFor();
+    assert.equal(await survival.textContent(), sign(plain));
+    assert.equal(await main().getByRole('button', { name: 'Roll Stealth' }).textContent(), stealth);
+  });
+
+  test('a 2014 ranger with its favored enemy and terrain skipped, then set on the sheet, with Undo', async () => {
+    await start2014Ranger('Hollis Fenn', 6);
+    await step('Class Choices');
+    await main().getByRole('region', { name: 'Level 1 favored enemy and terrain' }).waitFor();
+    await main().getByRole('button', { name: 'Skip, Fill In The Sheet' }).click();
+    await t.saved();
+    assert.equal(picksOf('Hollis Fenn', /^Favored Enemy/), undefined, 'none picked');
+    assert.equal(picksOf('Hollis Fenn', /^Natural Explorer/), undefined);
+
+    // Left off, the checks roll as they are.
+    await go(t.win, '/sheet/actions');
+    await group('Ranger roll options').getByText('none picked').first().waitFor();
+
+    await go(t.win, '/sheet/features');
+    const enemies = group('Enemies picks');
+    await chip(enemies, 'Dragons');
+    await chip(enemies, 'Fey');
+    await chip(group('Terrains picks'), 'Swamp');
+    await t.saved();
+    assert.deepEqual(picksOf('Hollis Fenn', /^Favored Enemy/), ['Dragons', 'Fey']);
+    assert.deepEqual(picksOf('Hollis Fenn', /^Natural Explorer/), ['Swamp']);
+    // Taken off, then back with Undo.
+    await chip(group('Terrains picks'), 'Swamp');
+    await t.saved();
+    assert.equal(picksOf('Hollis Fenn', /^Natural Explorer/), undefined);
+    await t.win.locator('[data-sonner-toast]').filter({ hasText: 'Natural Explorer Cleared' }).getByRole('button', { name: 'Undo' }).click();
+    await t.saved();
+    assert.deepEqual(picksOf('Hollis Fenn', /^Natural Explorer/), ['Swamp']);
   });
 
   test('no errors', () => {

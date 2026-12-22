@@ -4,6 +4,7 @@ import { newId, type Ability, type ClassEntry, type Feature, type ItemInfo, type
 import { actionKind, averageLevelHp, improve, modifier, usesFromText } from '@/lib/tabletop';
 import { applyOrder, expertiseAt, languagesAt, masteryOptions, ordersOf, withExpertise, withLanguages, withMasteries, type OrderId } from './building';
 import { masteryCount } from './mastery';
+import { addFavored, favoredAt, type FavoredKind } from './ranger';
 import { featureHp, sheetArmorClass, withFeatureIncreases } from './sheet';
 import { featAllowed, featById, FEATS_2024, originLevelUp, takeFeat, type Feat2024, type FeatChoices } from './srd52/origins';
 import type { Ruleset } from './types';
@@ -25,8 +26,9 @@ import { arcanumGained, arcanumLevel, invocationFeature, invocationsKnown, PACT_
  * scores and features (Unarmored Defense): by the change they make, so an
  * Armor Class set by hand keeps its difference. The class's picks
  * (building.ts): Expertise, languages (2024 Deft Explorer, 2014 Favored
- * Enemy), new weapons to master when the count rises, a 2024 Divine or
- * Primal Order; each can be left for the sheet. The level's new spells
+ * Enemy), a 2014 ranger's favored enemies and terrains (ranger.ts), new
+ * weapons to master when the count rises, a 2024 Divine or Primal Order;
+ * each can be left for the sheet. The level's new spells
  * (newSpellCounts) are counted the same way here and in the creator.
  */
 
@@ -68,6 +70,8 @@ export type LevelChoices = {
   masteries?: string[];
   /** 2024: a Divine or Primal Order, for the feature gained. */
   order?: OrderId | null;
+  /** 2014 ranger: favored enemies and terrains added at the level (ranger.ts), for Favored Enemy and Natural Explorer. */
+  favored?: Partial<Record<FavoredKind, string[]>>;
 };
 
 /**
@@ -134,6 +138,7 @@ export function levelPlan(rules: Ruleset, pc: PlayerCharacter, target: LevelTarg
     getsBoon: warlock && classLevel === 3 && rules.pactBoons.length > 0 && !(pc.traits ?? []).some((f) => f.source === PACT_BOON_SOURCE),
     expertise: expertiseAt(rules, cls, classLevel),
     languages: languagesAt(rules, cls, classLevel),
+    favored: favoredAt(rules, cls, classLevel),
     masteries,
     newMasteries: masteries.after > masteries.before ? Math.max(0, masteries.after - (pc.masteries ?? []).length) : 0,
     orders,
@@ -267,6 +272,7 @@ export function levelUp(
   // The class's picks: Expertise, weapons mastered, an order (each only if picked).
   if (choices.expertise?.length) sheet = { ...sheet, expertise: withExpertise(sheet, plan.expertise, choices.expertise) };
   if (choices.languages?.length) sheet = { ...sheet, proficiencies: withLanguages(sheet.proficiencies, plan.languages, choices.languages) };
+  if (plan.favored && (choices.favored?.enemy?.length || choices.favored?.terrain?.length)) sheet = { ...sheet, traits: addFavored(addFavored(sheet.traits ?? [], 'enemy', choices.favored.enemy), 'terrain', choices.favored.terrain) };
   if (choices.masteries?.length) sheet = { ...sheet, masteries: withMasteries(rules, sheet.masteries, choices.masteries.filter((w) => masteryOptions(rules, sheet).includes(w)), plan.masteries.after) };
   const order = choices.order ? plan.orders.find((o) => o.id === choices.order) : undefined;
   if (order) sheet = { ...sheet, ...applyOrder(sheet, order.feature, order.id) };

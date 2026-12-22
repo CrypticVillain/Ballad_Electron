@@ -9,7 +9,7 @@ import { TopBar } from '@/components/shared/TopBar';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { pickCharacter, updateRecord } from '@/lib/actions';
-import { ABILITY_NAME, initiative, modifier, passive, signed } from '@/lib/tabletop';
+import { ABILITY_NAME, initiative, passive, signed } from '@/lib/tabletop';
 import { useCharacter, useLive, useMyCharacters, useRole } from '@/lib/hooks';
 import { ABILITIES, type PlayerCharacter } from '@/lib/model';
 import { cn } from '@/lib/utils';
@@ -25,6 +25,7 @@ import {
   LockButton,
   SheetEditable,
   ProficienciesCard,
+  AbilityCheckValue,
   RollValue,
   SavesCard,
   SkillsCard,
@@ -35,7 +36,7 @@ import { CharacterPlate } from './CharacterPlate';
 import { archiveCharacter, CharactersDialog, deleteCharacter } from './Characters';
 import { LevelUpDialog } from './LevelUp';
 import { CombatActions, FeaturesPanel } from './SheetPanels';
-import { checkCard, forPc, initiativeCard, pcInitiative } from '@/play/sheet/cards';
+import { forPc, initiativeCard, pcInitiative } from '@/play/sheet/cards';
 import { PlayModeBar, PlayModeButton, PlayModeContext, usePlayModeFor } from '@/play/sheet/playMode';
 import { campaignName, campaignOptions, moveCharacter, useCampaigns } from '@/tabletop/members/campaigns';
 import { useCharacterRuleset } from '@/lib/rulesets/hooks';
@@ -146,7 +147,7 @@ function Sheet({ pc, tab }: { pc: PlayerCharacter; tab: SheetTab }) {
                     <span className="@5xl/abilities:hidden">{ABILITY_NAME[ability].slice(0, 3)}</span>
                     <span className="hidden @5xl/abilities:inline">{ABILITY_NAME[ability]}</span>
                   </span>
-                  <RollValue bonus={modifier(pc.abilities[ability])} label={`${ABILITY_NAME[ability]} Check`} big card={(o) => checkCard(pc.name, ability, pc.abilities[ability], forPc(pc, o, rules))} />
+                  <AbilityCheckValue pc={pc} ability={ability} rules={rules} />
                   <NumberInput
                     label={`${ABILITY_NAME[ability]} score`}
                     value={pc.abilities[ability]}
