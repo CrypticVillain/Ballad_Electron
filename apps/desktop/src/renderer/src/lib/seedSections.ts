@@ -22,17 +22,44 @@ import {
   createStoryline,
 } from '@/lib/actions';
 import { addDays, today } from '@/lib/dates';
-import { live, newId, now, type Abilities, type Entry, type Scene, type SceneStatus, type WorldSection, type World } from '@/lib/model';
+import { live, newId, now, type Abilities, type Entry, type PlayerCharacter, type Scene, type SceneStatus, type WorldSection, type World } from '@/lib/model';
 import { tabletopDefaults, filmDefaults, JOURNAL } from '@/lib/sections';
 import { useVault } from '@/stores/vault';
 import { RULESETS } from '@/lib/rulesets';
+import { featById, gearStats, takeFeat, type OriginPicks } from '@/lib/rulesets/srd52/origins';
+import { sameName, SRD_ITEMS } from '@/lib/compendium';
+import type { Draft } from '@/lib/compendium/classes';
 import { block, p } from './seed';
 import { SALTREACH_SIZE, saltreachMap } from './seedMap';
 import { shareItems } from '@/lib/shared';
 
-// Built under the 2014 rules (SRD 5.1) until they're rebuilt under the 2024 ones (lib/rulesets).
-const RULES = RULESETS['srd-5.1'];
-const srdBuild = (...args: Parameters<typeof RULES.creation.srdBuild>) => ({ ...RULES.creation.srdBuild(...args), ruleset: RULES.id });
+// The sample campaign plays by the 2024 rules (SRD 5.2, lib/rulesets): its party is made as the creator makes them.
+const RULES = RULESETS['srd-5.2'];
+const itemNamed = (name: string) => SRD_ITEMS.find((i) => sameName(i.name, name));
+
+/**
+ * A sample character, made the way the 2024 creator makes one (scores, hit
+ * points, the species' traits and the class's features to their level,
+ * Origin feats, spells), then given their story: their gear (Armor Class and
+ * attacks from it, plus `extraAttacks`), coin, notes; `feats` taken on top
+ * (a Fighting Style's), `hurt` off their hit points, `unprepared` spells.
+ */
+function samplePc(
+  worldId: string | null,
+  picks: Partial<Omit<Draft, 'origin'>> & { origin?: Partial<OriginPicks> },
+  story: Partial<PlayerCharacter> & { extraAttacks?: PlayerCharacter['attacks']; feats?: string[]; hurt?: number; unprepared?: string[] },
+): PlayerCharacter {
+  const { extraAttacks = [], feats = [], hurt = 0, unprepared = [], ...sheet } = story;
+  const draft = RULES.creation.emptyDraft(worldId);
+  const built = RULES.creation.buildCharacter({ ...draft, ...picks, origin: { ...draft.origin!, ...picks.origin } }, itemNamed);
+  const inventory = sheet.inventory ?? built.inventory ?? [];
+  const gear = gearStats(inventory, built.abilities!, built.level!, itemNamed);
+  let pc = { ...built, ...gear, ...sheet, inventory, attacks: [...gear.attacks, ...extraAttacks] } as PlayerCharacter;
+  for (const id of feats) pc = { ...pc, ...takeFeat(pc, featById(id)!, {}, itemNamed) };
+  pc.hp = { ...pc.hp, current: pc.hp.max - hurt };
+  pc.spells = pc.spells.map((s) => (unprepared.includes(s.name) ? { ...s, prepared: false } : s));
+  return createPc(worldId, { ...pc, ruleset: RULES.id, ...sample });
+}
 
 const sample = { sample: true };
 
@@ -163,85 +190,95 @@ export function seedCampaign(): World {
   addRelationship(w, abbot.id, lantern.id, 'Bound to it', sample);
 
   const abilities = (str: number, dex: number, con: number, int: number, wis: number, cha: number): Abilities => ({ str, dex, con, int, wis, cha });
-  const noSlots = () => Array.from({ length: 9 }, () => [0, 0] as [number, number]);
-  const slots = (...levels: number[]) => noSlots().map((s, i) => (levels[i] !== undefined ? ([levels[i]!, 0] as [number, number]) : s));
-  const brin = createPc(w, {
-    name: 'Brin Ashvale', player: 'Sam', species: 'Halfling', className: 'Rogue', subclass: 'Thief', background: 'Urchin', level: 3,
-    abilities: abilities(8, 17, 12, 13, 12, 14), saves: ['dex', 'int'], skills: ['Acrobatics', 'Sleight of Hand', 'Stealth', 'Perception', 'Deception'], expertise: ['Stealth', 'Sleight of Hand'],
-    hp: { max: 21, current: 21, temp: 0 }, ac: 14, speed: 25,
-    attacks: [{ name: 'Shortsword', bonus: 5, damage: '1d6+3' }, { name: 'Shortbow', bonus: 5, damage: '1d6+3' }, { name: 'Sneak Attack', bonus: 0, damage: '2d6' }],
+  const cantrip = (name: string) => ({ name, level: 0 });
+  const spell = (name: string) => ({ name, level: 1 });
+  // Brin: a halfling rogue, a criminal (Alert); standard array, +2 Dexterity and +1 Intelligence.
+  const brin = samplePc(w, {
+    name: 'Brin Ashvale', player: 'Sam', level: 3, speciesId: 'halfling', classId: 'rogue', backgroundId: 'criminal',
+    classSkills: ['Acrobatics', 'Deception', 'Investigation', 'Perception'], backgroundSkills: ['Sleight of Hand', 'Stealth'],
+    base: abilities(8, 15, 12, 13, 10, 14), origin: { increases: { dex: 2, int: 1 }, languages: ['Halfling', 'Goblin'], alignment: 'Chaotic Good' },
+  }, {
+    expertise: ['Stealth', 'Sleight of Hand'],
     inventory: [
-      { name: 'Leather armor', qty: 1, weight: 10, equipped: true },
+      { name: 'Leather Armor', qty: 1, weight: 10, equipped: true },
       { name: 'Shortsword', qty: 1, weight: 2, equipped: true },
       { name: 'Shortbow', qty: 1, weight: 2, equipped: true },
-      { name: 'Arrows', qty: 20, weight: 0.05 },
-      { name: 'Thieves’ tools', qty: 1, weight: 1 },
-      { name: 'Rope, 50 ft.', qty: 1, weight: 10 },
+      { name: 'Arrow', qty: 20, weight: 0.05 },
+      { name: "Thieves' Tools", qty: 1, weight: 1 },
+      { name: 'Crowbar', qty: 1, weight: 5 },
+      { name: 'Rope', qty: 1, weight: 5, notes: '50 feet.' },
     ],
+    extraAttacks: [{ name: 'Sneak Attack', bonus: 0, damage: '2d6' }],
     currency: { cp: 8, sp: 14, ep: 0, gp: 37, pp: 0 },
-    proficiencies: 'Light armor. Simple weapons, hand crossbows, longswords, rapiers, shortswords. Thieves’ tools. Common, Halfling, Thieves’ Cant.',
-    features: '', ...srdBuild('halfling', 'lightfoot-halfling', 'rogue', 3, abilities(8, 17, 12, 13, 12, 14), true), ...sample,
   });
-  // Kael is yours (Player view): the character you play in this campaign.
-  const kael = createPc(w, {
+  // Kael is yours (Player view): the character you play in this campaign. A human soldier fighter (point buy, +1 to Strength,
+  // Dexterity and Constitution), Savage Attacker from the background and Skilled from Versatile; Defense for a Fighting Style.
+  const kael = samplePc(w, {
+    name: 'Kael Thorn', player: 'Priya', level: 3, speciesId: 'human', classId: 'fighter', backgroundId: 'soldier',
+    speciesSkills: ['Insight'], classSkills: ['Perception', 'Survival'], backgroundSkills: ['Athletics', 'Intimidation'],
+    base: abilities(15, 12, 14, 10, 12, 9),
+    origin: { increases: { str: 1, dex: 1, con: 1 }, tool: 'Dice Set', languages: ['Dwarvish', 'Orc'], alignment: 'Lawful Good', versatile: { id: 'skilled', proficiencies: ['Acrobatics', 'Persuasion', "Navigator's Tools"] } },
+  }, {
     mine: true,
-    name: 'Kael Thorn', player: 'Priya', species: 'Human', className: 'Fighter', subclass: 'Champion', background: 'Sailor', level: 3,
-    abilities: abilities(16, 13, 15, 10, 12, 9), saves: ['str', 'con'], skills: ['Athletics', 'Perception', 'Intimidation', 'Survival'], expertise: [],
-    hp: { max: 31, current: 24, temp: 0 }, ac: 18, speed: 30,
-    attacks: [{ name: 'Longsword', bonus: 5, damage: '1d8+3' }, { name: 'Javelin', bonus: 5, damage: '1d6+3' }],
+    feats: ['defense'],
+    hurt: 7,
     inventory: [
-      { name: 'Chain mail', qty: 1, weight: 55, equipped: true },
+      { name: 'Chain Mail', qty: 1, weight: 55, equipped: true },
       { name: 'Shield', qty: 1, weight: 6, equipped: true },
       { name: 'Longsword', qty: 1, weight: 3, equipped: true },
-      { name: 'Javelins', qty: 4, weight: 2 },
+      { name: 'Javelin', qty: 4, weight: 2, equipped: true },
       { name: 'Gull-feather cloak', qty: 1, weight: 1, equipped: true, attuned: true, notes: 'Found on the breakwater. Never gets wet.' },
+      { name: 'Dice Set', qty: 1 },
       { name: 'Backpack', qty: 1, weight: 5 },
       { name: 'Bedroll', qty: 1, weight: 7 },
       { name: 'Rations (1 day)', qty: 5, weight: 2 },
-      { name: 'Rope, 50 ft.', qty: 1, weight: 10 },
+      { name: 'Rope', qty: 1, weight: 5, notes: '50 feet.' },
       { name: 'Waterskin', qty: 1, weight: 5 },
       { name: 'Keeper’s badge', qty: 1, notes: 'Stamped with the words of the Oath.' },
     ],
     currency: { cp: 14, sp: 30, ep: 0, gp: 12, pp: 0 },
-    proficiencies: 'All armor and shields. Simple and martial weapons. Navigator’s tools, water vehicles. Common, Aquan.',
-    features: 'Fighting Style: Defense (+1 AC in armor).', ...srdBuild('human', null, 'fighter', 3, abilities(16, 13, 15, 10, 12, 9), true), ...sample,
   });
-  const odile = createPc(w, {
-    name: 'Odile Vance', player: 'Jordan', species: 'Tiefling', className: 'Warlock', subclass: 'The Fathomless', background: 'Haunted One', level: 3,
-    abilities: abilities(8, 14, 13, 12, 10, 16), saves: ['wis', 'cha'], skills: ['Arcana', 'Deception', 'Investigation', 'Religion'], expertise: [],
-    hp: { max: 24, current: 24, temp: 0 }, ac: 12, speed: 30, slots: noSlots(), pact: { level: 2, max: 2, used: 0 },
-    attacks: [{ name: 'Eldritch Blast', bonus: 5, damage: '1d10+3' }],
-    spellcasting: 'cha',
+  // Odile: a Chthonic tiefling warlock, an acolyte (Magic Initiate, Cleric); +1 to Intelligence, Wisdom and Charisma.
+  const odile = samplePc(w, {
+    name: 'Odile Vance', player: 'Jordan', level: 3, speciesId: 'tiefling', subraceId: 'chthonic', classId: 'warlock', backgroundId: 'acolyte',
+    classSkills: ['Arcana', 'Deception'], backgroundSkills: ['Insight', 'Religion'],
+    base: abilities(8, 14, 13, 12, 10, 15),
+    spells: [cantrip('Eldritch Blast'), cantrip('Minor Illusion'), spell('Hex'), spell('Armor of Agathys'), { name: 'Misty Step', level: 2 }, { name: 'Invisibility', level: 2 }],
+    origin: { increases: { int: 1, wis: 1, cha: 1 }, lineageAbility: 'cha', languages: ['Draconic', 'Elvish'], alignment: 'Chaotic Neutral', feat: { id: null, ability: 'cha', spells: [cantrip('Guidance'), cantrip('Spare the Dying'), spell('Bless')] } },
+  }, {
+    inventory: [{ name: 'Arcane focus (a drowned bell)', qty: 1, weight: 1, equipped: true }, { name: 'Leather Armor', qty: 1, weight: 10, equipped: true }, { name: 'Dagger', qty: 2, weight: 1 }],
+    extraAttacks: [{ name: 'Eldritch Blast', bonus: 5, damage: '1d10+3' }],
     currency: { cp: 0, sp: 6, ep: 0, gp: 21, pp: 0 },
-    proficiencies: 'Light armor. Simple weapons. Common, Infernal, Primordial.',
-    spells: [{ name: 'Eldritch Blast', level: 0, prepared: true }, { name: 'Minor Illusion', level: 0, prepared: true }, { name: 'Hex', level: 1, prepared: true }, { name: 'Misty Step', level: 2, prepared: true }],
-    inventory: [{ name: 'Arcane focus (a drowned bell)', qty: 1, weight: 1, equipped: true }, { name: 'Leather armor', qty: 1, weight: 10, equipped: true }, { name: 'Dagger', qty: 2, weight: 1 }],
-    features: 'Eldritch Invocations: Agonizing Blast, Devil’s Sight. Pact of the Tome. The Fathomless: Tentacle of the Deeps.', ...srdBuild('tiefling', null, 'warlock', 3, abilities(8, 14, 13, 12, 10, 16), false), ...sample,
+    features: 'Eldritch Invocations: Agonizing Blast, Devil’s Sight, Pact of the Tome.',
   });
-  const tamsin = createPc(w, {
-    name: 'Tamsin Reed', player: 'Alex', species: 'Dwarf', className: 'Cleric', subclass: 'Light Domain', background: 'Acolyte', level: 3,
-    abilities: abilities(12, 10, 14, 10, 16, 13), saves: ['wis', 'cha'], skills: ['Insight', 'Medicine', 'Religion', 'History'], expertise: [],
-    hp: { max: 27, current: 27, temp: 0 }, ac: 16, speed: 25, slots: slots(4, 2),
-    attacks: [{ name: 'Mace', bonus: 3, damage: '1d6+1' }, { name: 'Sacred Flame', bonus: 0, damage: '1d8' }],
-    spellcasting: 'wis',
+  // Tamsin: a dwarf cleric, an acolyte (Magic Initiate, Cleric); standard array, +2 Wisdom and +1 Charisma.
+  const tamsin = samplePc(w, {
+    name: 'Tamsin Reed', player: 'Alex', level: 3, speciesId: 'dwarf', classId: 'cleric', backgroundId: 'acolyte',
+    classSkills: ['History', 'Medicine'], backgroundSkills: ['Insight', 'Religion'],
+    base: abilities(12, 10, 14, 8, 15, 13),
+    spells: [cantrip('Sacred Flame'), cantrip('Light'), cantrip('Spare the Dying'), spell('Cure Wounds'), spell('Guiding Bolt'), spell('Bless'), spell('Shield of Faith'), { name: 'Spiritual Weapon', level: 2 }, { name: 'Lesser Restoration', level: 2 }],
+    origin: { increases: { wis: 2, cha: 1 }, languages: ['Dwarvish', 'Giant'], alignment: 'Lawful Good', feat: { id: null, ability: 'wis', spells: [cantrip('Guidance'), cantrip('Thaumaturgy'), spell('Healing Word')] } },
+  }, {
+    inventory: [{ name: 'Scale Mail', qty: 1, weight: 45, equipped: true }, { name: 'Shield', qty: 1, weight: 6, equipped: true }, { name: 'Mace', qty: 1, weight: 4, equipped: true }, { name: 'Holy symbol', qty: 1, weight: 1, equipped: true }, { name: "Healer's Kit", qty: 1, weight: 3 }],
+    extraAttacks: [{ name: 'Sacred Flame', bonus: 0, damage: '1d8' }],
     currency: { cp: 0, sp: 0, ep: 0, gp: 15, pp: 0 },
-    proficiencies: 'Light, medium and heavy armor, shields. Simple weapons. Common, Dwarvish.',
-    spells: [{ name: 'Sacred Flame', level: 0, prepared: true }, { name: 'Light', level: 0, prepared: true }, { name: 'Cure Wounds', level: 1, prepared: true }, { name: 'Guiding Bolt', level: 1, prepared: true }, { name: 'Spiritual Weapon', level: 2, prepared: true }],
-    inventory: [{ name: 'Chain mail', qty: 1, weight: 55, equipped: true }, { name: 'Shield', qty: 1, weight: 6, equipped: true }, { name: 'Mace', qty: 1, weight: 4, equipped: true }, { name: 'Holy symbol', qty: 1, weight: 1, equipped: true }, { name: 'Healer’s kit', qty: 1, weight: 3 }],
-    features: 'Light Domain: Warding Flare, Channel Divinity: Radiance of the Dawn.', ...srdBuild('dwarf', 'hill-dwarf', 'cleric', 3, abilities(12, 10, 14, 10, 16, 13), false), ...sample,
   });
 
-  // Another of yours, in no campaign yet: a character needn't be in one.
-  createPc(null, {
-    mine: true, name: 'Wren Ashdown', player: 'You', species: 'Elf', className: 'Wizard', subclass: '', background: 'Sage', level: 1,
-    abilities: abilities(8, 14, 13, 16, 12, 10), saves: ['int', 'wis'], skills: ['Arcana', 'History', 'Investigation', 'Perception'], expertise: [],
-    hp: { max: 7, current: 7, temp: 0 }, ac: 12, speed: 30, slots: slots(2), spellcasting: 'int',
-    attacks: [{ name: 'Fire Bolt', bonus: 5, damage: '1d10' }, { name: 'Dagger', bonus: 4, damage: '1d4+2' }],
-    spells: [{ name: 'Fire Bolt', level: 0, prepared: true }, { name: 'Mage Hand', level: 0, prepared: true }, { name: 'Light', level: 0, prepared: true }, { name: 'Magic Missile', level: 1, prepared: true }, { name: 'Shield', level: 1, prepared: true }, { name: 'Find Familiar', level: 1, prepared: false }],
+  // Another of yours, in no campaign yet: a character needn't be in one. A high elf sage wizard (Magic Initiate, Wizard);
+  // +1 to Constitution, Intelligence and Wisdom. Two of the spellbook's six aren't prepared today.
+  samplePc(null, {
+    name: 'Wren Ashdown', player: 'You', level: 1, speciesId: 'elf', subraceId: 'high-elf', classId: 'wizard', backgroundId: 'sage',
+    speciesSkills: ['Perception'], classSkills: ['Insight', 'Investigation'], backgroundSkills: ['Arcana', 'History'],
+    base: abilities(8, 14, 12, 15, 10, 13),
+    spells: [cantrip('Fire Bolt'), cantrip('Mage Hand'), cantrip('Light'), spell('Magic Missile'), spell('Shield'), spell('Mage Armor'), spell('Sleep'), spell('Burning Hands'), spell('Comprehend Languages')],
+    origin: { increases: { con: 1, int: 1, wis: 1 }, lineageAbility: 'int', languages: ['Draconic', 'Dwarvish'], alignment: 'Neutral Good', feat: { id: null, ability: 'int', spells: [cantrip('Minor Illusion'), cantrip('Ray of Frost'), spell('Find Familiar')] } },
+  }, {
+    mine: true,
+    unprepared: ['Burning Hands', 'Comprehend Languages'],
     inventory: [{ name: 'Spellbook', qty: 1, weight: 3, equipped: true }, { name: 'Dagger', qty: 1, weight: 1, equipped: true }, { name: 'Component pouch', qty: 1, weight: 2, equipped: true }, { name: 'Ink and quills', qty: 1, weight: 1 }, { name: 'Scholar’s pack', qty: 1, weight: 10 }],
+    extraAttacks: [{ name: 'Fire Bolt', bonus: 5, damage: '1d10' }],
     currency: { cp: 0, sp: 5, ep: 0, gp: 10, pp: 0 },
-    proficiencies: 'Daggers, darts, slings, quarterstaffs, light crossbows. Common, Elvish, Draconic, Dwarvish.',
-    features: '', ...srdBuild('elf', 'high-elf', 'wizard', 1, abilities(8, 14, 13, 16, 12, 10), false), notes: 'Looking for a table. Left the Archive with a stolen index card and no plan.', ...sample,
+    notes: 'Looking for a table. Left the Archive with a stolen index card and no plan.',
   });
 
   const ghoul = createMonster(w, {

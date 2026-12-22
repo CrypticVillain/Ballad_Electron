@@ -10,6 +10,7 @@
  */
 import { actionKind, armorClass, averageLevelHp, DEFAULT_ABILITIES, firstLevelHp, modifier, proficiencyBonus, SKILLS, usesFromText } from '@/lib/tabletop';
 import { ABILITIES, newId, type Abilities, type Ability, type ClassEntry, type Feature, type Item, type ItemInfo, type PlayerCharacter } from '@/lib/model';
+import type { OriginPicks } from '@/lib/rulesets/srd52/origins';
 import data from './srd-classes.json';
 
 export type Trait = { name: string; text: string };
@@ -262,6 +263,8 @@ export type Draft = {
   backgroundId: string | null;
   customBackground: string;
   backgroundSkills: string[];
+  /** The 2024 rules' picks (lib/rulesets/srd52/origins.ts): ability increases, Origin feats, lineage, languages… */
+  origin?: OriginPicks;
   method: AbilityMethod;
   base: Abilities;
   /** The option picked in each of the class's equipment choices. */

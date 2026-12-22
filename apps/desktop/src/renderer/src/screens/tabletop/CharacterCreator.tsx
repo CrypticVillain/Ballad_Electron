@@ -12,6 +12,25 @@ import { levelLabel, sameName, useItems, useSpells } from '@/lib/compendium';
 import type { AbilityMethod, CharacterClass, Draft } from '@/lib/compendium/classes';
 import { RulesetField } from '@/components/shared/RulesetField';
 import { DEFAULT_RULESET, RULESETS, type Ruleset, type RulesetId } from '@/lib/rulesets';
+import {
+  ALIGNMENTS,
+  backgroundById,
+  featById,
+  GAMING_SETS,
+  increaseChoices,
+  LANGUAGES,
+  lineageOf,
+  originFeats,
+  originOf,
+  SKILL_NAMES,
+  speciesById,
+  speciesTraits,
+  SPELL_LISTS,
+  TOOLS,
+  type Feat2024,
+  type FeatChoices,
+  type OriginPicks,
+} from '@/lib/rulesets/srd52/origins';
 import { ABILITY_NAME, modifier, POINT_BUY, POINT_BUY_BUDGET, pointBuyCost, roll, signed, SKILLS, STANDARD_ARRAY } from '@/lib/tabletop';
 import { useWorld } from '@/lib/hooks';
 import { useVault } from '@/stores/vault';
@@ -29,9 +48,14 @@ import { NameSuggest } from '@/names/NameSuggest';
  * is, and Skip makes the character from what's picked so far (nothing, if you
  * skip at once) so you can fill in the sheet yourself.
  *
- * It builds by the rules of the campaign picked (lib/rulesets); for a
- * character in no campaign, by the Ruleset picked on the first step (the
- * latest rules to start). The steps and their order are the ruleset's.
+ * It builds by the rules of the campaign picked (lib/rulesets), shown at the
+ * top; for a character in no campaign, by the Ruleset picked on the first
+ * step (the latest rules to start). The steps and their order are the
+ * ruleset's. Under the 2024 rules (abilityBonuses 'background',
+ * lib/rulesets/srd52/origins.ts) the class comes first, then the background
+ * (its three ability increases, Origin feat, skills and tool), then the
+ * species (lineage, size, languages; a human's Versatile feat), and the
+ * equipment step adds the background's package A or its gold.
  */
 type Step = Ruleset['creation']['steps'][number];
 const STEP_LABEL: Record<Step, string> = { basics: 'Name', species: 'Species', class: 'Class', background: 'Background', abilities: 'Ability Scores', equipment: 'Equipment', spells: 'Spells', review: 'Review' };
@@ -65,6 +89,11 @@ export function CharacterCreator() {
   return (
     <main data-surface="page" className="flex min-w-0 flex-1 flex-col bg-background">
       <TopBar crumbs={['New Character', STEP_LABEL[step]]}>
+        <Hint label={draft.worldId ? 'The campaign’s rules' : 'The rules this character is made by (pick them on the first step)'}>
+          <span role="note" aria-label="Ruleset in use" className="rounded-full border px-2.5 py-1 font-mono text-[10.5px] tracking-[0.08em] text-muted-foreground uppercase">
+            {rules.short}
+          </span>
+        </Hint>
         <Hint label="Make the character from what's picked so far, and fill in the sheet yourself">
           <Button variant="outline" size="sm" className="rounded-full font-mono text-xs tracking-[0.08em] uppercase" onClick={() => finish(true)}>
             <SkipForwardIcon /> Skip, Fill In The Sheet
@@ -92,9 +121,9 @@ export function CharacterCreator() {
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto flex w-full max-w-[860px] flex-col gap-5 px-8 pt-7 pb-10">
               {step === 'basics' && <Basics draft={draft} set={set} rules={rules} own={own} setOwn={setOwn} />}
-              {step === 'species' && <SpeciesStep draft={draft} set={set} rules={rules} />}
+              {step === 'species' && (rules.creation.abilityBonuses === 'background' ? <SpeciesStep2024 draft={draft} set={set} rules={rules} /> : <SpeciesStep draft={draft} set={set} rules={rules} />)}
               {step === 'class' && <ClassStep draft={draft} set={set} rules={rules} />}
-              {step === 'background' && <BackgroundStep draft={draft} set={set} rules={rules} />}
+              {step === 'background' && (rules.creation.abilityBonuses === 'background' ? <BackgroundStep2024 draft={draft} set={set} rules={rules} /> : <BackgroundStep draft={draft} set={set} rules={rules} />)}
               {step === 'abilities' && <AbilitiesStep draft={draft} set={set} rules={rules} />}
               {step === 'equipment' && <EquipmentStep draft={draft} set={set} rules={rules} itemNamed={itemNamed} />}
               {step === 'spells' && cls && <SpellsStep draft={draft} set={set} rules={rules} cls={cls} />}
@@ -142,7 +171,7 @@ function Basics({ draft, set, rules, own, setOwn }: StepProps & { own: RulesetId
   const campaigns = useCampaigns();
   return (
     <>
-      <Heading title="Who Are They?">A name to start (you can change everything later). Then pick a species and class, or Skip at any point to fill in the sheet yourself.</Heading>
+      <Heading title="Who Are They?">{`A name to start (you can change everything later). Then pick ${rules.creation.steps.indexOf('class') < rules.creation.steps.indexOf('species') ? 'a class, background and species' : 'a species and class'}, or Skip at any point to fill in the sheet yourself.`}</Heading>
       <span className="flex items-center gap-1 border-b pb-2 focus-within:border-primary">
         <input autoFocus aria-label="Character name" value={draft.name} placeholder="UNNAMED CHARACTER" onChange={(e) => set({ name: e.target.value })} className="min-w-0 flex-1 bg-transparent font-display text-[40px] leading-none font-black uppercase outline-none placeholder:text-muted-foreground/40" />
         <NameSuggest kind="person" onPick={(name) => set({ name })} />
@@ -174,6 +203,11 @@ function Basics({ draft, set, rules, own, setOwn }: StepProps & { own: RulesetId
           <RulesetField variant="inline" value={own} onChange={setOwn} className="text-[14px] data-[size=default]:h-auto" />
         )}
       </Box>
+      {rules.creation.abilityBonuses === 'background' && (
+        <Box label="Alignment">
+          <SelectField label="Alignment" variant="inline" value={originOf(draft).alignment} onChange={(alignment) => setOrigin(draft, set, { alignment })} options={[{ value: '', label: 'None (Optional)' }, ...ALIGNMENTS.map((a) => ({ value: a, label: a }))]} className="text-[14px] data-[size=default]:h-auto" />
+        </Box>
+      )}
       {draft.level > 1 && <p className="text-[13px] text-muted-foreground">Starting past 1st level: hit points are taken as the average for each level after the first, and every feature up to level {draft.level} is added. Ability score improvements are yours to add on the sheet.</p>}
     </>
   );
@@ -318,6 +352,279 @@ function BackgroundStep({ draft, set, rules }: StepProps) {
   );
 }
 
+// ── The 2024 rules' origin steps (lib/rulesets/srd52/origins.ts) ─────────
+
+/** Changes the draft's 2024 picks (Draft.origin). */
+function setOrigin(draft: Draft, set: StepProps['set'], changes: Partial<OriginPicks>) {
+  set({ origin: { ...originOf(draft), ...changes } });
+}
+
+const plusOne = (abilities: readonly Ability[]) => Object.fromEntries(abilities.map((a) => [a, 1])) as Partial<Abilities>;
+
+function BackgroundStep2024({ draft, set, rules }: StepProps) {
+  const background = backgroundById(draft.backgroundId);
+  const o = originOf(draft);
+  const others = new Set([...draft.speciesSkills, ...draft.classSkills]);
+  const own = !draft.backgroundId;
+  const feat = featById(background ? background.feat : o.feat.id);
+  return (
+    <>
+      <Heading title="Background">Where they come from: three ability scores it increases, an Origin feat, two skills and a tool, and gear to start with.</Heading>
+      <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-3">
+        {rules.backgrounds.map((b) => {
+          const bg = backgroundById(b.id)!;
+          return (
+            <Choice key={b.id} on={draft.backgroundId === b.id} onClick={() => set({ backgroundId: b.id, backgroundSkills: b.skills, origin: { ...o, increases: plusOne(bg.abilities), tool: '', feat: { id: null } } })} title={b.name} meta={featById(bg.feat)?.name}>
+              {bg.abilities.map((a) => a.toUpperCase()).join(', ')} · {b.skills.join(', ')}
+            </Choice>
+          );
+        })}
+        <Choice on={own && Boolean(draft.customBackground)} onClick={() => set({ backgroundId: null, backgroundSkills: [], origin: { ...o, increases: {}, tool: '', feat: { id: null } } })} title="Your Own" meta="Custom">
+          Name it; pick three abilities, two skills and an Origin feat.
+        </Choice>
+      </div>
+      {own && (
+        <section data-slot="card" className="flex flex-col gap-3 rounded-2xl border px-5 py-4">
+          <Box label="Background">
+            <input aria-label="Custom background" value={draft.customBackground} placeholder="Lighthouse keeper's child" onChange={(e) => set({ customBackground: e.target.value })} className="w-full bg-transparent text-[14px] outline-none" />
+          </Box>
+          <Row label="Pick 2 Skills">
+            {SKILLS.map(({ name }) => (
+              <Chip key={name} on={draft.backgroundSkills.includes(name)} onClick={() => set({ backgroundSkills: toggle(draft.backgroundSkills, name, 2) })} dim={others.has(name)}>
+                {name}
+              </Chip>
+            ))}
+          </Row>
+          <Row label="Origin Feat">
+            {originFeats().map((f) => (
+              <Chip key={f.id} on={o.feat.id === f.id} onClick={() => setOrigin(draft, set, { feat: { id: f.id } })}>
+                {f.name}
+              </Chip>
+            ))}
+          </Row>
+        </section>
+      )}
+      {(background || draft.customBackground.trim()) && <Increases draft={draft} set={set} />}
+      {background?.toolChoice && (
+        <Row label={`Tool: A ${background.tool}`}>
+          {GAMING_SETS.map((t) => (
+            <Chip key={t} on={o.tool === t} onClick={() => setOrigin(draft, set, { tool: o.tool === t ? '' : t })}>
+              {t}
+            </Chip>
+          ))}
+        </Row>
+      )}
+      {background && !background.toolChoice && <p className="text-[13px] text-muted-foreground">Tool: {background.tool}.</p>}
+      {feat && <FeatPicks feat={feat} list={background?.featList} choices={o.feat} onChange={(c) => setOrigin(draft, set, { feat: { ...o.feat, ...c } })} sources={rules.sources} />}
+      {draft.backgroundSkills.some((s) => others.has(s)) && <p className="text-[13px] text-muted-foreground">A skill they already have from their class or species: pick another for it on the sheet (any skill will do).</p>}
+    </>
+  );
+}
+
+/** The background's ability increases: +2 and +1, or +1 to all three. */
+function Increases({ draft, set }: { draft: Draft; set: StepProps['set'] }) {
+  const o = originOf(draft);
+  const allowed = increaseChoices(draft);
+  const given = (Object.entries(o.increases) as [Ability, number][]).filter(([a, n]) => n && allowed.includes(a));
+  const mode = given.some(([, n]) => n === 2) ? 'two' : 'one';
+  const two = given.find(([, n]) => n === 2)?.[0];
+  const one = given.find(([, n]) => n === 1)?.[0];
+  const pick = (increases: Partial<Abilities>) => setOrigin(draft, set, { increases });
+  return (
+    <section className="flex flex-col gap-2" aria-label="Ability score increases">
+      <Label>Ability Score Increases</Label>
+      <div className="flex flex-wrap gap-1.5">
+        <Chip on={mode === 'two'} onClick={() => pick({ [allowed[0]!]: 2, [allowed[1]!]: 1 })}>
+          +2 And +1
+        </Chip>
+        <Chip on={mode === 'one'} onClick={() => pick(allowed.length === 3 ? plusOne(allowed) : {})}>
+          +1 To Three
+        </Chip>
+      </div>
+      {mode === 'two' ? (
+        <>
+          <Row label="+2 To">
+            {allowed.map((a) => (
+              <Chip key={a} on={two === a} onClick={() => pick({ [a]: 2, ...(one && one !== a ? { [one]: 1 } : two && two !== a ? { [two]: 1 } : {}) })}>
+                {ABILITY_NAME[a]}
+              </Chip>
+            ))}
+          </Row>
+          <Row label="+1 To">
+            {allowed.map((a) => (
+              <Chip key={a} on={one === a} onClick={() => pick({ [a]: 1, ...(two && two !== a ? { [two]: 2 } : one && one !== a ? { [one]: 2 } : {}) })}>
+                {ABILITY_NAME[a]}
+              </Chip>
+            ))}
+          </Row>
+        </>
+      ) : (
+        <Row label="+1 To Each">
+          {allowed.map((a) => (
+            <Chip key={a} on={given.some(([x]) => x === a)} onClick={() => allowed.length > 3 && pick(plusOne(toggle(given.map(([x]) => x), a, 3)))}>
+              {ABILITY_NAME[a]}
+            </Chip>
+          ))}
+        </Row>
+      )}
+      <p className="text-[12.5px] text-muted-foreground">No score can go above 20.</p>
+    </section>
+  );
+}
+
+/** An Origin feat and its choices: Magic Initiate's spells, Skilled's proficiencies; the rest just are. */
+function FeatPicks({ feat, list, choices, onChange, sources }: { feat: Feat2024; list?: string; choices: FeatChoices; onChange: (c: FeatChoices) => void; sources: readonly string[] }) {
+  const spellList = list ?? choices.list;
+  return (
+    <section data-slot="card" aria-label={`Origin feat: ${feat.name}`} className="flex flex-col gap-3 rounded-2xl border px-5 py-4">
+      <TraitList traits={[{ name: list ? `${feat.name} (${list})` : feat.name, text: feat.text }]} title="Origin Feat" />
+      {feat.id === 'magic-initiate' && (
+        <>
+          {!list && (
+            <Row label="Spell List">
+              {SPELL_LISTS.map((l) => (
+                <Chip key={l} on={choices.list === l} onClick={() => onChange({ list: l, spells: [] })}>
+                  {l}
+                </Chip>
+              ))}
+            </Row>
+          )}
+          <Row label="Spellcasting Ability">
+            {(['int', 'wis', 'cha'] as const).map((a) => (
+              <Chip key={a} on={choices.ability === a} onClick={() => onChange({ ability: a })}>
+                {ABILITY_NAME[a]}
+              </Chip>
+            ))}
+          </Row>
+          {spellList && <SpellPicker className={spellList} maxLevel={1} cantrips={2} spells={1} picked={choices.spells ?? []} onChange={(spells) => onChange({ spells })} sources={sources} />}
+        </>
+      )}
+      {feat.id === 'skilled' && (
+        <Row label={`Pick 3 Skills Or Tools · ${(choices.proficiencies ?? []).length} / 3`}>
+          {[...SKILL_NAMES, ...TOOLS].map((p) => (
+            <Chip key={p} on={(choices.proficiencies ?? []).includes(p)} onClick={() => onChange({ proficiencies: toggle(choices.proficiencies ?? [], p, 3) })}>
+              {p}
+            </Chip>
+          ))}
+        </Row>
+      )}
+    </section>
+  );
+}
+
+function SpeciesStep2024({ draft, set, rules }: StepProps) {
+  const species = speciesById(draft.speciesId);
+  const o = originOf(draft);
+  const lineage = lineageOf(species, draft.subraceId);
+  const cls = rules.creation.draftClass(draft);
+  const castWith: Ability = cls?.spellcasting && ['int', 'wis', 'cha'].includes(cls.spellcasting) ? cls.spellcasting : 'cha';
+  const versatile = draft.speciesId === 'human' ? featById(o.versatile.id) : undefined;
+  return (
+    <>
+      <Heading title="Species">Their size and speed, and traits of their own (in these rules, species give no ability score increases: the background does).</Heading>
+      <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-3">
+        {rules.species.map((s) => {
+          const sp = speciesById(s.id)!;
+          return (
+            <Choice key={s.id} on={draft.speciesId === s.id} onClick={() => set({ speciesId: s.id, subraceId: s.subraces[0]?.id ?? null, speciesSkills: [], origin: { ...o, size: '', lineageAbility: sp.lineage?.spellcasting ? castWith : null, versatile: { id: null } } })} title={s.name} meta={`${s.speed} ft.`}>
+              {sp.sizes.join(' or ')}
+              {sp.lineage && ` · ${sp.lineage.trait}`}
+            </Choice>
+          );
+        })}
+        <Choice on={!draft.speciesId && Boolean(draft.customSpecies)} onClick={() => set({ speciesId: null, subraceId: null, speciesSkills: [] })} title="Something Else" meta="Custom">
+          Type it in; add its traits on the sheet.
+        </Choice>
+      </div>
+      {!draft.speciesId && (
+        <Box label="Species">
+          <input aria-label="Custom species" value={draft.customSpecies} placeholder="Tabaxi, Warforged, your own…" onChange={(e) => set({ customSpecies: e.target.value })} className="w-full bg-transparent text-[14px] outline-none" />
+        </Box>
+      )}
+      {species && (
+        <section data-slot="card" className="flex flex-col gap-3 rounded-2xl border px-5 py-4">
+          <p className="text-[13.5px] text-muted-foreground">{species.about}</p>
+          {species.lineage && (
+            <Row label={species.lineage.trait}>
+              {species.lineage.options.map((l) => (
+                <Chip key={l.id} on={draft.subraceId === l.id} onClick={() => set({ subraceId: l.id })}>
+                  {l.boon ? `${l.name}: ${l.boon}` : l.name} {l.damageType && <span className="text-muted-foreground">{l.damageType}</span>}
+                </Chip>
+              ))}
+            </Row>
+          )}
+          {species.lineage?.spellcasting && (
+            <Row label="Casts Its Spells With">
+              {(['int', 'wis', 'cha'] as const).map((a) => (
+                <Chip key={a} on={o.lineageAbility === a} onClick={() => setOrigin(draft, set, { lineageAbility: a })}>
+                  {ABILITY_NAME[a]}
+                </Chip>
+              ))}
+            </Row>
+          )}
+          {species.sizes.length > 1 && (
+            <Row label="Size">
+              {species.sizes.map((size) => (
+                <Chip key={size} on={(o.size || species.sizes[0]) === size} onClick={() => setOrigin(draft, set, { size })}>
+                  {size}
+                </Chip>
+              ))}
+            </Row>
+          )}
+          {species.skillChoice && (
+            <Row label={`${species.skillChoice.choose} Skill`}>
+              {species.skillChoice.from.map((skill) => (
+                <Chip key={skill} on={draft.speciesSkills.includes(skill)} onClick={() => set({ speciesSkills: toggle(draft.speciesSkills, skill, species.skillChoice!.choose) })} dim={draft.classSkills.includes(skill) || draft.backgroundSkills.includes(skill)}>
+                  {skill}
+                </Chip>
+              ))}
+            </Row>
+          )}
+          {draft.speciesId === 'human' && (
+            <Row label="Versatile: An Origin Feat">
+              {originFeats().map((f) => (
+                <Chip key={f.id} on={o.versatile.id === f.id} onClick={() => setOrigin(draft, set, { versatile: { id: o.versatile.id === f.id ? null : f.id } })}>
+                  {f.name}
+                </Chip>
+              ))}
+            </Row>
+          )}
+          <Row label={`Languages: Common And 2 · ${o.languages.length} / 2`}>
+            {LANGUAGES.map((l) => (
+              <Chip key={l} on={o.languages.includes(l)} onClick={() => setOrigin(draft, set, { languages: toggle(o.languages, l, 2) })}>
+                {l}
+              </Chip>
+            ))}
+          </Row>
+          <TraitList traits={speciesTraits(species, { lineageId: lineage?.id, lineageAbility: o.lineageAbility }, draft.level)} />
+        </section>
+      )}
+      {versatile && <FeatPicks feat={versatile} choices={o.versatile} onChange={(c) => setOrigin(draft, set, { versatile: { ...o.versatile, ...c } })} sources={rules.sources} />}
+    </>
+  );
+}
+
+/** The background's equipment: package A, or its gold. */
+function BackgroundGear({ draft, set, itemNamed }: { draft: Draft; set: StepProps['set']; itemNamed: (name: string) => { stats: string } | undefined }) {
+  const background = backgroundById(draft.backgroundId);
+  const o = originOf(draft);
+  if (!background) return null;
+  const pack = background.equipment.map((it) => (it.name === 'Gaming Set' && o.tool ? { ...it, name: o.tool } : it));
+  return (
+    <section className="flex flex-col gap-2">
+      <Label>{`${background.name}’s Equipment`}</Label>
+      <div className="grid grid-cols-1 gap-2 @2xl:grid-cols-2">
+        <Choice on={o.gear === 'A'} onClick={() => setOrigin(draft, set, { gear: 'A' })} title={`A: ${pack.map((it) => `${it.qty > 1 ? `${it.qty} × ` : ''}${it.name}`).join(', ')}, ${background.gold} GP`}>
+          {pack.map((it) => itemNamed(it.name)?.stats).filter(Boolean).join(' · ') || ' '}
+        </Choice>
+        <Choice on={o.gear === 'B'} onClick={() => setOrigin(draft, set, { gear: 'B' })} title={`B: ${background.otherGold} GP`}>
+          Buy your own.
+        </Choice>
+      </div>
+    </section>
+  );
+}
+
 const METHODS: { value: AbilityMethod; label: string; hint: string }[] = [
   { value: 'standard', label: 'Standard Array', hint: 'Hand out 15, 14, 13, 12, 10 and 8.' },
   { value: 'pointbuy', label: 'Point Buy', hint: `Spend ${POINT_BUY_BUDGET} points on scores from 8 to 15.` },
@@ -359,7 +666,7 @@ function AbilitiesStep({ draft, set, rules }: StepProps) {
 
   return (
     <>
-      <Heading title="Ability Scores">Six scores, the heart of the sheet. Species bonuses are added for you.</Heading>
+      <Heading title="Ability Scores">{rules.creation.abilityBonuses === 'background' ? 'Six scores, the heart of the sheet. Your background’s increases are added for you (no score above 20).' : 'Six scores, the heart of the sheet. Species bonuses are added for you.'}</Heading>
       <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-4">
         {METHODS.map((m) => (
           <Choice key={m.value} on={draft.method === m.value} onClick={() => set({ method: m.value })} title={m.label}>
@@ -422,6 +729,7 @@ function EquipmentStep({ draft, set, rules, itemNamed }: StepProps & { itemNamed
     <>
       <Heading title="Equipment">Pick between the class’s options; the rest comes with it. Armor sets Armor Class and weapons become attacks on the sheet.</Heading>
       {!cls && <p className="text-[14px] text-muted-foreground">Pick a class from the SRD to get its starting gear, or add items on the sheet’s Inventory.</p>}
+      {cls && rules.creation.abilityBonuses === 'background' && cls.equipment.length > 0 && <p className="text-[13px] text-muted-foreground">Also from the class: {cls.equipment.map((it) => `${it.qty > 1 ? `${it.qty} × ` : ''}${it.name}`).join(', ')}.</p>}
       {cls?.equipmentChoices.map((choice, i) => (
         <section key={i} className="flex flex-col gap-2">
           <Label>{`Choice ${i + 1}`}</Label>
@@ -434,7 +742,8 @@ function EquipmentStep({ draft, set, rules, itemNamed }: StepProps & { itemNamed
           </div>
         </section>
       ))}
-      {cls && (cls.equipment.length > 0 || background) && (
+      {rules.creation.abilityBonuses === 'background' && <BackgroundGear draft={draft} set={set} itemNamed={itemNamed} />}
+      {cls && rules.creation.abilityBonuses !== 'background' && (cls.equipment.length > 0 || background) && (
         <p className="text-[13px] text-muted-foreground">
           Also:{' '}
           {[...cls.equipment, ...(background?.equipment ?? [])].map((it) => `${it.qty > 1 ? `${it.qty} × ` : ''}${it.name}`).join(', ') || 'nothing else'}
@@ -519,7 +828,7 @@ function Review({ draft, rules, itemNamed }: { draft: Draft; rules: Ruleset; ite
   return (
     <>
       <Heading title={pc.name || 'Unnamed Character'}>
-        {`Level ${pc.level} ${pc.species || 'species to come'} ${pc.className || 'adventurer'}${pc.subclass ? ` (${pc.subclass})` : ''}${pc.background ? `, ${pc.background}` : ''}. Everything here can be changed on the sheet.`}
+        {`Level ${pc.level} ${pc.species || 'species to come'} ${pc.className || 'adventurer'}${pc.subclass ? ` (${pc.subclass})` : ''}${pc.background ? `, ${pc.background}` : ''}${pc.size && rules.creation.abilityBonuses === 'background' ? `, ${pc.size}` : ''}${pc.alignment ? `, ${pc.alignment}` : ''}. Everything here can be changed on the sheet.`}
       </Heading>
       <div className="grid grid-cols-3 gap-2 @2xl:grid-cols-6">
         {ABILITIES.map((a) => (
@@ -643,7 +952,9 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
       <Label>{label}</Label>
-      <div className="flex flex-wrap gap-1.5">{children}</div>
+      <div role="group" aria-label={label} className="flex flex-wrap gap-1.5">
+        {children}
+      </div>
     </div>
   );
 }

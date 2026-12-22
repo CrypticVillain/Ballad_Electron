@@ -14,7 +14,7 @@ import type { Ruleset } from './types';
  * from). Pure; tests in rulesets.test.ts.
  *
  *   'srd-5.2'  5e 2024 Rules (SRD 5.2), the default for anything new.
- *              A PLACEHOLDER for now (srd52.ts): every hook borrows srd-5.1's.
+ *              Partly filled (srd52.ts): the hooks on its FALLBACKS borrow srd-5.1's.
  *   'srd-5.1'  5e 2014 Rules (SRD 5.1), what Ballad has always played (srd51.ts,
  *              wrapping lib/compendium). Everything made before rulesets is under it.
  *
@@ -42,8 +42,9 @@ import type { Ruleset } from './types';
  *   creation      the creator (creation.*): steps in 2024's order, abilityBonuses:
  *                 'background', buildCharacter and srdBuild with the 2024 data
  *   encounters    encounter difficulty (already the SRD 5.2's: keep it)
- * The first-run sample (lib/seedSections.ts) and the demo game (play/demo.ts)
- * stay on 'srd-5.1' until their characters are rebuilt under the 2024 rules.
+ * Filled: species, backgrounds, feats and creation (srd52/origins.ts). The
+ * first-run sample (lib/seedSections.ts) plays by 'srd-5.2'; the demo game
+ * (play/demo.ts) stays on 'srd-5.1'.
  */
 
 export { asRulesetId, DEFAULT_RULESET, isRulesetId, LEGACY_RULESET, RULESET_IDS, type RulesetId } from './ids';

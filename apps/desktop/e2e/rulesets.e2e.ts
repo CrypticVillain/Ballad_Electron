@@ -1,5 +1,5 @@
 /**
- * Rulesets (lib/rulesets): the Sunken Lantern sample plays by the 2014 rules;
+ * Rulesets (lib/rulesets): the Sunken Lantern sample plays by the 2024 rules;
  * New Campaign starts on the 2024 rules and can pick the 2014 ones; Edit
  * Campaign and Campaign Home's plate change a campaign's ruleset, asking first
  * (its characters aren't converted); the world menu shows the short label; a
@@ -24,14 +24,14 @@ describe('Rulesets', () => {
   const pc = (name: string) => live<any>(t.vault().pcs).find((p) => p.name === name);
   const confirm = () => t.win.getByRole('alertdialog');
 
-  test('the sample campaign and its characters are under the 2014 rules, shown on the plate and in the world menu', async () => {
+  test('the sample campaign and its characters are under the 2024 rules, shown on the plate and in the world menu', async () => {
     const lantern = world('The Sunken Lantern');
-    assert.equal(lantern.tabletop.ruleset, 'srd-5.1');
-    assert.ok(live<any>(t.vault().pcs).every((p) => p.ruleset === 'srd-5.1'));
+    assert.equal(lantern.tabletop.ruleset, 'srd-5.2');
+    assert.ok(live<any>(t.vault().pcs).every((p) => p.ruleset === 'srd-5.2'));
     await rail(t.win, 'Campaign Home');
-    assert.equal(await main().getByRole('combobox', { name: 'Ruleset' }).innerText(), '5E 2014');
+    assert.equal(await main().getByRole('combobox', { name: 'Ruleset' }).innerText(), '5E 2024');
     await openWorldMenu(t.win);
-    await t.win.getByRole('menu').getByText('GM View · 5e 2014').waitFor();
+    await t.win.getByRole('menu').getByText('GM View · 5e 2024').waitFor();
     await t.win.keyboard.press('Escape');
   });
 
