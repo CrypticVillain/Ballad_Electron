@@ -9,7 +9,7 @@
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { fromBase64, fromBytea, toBase64, toBytea, type Bytes } from '../../../shared/cloud/seal';
 import { failure } from '../../cloud/failure';
-import { LIVE_EVENTS } from './live';
+import { LIVE_EVENTS, RateLimited } from './live';
 import { CloudError, type FileAt, type FileRoom, type MemberRow, type OwnRow, type RecordRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
 
 /** Storage's bucket for the table's sealed files (0038), and where one is in it. */
@@ -74,18 +74,18 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
   const server: TableServer = {
     me,
     spaces: async () => {
-      const mine = await select('members', 'space_id, role, admitted', (q) => q.eq('user_id', me));
+      const mine = await select('members', 'space_id, role, admitted, cogm', (q) => q.eq('user_id', me));
       if (!mine.length) return [];
       const spaces = await select('spaces', 'id, owner_id, epoch', (q) => q.in('id', mine.map((m) => uuid(m.space_id))));
       return spaces.map((s) => {
         const m = mine.find((x) => x.space_id === s.id)!;
-        return { id: uuid(s.id), owner: uuid(s.owner_id), epoch: whole(s.epoch), role: role(m.role), admitted: m.admitted === true };
+        return { id: uuid(s.id), owner: uuid(s.owner_id), epoch: whole(s.epoch), role: role(m.role), admitted: m.admitted === true, cogm: m.cogm === true };
       });
     },
     createSpace: async (id, key, hello) => ((await call('create_space', { p_id: id, p_key: toBytea(key), p_hello: hello ? toBytea(hello) : null })) === 'ok' ? 'ok' : 'exists'),
     deleteSpace: async (id) => (await call('delete_space', { p_space: id })) === true,
     keys: async (space) => (await select('space_keys', 'epoch, sealed', (q) => q.eq('space_id', space).eq('user_id', me))).map((r) => ({ epoch: whole(r.epoch), sealed: bytea(r.sealed) })),
-    members: async (space) => (await select('members', 'user_id, role, admitted, hello', (q) => q.eq('space_id', space))).map((r): MemberRow => ({ user: uuid(r.user_id), role: role(r.role), admitted: r.admitted === true, hello: r.hello === null || r.hello === undefined ? null : bytea(r.hello) })),
+    members: async (space) => (await select('members', 'user_id, role, admitted, hello, cogm', (q) => q.eq('space_id', space))).map((r): MemberRow => ({ user: uuid(r.user_id), role: role(r.role), admitted: r.admitted === true, hello: r.hello === null || r.hello === undefined ? null : bytea(r.hello), cogm: r.cogm === true })),
     createInvite: async (i) => {
       await call('create_invite', { p_id: i.id, p_space: i.space, p_token_hash: i.hash, p_card: toBytea(i.card), p_days: i.days, p_uses: i.uses });
       return 'ok';
@@ -121,12 +121,13 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
       return { written: Object.fromEntries(Object.entries(written).map(([k, v]) => [k, whole(v)])), refused: rows(o.refused).map((x) => String(x)) };
     },
     referee: async (space) => {
-      const r = (await select('referees', 'computer, term, state', (q) => q.eq('space_id', space)))[0];
+      const r = (await select('referees', 'computer, term, state, user_id', (q) => q.eq('space_id', space)))[0];
       if (!r) return null;
       if (typeof r.computer !== 'string' || !/^[0-9a-f-]{36}$/.test(r.computer)) throw wrong();
-      return { computer: r.computer, term: whole(r.term), state: r.state === null || r.state === undefined ? null : bytea(r.state) };
+      return { computer: r.computer, term: whole(r.term), state: r.state === null || r.state === undefined ? null : bytea(r.state), user: r.user_id === null || r.user_id === undefined ? null : uuid(r.user_id) };
     },
     takeTable: async (space, computer) => whole(await call('take_table', { p_space: space, p_computer: computer })),
+    setCoGm: async (space, user, on) => (await call('set_cogm', { p_space: space, p_user: user, p_on: on })) === true,
     pullRecords: async (space, cursor) => {
       const o = obj(await call('pull_records', { p_space: space, p_cursor: cursor ?? null, p_limit: 500 }));
       const records = rows(o.records).map((r): RecordRow => {
@@ -233,7 +234,11 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
           })();
         },
         async send(event, payload) {
-          await channel?.send({ type: 'broadcast', event, payload });
+          if (!channel) return;
+          // (Realtime answers 'ok', or that it didn't take it: over the project's rate, or timed out. Either way the
+          // sender (live.ts paced) waits and sends it again, never dropping it.)
+          const said = await channel.send({ type: 'broadcast', event, payload });
+          if (said !== 'ok') throw new RateLimited(String(said));
         },
         leave() {
           if (channel) void client.removeChannel(channel);

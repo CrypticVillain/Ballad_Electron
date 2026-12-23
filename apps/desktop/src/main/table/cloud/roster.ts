@@ -18,12 +18,12 @@
 import { fromBase64, openRecord, sealRecord, signAs, signedBy, toBase64, type Account, type Bytes, type SpaceKeys } from '../../../shared/cloud/seal';
 import type { TableRole } from './server';
 
-export type RosterEntry = { user: string; /** Their public keys (base64): the one keys are sealed to, and the one they sign with. */ key: string; sign: string; role: TableRole; name: string };
+export type RosterEntry = { user: string; /** Their public keys (base64): the one keys are sealed to, and the one they sign with. */ key: string; sign: string; role: TableRole; name: string; /** A player the GM named Co-GM: what they sign as the table's referee counts as the GM's. */ cogm?: boolean };
 export type Roster = { epoch: number; n: number; members: RosterEntry[] };
 
 const PEOPLE_MOST = 50;
 export const rosterPlace = (space: string, epoch: number) => ({ space, id: 'roster', epoch });
-const sorted = (members: RosterEntry[]) => [...members].sort((a, b) => (a.user < b.user ? -1 : a.user > b.user ? 1 : 0)).map((m) => ({ user: m.user, key: m.key, sign: m.sign, role: m.role, name: m.name.slice(0, 200) }));
+const sorted = (members: RosterEntry[]) => [...members].sort((a, b) => (a.user < b.user ? -1 : a.user > b.user ? 1 : 0)).map((m) => ({ user: m.user, key: m.key, sign: m.sign, role: m.role, name: m.name.slice(0, 200), ...(m.cogm && m.role === 'player' ? { cogm: true } : {}) }));
 const words = (members: RosterEntry[]) => new TextEncoder().encode(JSON.stringify(members));
 
 /** What two lists differ by, if anything (to know whether a new one needs signing). */
@@ -51,7 +51,8 @@ export async function openRoster(sealed: Uint8Array, keys: SpaceKeys, space: str
       for (const m of said.members as Record<string, unknown>[]) {
         if (typeof m !== 'object' || m === null || typeof m.user !== 'string' || m.user.length > 64 || !b64Key(m.key) || !b64Key(m.sign) || typeof m.name !== 'string' || m.name.length > 200) return null;
         if (m.role !== 'gm' && m.role !== 'player') return null;
-        members.push({ user: m.user, key: m.key, sign: m.sign, role: m.role, name: m.name });
+        if (m.cogm !== undefined && !(m.cogm === true && m.role === 'player')) return null;
+        members.push({ user: m.user, key: m.key, sign: m.sign, role: m.role, name: m.name, ...(m.cogm === true ? { cogm: true } : {}) });
       }
       // (Signed as it's written here: in order, and each person once.)
       if (JSON.stringify(sorted(members)) !== JSON.stringify(members) || new Set(members.map((m) => m.user)).size !== members.length) return null;

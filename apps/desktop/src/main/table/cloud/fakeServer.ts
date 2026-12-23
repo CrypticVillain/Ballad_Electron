@@ -14,9 +14,10 @@
  */
 import { tokenHash, type Bytes } from '../../../shared/cloud/seal';
 import { GM_FILES_MOST, OWN_FILES_MOST, PLAYER_FILES_MOST, TABLE_FILES_MOST } from '../../../shared/table/media';
-import { CloudError, type ChannelEvent, type FileAt, type MemberRow, type OwnRow, type RecordRow, type RefereeRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
+import { RateLimited } from './live';
+import { CloudError, REFEREE_AUDIENCE, type ChannelEvent, type FileAt, type MemberRow, type OwnRow, type RecordRow, type RefereeRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
 
-type Member = { role: TableRole; admitted: boolean; hello: Bytes | null };
+type Member = { role: TableRole; admitted: boolean; hello: Bytes | null; cogm?: boolean };
 type Space = { owner: string; epoch: number; members: Map<string, Member>; keys: Map<string, Bytes> };
 type Invite = { space: string; hash: string; card: Bytes; uses: number; most: number | null; expires: number | null };
 type Row = RecordRow & { tx: number };
@@ -79,6 +80,13 @@ export class FakeTableCloud {
   net: FakeNetwork | null = null;
   /** Which of each table's GM's computers runs it (phase 6): 0038's ballad.referees. */
   readonly referees = new Map<string, RefereeRow>();
+  /**
+   * Realtime's rate (issue: the channel's rate measured, not guessed): at most `perSecond` messages from one person in any
+   * second; more are refused (RateLimited), as Realtime refuses them. Null: no limit. `refused` counts them.
+   */
+  rate: { perSecond: number } | null = null;
+  rateRefused = 0;
+  private sentTimes = new Map<string, number[]>();
   /** Live messages on their way (the network's delay): passed on when the tests wait for them (`delivered`). */
   private inFlight = new Set<Promise<void>>();
   /** (For tests: a live message about to be passed on, which can be held back, or passed on later: false.) */
@@ -157,6 +165,16 @@ export class FakeTableCloud {
       if (!s || roleIn(id) !== 'gm') throw new CloudError('denied', 'Only the table’s GM can do this');
       return s;
     };
+    /** The GM, or a player let in whom the GM named Co-GM (0038 is_referee). */
+    const isReferee = (id: string): boolean => {
+      const m = this.spaces.get(id)?.members.get(user);
+      return Boolean(m?.admitted && (m.role === 'gm' || m.cogm));
+    };
+    const refereeOf = (id: string): Space => {
+      const s = this.spaces.get(id);
+      if (!s || !isReferee(id)) throw new CloudError('denied', 'Only the table’s GM or a Co-GM can do this');
+      return s;
+    };
     const standing = (id: string): Standing => {
       const m = this.spaces.get(id)?.members.get(user);
       return !m ? null : m.admitted ? m.role : 'waiting';
@@ -172,7 +190,7 @@ export class FakeTableCloud {
     };
     const server: TableServer = {
       me: user,
-      spaces: async () => [...this.spaces].flatMap(([id, s]) => (s.members.has(user) ? [{ id, owner: s.owner, epoch: s.epoch, role: s.members.get(user)!.role, admitted: s.members.get(user)!.admitted }] : [])),
+      spaces: async () => [...this.spaces].flatMap(([id, s]) => (s.members.has(user) ? [{ id, owner: s.owner, epoch: s.epoch, role: s.members.get(user)!.role, admitted: s.members.get(user)!.admitted, cogm: s.members.get(user)!.cogm === true }] : [])),
       createSpace: async (id, key, hello) => {
         if (this.spaces.has(id)) return 'exists';
         this.spaces.set(id, { owner: user, epoch: 1, members: new Map([[user, { role: 'gm', admitted: true, hello }]]), keys: new Map([[`${user} 1`, copy(key)]]) });
@@ -195,7 +213,7 @@ export class FakeTableCloud {
         if (!s) return [];
         // (The people let in see everybody; a newcomer, only themselves.)
         const all = roleIn(id) !== null;
-        return [...s.members].filter(([u]) => all || u === user).map(([u, m]): MemberRow => ({ user: u, role: m.role, admitted: m.admitted, hello: m.hello && copy(m.hello) }));
+        return [...s.members].filter(([u]) => all || u === user).map(([u, m]): MemberRow => ({ user: u, role: m.role, admitted: m.admitted, hello: m.hello && copy(m.hello), cogm: m.cogm === true }));
       },
       createInvite: async ({ id, space, hash, card, days, uses }) => {
         gmOf(space);
@@ -267,7 +285,9 @@ export class FakeTableCloud {
         return 'ok';
       },
       putRecords: async (id, epoch, list, term, state) => {
-        const s = gmOf(id);
+        const s = refereeOf(id);
+        // (A Co-GM writes only once they've taken the table: 0038.)
+        if (roleIn(id) !== 'gm' && !this.referees.has(id)) throw new CloudError('denied', 'Take the table first');
         // (Only the computer that runs the table now writes: 0038 put_records checks its term.)
         if (!referees(id, term)) return { refereeChanged: this.referees.get(id)!.term };
         if (s.epoch !== epoch) return { keyChanged: s.epoch };
@@ -279,7 +299,7 @@ export class FakeTableCloud {
         const refused: string[] = [];
         this.tx++;
         for (const r of list) {
-          const audienceOk = r.audience === 'table' || (s.members.get(r.audience)?.role === 'player' && s.members.get(r.audience)!.admitted);
+          const audienceOk = r.audience === 'table' || r.audience === REFEREE_AUDIENCE || (s.members.get(r.audience)?.role === 'player' && s.members.get(r.audience)!.admitted);
           if (!audienceOk) throw new CloudError('other', 'Not an audience at this table');
           if (!/^[0-9a-f]{32}$/.test(r.id)) throw new CloudError('other', 'Not a record id');
           const key = `${r.audience}/${r.id}`;
@@ -296,18 +316,26 @@ export class FakeTableCloud {
         return { written, refused };
       },
       referee: async (id) => {
-        gmOf(id);
+        refereeOf(id);
         const r = this.referees.get(id);
-        return r ? { computer: r.computer, term: r.term, state: r.state && copy(r.state) } : null;
+        return r ? { computer: r.computer, term: r.term, state: r.state && copy(r.state), user: r.user ?? null } : null;
       },
       takeTable: async (id, computer) => {
-        gmOf(id);
+        refereeOf(id);
         if (!/^[0-9a-f-]{36}$/.test(computer)) throw new CloudError('other', 'Not a computer’s id');
         const was = this.referees.get(id);
         const term = (was?.term ?? 0) + 1;
-        this.referees.set(id, { computer, term, state: was?.state ?? null });
+        this.referees.set(id, { computer, term, state: was?.state ?? null, user });
         this.tell(id, 'referee');
         return term;
+      },
+      setCoGm: async (id, who, on) => {
+        gmOf(id);
+        const m = this.spaces.get(id)!.members.get(who);
+        if (!m || m.role !== 'player' || !m.admitted) return false;
+        m.cogm = on;
+        this.tell(id, 'people');
+        return true;
       },
       time: async () => Date.now() + this.skew,
       pushOwn: async (list) => {
@@ -371,7 +399,7 @@ export class FakeTableCloud {
       getFile: async (id, at) => {
         const role = roleIn(id);
         fileAt(id, at);
-        if (!role || (role !== 'gm' && at.audience !== 'table' && at.audience !== user)) throw new CloudError('denied', 'Not yours to read');
+        if (!role || (!isReferee(id) && at.audience !== 'table' && at.audience !== user)) throw new CloudError('denied', 'Not yours to read');
         const b = this.files.get(`${id}/${at.audience}/${at.name}`);
         return b ? copy(b) : null;
       },
@@ -392,7 +420,8 @@ export class FakeTableCloud {
         const role = roleIn(id);
         if (!role) throw new CloudError('denied', 'You’re not at this table');
         const after = typeof cursor === 'number' ? cursor : 0;
-        const rows = [...(this.records.get(id)?.values() ?? [])].filter((r) => r.tx > after && (role === 'gm' || r.audience === 'table' || r.audience === user)).sort((a, b) => a.tx - b.tx);
+        const all = isReferee(id);
+        const rows = [...(this.records.get(id)?.values() ?? [])].filter((r) => r.tx > after && (all || r.audience === 'table' || r.audience === user)).sort((a, b) => a.tx - b.tx);
         return { records: rows.map(({ tx: _tx, ...r }) => ({ ...r, sealed: copy(r.sealed) })), cursor: Math.max(after, ...rows.map((r) => r.tx)) };
       },
       channel: (id) => {
@@ -409,6 +438,17 @@ export class FakeTableCloud {
           },
           send: async (event, payload) => {
             if (!me || this.down || this.cut.has(user)) return;
+            // (Over Realtime's rate: refused, as Realtime refuses it; the sender tries again later.)
+            if (this.rate) {
+              const t = Date.now();
+              const times = (this.sentTimes.get(user) ?? []).filter((x) => t - x < 1000);
+              this.sentTimes.set(user, times);
+              if (times.length >= this.rate.perSecond) {
+                this.rateRefused++;
+                throw new RateLimited();
+              }
+              times.push(t);
+            }
             this.wire.push({ space: id, from: user, event, payload: json(payload) });
             if (this.passing && !this.passing({ space: id, from: user, event, payload: json(payload) })) return;
             this.tell(id, event, user, payload);
@@ -448,13 +488,13 @@ export class FakeTableCloud {
     for (const [k, sealed] of this.files) {
       const [space, audience, name] = k.split('/') as [string, string, string];
       const m = this.spaces.get(space)?.members.get(user);
-      if (m?.admitted && (m.role === 'gm' || audience === 'table' || audience === user)) files.push({ space, audience, name, sealed });
+      if (m?.admitted && (m.role === 'gm' || m.cogm || audience === 'table' || audience === user)) files.push({ space, audience, name, sealed });
     }
     const records: RecordRow[] = [];
     for (const [space, rows] of this.records) {
       const m = this.spaces.get(space)?.members.get(user);
       if (!m?.admitted) continue;
-      for (const r of rows.values()) if (m.role === 'gm' || r.audience === 'table' || r.audience === user) records.push(r);
+      for (const r of rows.values()) if (m.role === 'gm' || m.cogm || r.audience === 'table' || r.audience === user) records.push(r);
     }
     return { records, files, live: this.wire.filter((w) => this.spaces.get(w.space)?.members.get(user)?.admitted && w.from !== user).map((w) => w.payload) };
   }

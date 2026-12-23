@@ -322,7 +322,8 @@ test('the GM away: a player sees the last published state, and that the GM isn\'
     assert.equal(g.summary().gmHere, false);
     assert.ok((g.vault().tableLog as Record<string, unknown>).hello, 'the table as the GM left it');
     // Back: what changed meanwhile is published, and the GM is here again.
-    const versions = () => new Map([...t.cloud.records.get(t.host.space)!].map(([k, r]) => [k, r.version]));
+    // (The table's view and the players' own: the referee's own records, the campaign as the table keeps it, change with it.)
+    const versions = () => new Map([...t.cloud.records.get(t.host.space)!].filter(([k]) => !k.startsWith('referee/')).map(([k, r]) => [k, r.version]));
     const before = versions();
     const again = await TableHost.resume({ server: t.cloud.as(GM_USER), account: t.gmAccount, name: 'Gwen', local: GM.id, vault: () => ({ ...t.gm.vault, tableLog: { ...(t.gm.vault.tableLog as object), back: { id: 'back', worldId: 'w1', accountId: GM.id, text: 'Back again' } } }), mine: () => {}, keep: () => {}, now: () => clock }, t.kept.host!);
     await again.settle();

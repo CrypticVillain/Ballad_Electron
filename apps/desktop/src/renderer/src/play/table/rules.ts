@@ -1,4 +1,4 @@
-import { REFEREE_DEFAULTS } from '../../../../shared/table/settings';
+import { ONLINE_DEFAULTS, REFEREE_DEFAULTS } from '../../../../shared/table/settings';
 import { tabletopDefaults } from '@/lib/sections';
 import type { World } from '@/lib/model';
 import { useVault } from '@/stores/vault';
@@ -68,6 +68,8 @@ export type TableRules = {
   playersOpenDoors: boolean;
   /** Players' tokens can't cross walls, closed doors and windows (off, as it was before there were doors: maps drawn for sight alone play the same). */
   wallsStopTokens: boolean;
+  /** Online: another computer that may run the table (yours, or a Co-GM's) takes it over by itself when the one running it drops. */
+  takeOverQuiet: boolean;
 };
 
 export const DEFAULT_TABLE_RULES: TableRules = {
@@ -88,6 +90,7 @@ export const DEFAULT_TABLE_RULES: TableRules = {
   secretDeathSaves: false,
   // The ones the referee goes by (online, on the GM's computer: shared/table/settings.ts), from the same place.
   ...REFEREE_DEFAULTS,
+  ...ONLINE_DEFAULTS,
 };
 
 /** One kind of automation: its own toggle, under Apply Rules Automatically. */
@@ -178,6 +181,16 @@ export const TABLE_RULE_INFO: { group: string; rules: { key: keyof TableRules; l
     rules: [
       { key: 'creatureHpBars', label: 'Players See Creatures’ Health', note: 'The health bar over a creature’s token. Off: only the GM sees how hurt creatures are.' },
       { key: 'playerWhispers', label: 'Players Message Each Other', note: 'Private messages between players. Off: a player’s private messages go to the GM only.' },
+    ],
+  },
+  {
+    group: 'Playing Online',
+    rules: [
+      {
+        key: 'takeOverQuiet',
+        label: 'Take Over When The Table’s Computer Drops',
+        note: 'Your other computer (or a Co-GM’s), open on the campaign, runs the table by itself once the one running it has been silent for 20 seconds; yours takes it back from a Co-GM’s when you’re here again. Off: only Take Over, by hand.',
+      },
     ],
   },
 ];

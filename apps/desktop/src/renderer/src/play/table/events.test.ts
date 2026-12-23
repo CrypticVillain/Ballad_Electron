@@ -6,7 +6,7 @@ import { diff, eventText, merge, redoable, seesEvent, undoable, withoutSound } f
 import type { GameEvent } from './model';
 import { allAutomations, type TableRules } from './rules';
 
-const DEFAULT_TABLE_RULES: TableRules = { applyRules: true, ...allAutomations(true), applyFromChat: true, playersApply: false, targeting: true, playersSeeHits: true, concentration: true, creatureHpBars: true, secretDeathSaves: false, playerWhispers: true, playersOpenDoors: true, wallsStopTokens: false };
+const DEFAULT_TABLE_RULES: TableRules = { applyRules: true, ...allAutomations(true), applyFromChat: true, playersApply: false, targeting: true, playersSeeHits: true, concentration: true, creatureHpBars: true, secretDeathSaves: false, playerWhispers: true, playersOpenDoors: true, wallsStopTokens: false, takeOverQuiet: true };
 
 const event = (id: string, extra: Partial<GameEvent> = {}): GameEvent => ({ id, createdAt: id, updatedAt: id, deletedAt: null, worldId: 'w', accountId: 'gm', who: 'GM', text: id, changes: [{ collection: 'tokens', id: 't', before: {}, after: {} }], ...extra });
 

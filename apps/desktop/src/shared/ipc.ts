@@ -278,6 +278,8 @@ export type BalladApi = {
       stop(worldId: string): Promise<OnlineAnswer<null>>;
       /** This computer runs your campaign online from now on (phase 6: another of yours did; it waits, read-only, now). */
       takeOver(worldId: string): Promise<OnlineAnswer<OnlineCampaign>>;
+      /** Names a player at your table online Co-GM, or not (they see everything you see, and may run the table when no computer of yours does). */
+      coGm(worldId: string, user: string, on: boolean): Promise<OnlineAnswer<OnlineCampaign>>;
       /** A new invite link for a campaign of yours online (shown once). */
       invite(worldId: string): Promise<OnlineAnswer<string>>;
       /** What an invite link offers, before joining. */

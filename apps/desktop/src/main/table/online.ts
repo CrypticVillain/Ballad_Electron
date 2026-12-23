@@ -35,6 +35,14 @@
  * The campaign itself goes between them through the account (own.ts, as a
  * player's characters do), so the one that takes over has it as it was.
  *
+ * The table's state travels with the table (docs/shared-table.md, "Not solved yet" no more): the computer
+ * running it keeps the campaign in the table's own records (the referee's, sealed with the referee key, written
+ * with what it publishes: cloud/ledger.ts), so the one that takes over starts exactly where the last write left
+ * off; the account carries the campaign's pictures and tracks (pushed only by the computer running the table) but
+ * no longer its records. A Co-GM (a player the GM named in the Players card) gets the referee key too: their
+ * computer keeps a TableHost beside their TableGuest, waiting, and runs the table when no computer of the GM's does
+ * (by itself after CAPS.coGmQuiet, if Table Settings say so, or Take Over).
+ *
  * The end-to-end tests have no cloud: a copy of Ballad that isn't a release
  * build, started with BALLAD_TABLE_SERVER, talks to the test's own server in
  * memory (table/cloud/wire.ts) instead, as a made-up account of its own (or,
@@ -59,7 +67,11 @@ import { bringOnline, flushed, fromAccount, intoMine, isOnline, noteOnline, play
 import { freshOwn, OwnSync, type JoinedTable, type OwnFiles, type OwnState } from './cloud/own';
 import { TableGuest, peekInvite, type GuestState } from './cloud/guest';
 import { TableHost, type HostState } from './cloud/host';
-import { openRefereeState } from './cloud/sealing';
+import { readLedger } from './cloud/ledger';
+import { renamed } from './referee';
+import { applyChanges, type VaultFile } from './transport';
+import { takesOverQuiet } from '../../shared/table/settings';
+import type { TableChange } from '../../shared/ipc';
 import type { TableServer } from './cloud/server';
 import { supabaseTableServer } from './cloud/supabase';
 import { httpTableServer } from './cloud/wire';
@@ -76,11 +88,18 @@ let host: TableHost | null = null;
 let own: OwnSync | null = null;
 let ownEvery: ReturnType<typeof setInterval> | null = null;
 const guests = new Map<string, TableGuest>();
+/** A Co-GM's computer (issue 2): beside each table this account is Co-GM at, a TableHost of its own, and the campaign as the table has it. */
+const coGms = new Map<string, { host: TableHost; vault: VaultFile }>();
 const secrets = new Map<string, Secret<unknown>>();
 const secret = <T>(name: string) => (secrets.get(name) ?? secrets.set(name, new Secret<unknown>(name)).get(name)!) as Secret<T>;
 const hostKept = (local: string) => secret<HostState>(`table-host-${local}`);
 const guestsKept = (local: string) => secret<Record<string, GuestState>>(`table-guests-${local}`);
 const ownKept = (local: string) => secret<OwnState>(`own-sync-${local}`);
+const coGmKept = (local: string) => secret<Record<string, HostState>>(`table-cogm-${local}`);
+/** The tests' shorter wait before a computer takes a quiet table over (never in a release build). */
+const TEST_QUIET = !app.isPackaged && Number(process.env.BALLAD_TEST_QUIET_MS) > 0 ? Number(process.env.BALLAD_TEST_QUIET_MS) : undefined;
+/** Whether a campaign's Table Settings let a computer take the table over by itself. */
+const quietSetting = (vault: () => VaultFile | null, worldId: string) => () => takesOverQuiet((vault()?.worlds?.[worldId] as { tabletop?: { table?: unknown } } | undefined)?.tabletop?.table);
 /** How often the account is looked at for what another computer changed (besides a moment after anything changes here). */
 const OWN_EVERY = 60_000;
 const local = new LocalTransport();
@@ -117,6 +136,7 @@ async function testAccount(): Promise<Account> {
 /** Every window: something about campaigns online changed (and a character waiting to be brought, brought). */
 const tell = () => {
   bringWaiting();
+  coGmUpkeep();
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(IPC.tableOnlineChanged);
 };
 
@@ -208,7 +228,78 @@ function hostDeps(c: Context, worldId: string) {
     watching: () => playing()?.ownerId === c.local && playing()?.worldId === worldId,
     keep: (s: HostState | null) => void hostKept(c.local).write(s),
     told: tell,
+    takeOverQuiet: quietSetting(() => local.read(c.local), worldId),
+    ...(TEST_QUIET ? { quietAfter: TEST_QUIET } : {}),
   };
+}
+
+/**
+ * This account is a Co-GM at a table (the GM's roster says so): a TableHost beside its TableGuest, waiting, with the
+ * campaign as the table's referee records have it (in memory: it's the GM's, never this account's vault), which Play's
+ * window shows here (the GM's view). It runs the table when no computer of the GM's does. No longer a Co-GM: stopped.
+ */
+function coGmUpkeep() {
+  const c = context;
+  if (!c) return;
+  for (const g of guests.values()) {
+    const has = coGms.get(g.space);
+    if (g.cogm && g.state.state === 'in' && !has) void startCoGm(c, g);
+    else if (has && (!g.cogm || g.state.state !== 'in')) {
+      has.host.close();
+      coGms.delete(g.space);
+      void forgetCoGm(c, g.space);
+    }
+  }
+}
+async function forgetCoGm(c: Context, space: string) {
+  const kept = (await coGmKept(c.local).read()) ?? {};
+  delete kept[space];
+  await coGmKept(c.local).write(kept);
+}
+const startingCoGm = new Set<string>();
+async function startCoGm(c: Context, g: TableGuest) {
+  if (startingCoGm.has(g.space)) return;
+  startingCoGm.add(g.space);
+  try {
+    const kept = (await coGmKept(c.local).read()) ?? {};
+    const vault: VaultFile = { version: 1 };
+    const gm = g.gm;
+    const worldId = g.worldId;
+    const state: HostState = kept[g.space] ?? { space: g.space, worldId, invites: {}, people: {} };
+    const toLocal = (changes: TableChange[]) => renamed(changes, c.account.userId, c.local);
+    const host = await TableHost.resume(
+      {
+        server: c.server,
+        account: c.account,
+        name: gm.name,
+        local: gm.user,
+        gm,
+        vault: () => JSON.parse(JSON.stringify(vault)) as VaultFile,
+        mine: (changes) => void applyChanges(vault, JSON.parse(JSON.stringify(changes)) as TableChange[]),
+        show: (changes) => showOnline(gm.user, worldId, toLocal(changes)),
+        restored: tell,
+        keep: (s) => {
+          if (!s) return;
+          void coGmKept(c.local)
+            .read()
+            .then((all) => coGmKept(c.local).write({ ...(all ?? {}), [g.space]: s }));
+        },
+        told: tell,
+        watching: () => playing()?.ownerId === gm.user && playing()?.worldId === worldId,
+        takeOverQuiet: quietSetting(() => vault, worldId),
+        ...(TEST_QUIET ? { quietAfter: TEST_QUIET } : {}),
+        loop: { toGuest: (event, audience, session, data) => g.fromHere(event, audience, session, data) },
+      },
+      state,
+    );
+    if (context !== c || !g.cogm) return host.close();
+    coGms.set(g.space, { host, vault });
+    tell();
+  } catch (error) {
+    if (!(error instanceof CloudError)) console.error('Standing by as Co-GM failed:', error);
+  } finally {
+    startingCoGm.delete(g.space);
+  }
 }
 
 let keptGuests: Record<string, GuestState> = {};
@@ -233,6 +324,15 @@ function guestDeps(c: Context, space: () => string, worldId: () => string, gm: (
     note: (text: string) => noteOnline(gm(), worldId(), text),
     watching: () => playing()?.ownerId === gm() && playing()?.worldId === worldId(),
     told: tell,
+    // (This account a Co-GM whose computer runs the table: its own moves handed to it here.)
+    loop: {
+      toHost: (body: Record<string, unknown>) => {
+        const h = coGms.get(space())?.host;
+        if (!h?.referee) return false;
+        h.fromHere(c.account.userId, body);
+        return true;
+      },
+    },
   };
 }
 
@@ -322,18 +422,15 @@ async function startOwn(c: Context) {
       },
       take: (changes) => {
         if (context !== c) return;
-        fromAccount(changes);
-        // (The campaign online, changed on another of the GM's computers: published from here, if this one runs the table.)
-        if (host) {
-          const w = host.worldId;
-          const theirs = changes.filter((x) => (x.collection === 'worlds' ? x.id === w : (x.record as { worldId?: unknown } | null)?.worldId === w));
-          if (theirs.length) host.changed(theirs);
-        }
+        // (The campaign online is the table's: its records come from there, never through the account, so nothing a
+        // computer applied and then lost the table before writing can come back this way. Its files still do.)
+        const w = host?.worldId;
+        fromAccount(w ? changes.filter((x) => !(x.collection === 'worlds' ? x.id === w : (x.record as { worldId?: unknown } | null)?.worldId === w)) : changes);
       },
       files: ownFiles(c.local),
       tables: joinedTables,
-      // (The campaign online this account runs: between the GM's computers, so another can take the table over, phase 6.)
-      campaigns: () => (host ? [host.worldId] : []),
+      // (The campaign online this account runs: its pictures and tracks between the GM's computers, from the one running it.)
+      campaigns: () => (host?.referee ? [host.worldId] : []),
       joinTable: (t) => joinTable(c, t),
       leaveTable,
       keep: (s) => void ownKept(c.local).write(s),
@@ -357,11 +454,12 @@ async function findHosted(c: Context) {
   try {
     const mine = (await c.server.spaces()).filter((s) => s.role === 'gm' && s.admitted);
     for (const s of mine) {
-      const r = await c.server.referee(s.id);
-      const said = r?.state ? ((await openRefereeState(c.account, s.id, r.state)) as Partial<HostState> | undefined) : undefined;
+      const ledger = await readLedger(c.server, c.account, s.id, null);
+      const said = ledger?.state as Partial<HostState> | undefined;
       if (!said || typeof said.worldId !== 'string' || typeof said.people !== 'object' || typeof said.invites !== 'object') continue;
       await flushed();
-      if (!local.read(c.local)?.worlds?.[said.worldId] || host || context !== c) continue;
+      // (The campaign comes from the table's own records, as its last write left it: TableHost takes it in.)
+      if (host || context !== c) continue;
       const state: HostState = { space: s.id, worldId: said.worldId, invites: said.invites ?? {}, people: said.people ?? {}, ...(said.files ? { files: said.files } : {}), ...(said.taken ? { taken: said.taken } : {}) };
       host = await TableHost.resume(hostDeps(c, state.worldId), state);
       // (Play already open on it here: this computer takes over.)
@@ -386,6 +484,8 @@ function stopAll() {
   host = null;
   for (const g of guests.values()) g.close();
   guests.clear();
+  for (const x of coGms.values()) x.host.close();
+  coGms.clear();
   context = null;
 }
 
@@ -421,7 +521,13 @@ export function startOnline(): void {
         gm: g.gm,
         worldId: g.worldId,
         state: g.state,
-        vault: () => g.vault(),
+        // (A Co-GM's: the campaign as the table's referee records have it, the GM's view.)
+        vault: () => {
+          const x = coGms.get(g.space);
+          if (!x?.vault.worlds?.[g.worldId] || !context) return g.vault();
+          const world = x.vault.worlds[g.worldId] as { tabletop?: Record<string, unknown> };
+          return renamed({ ...x.vault, worlds: { ...x.vault.worlds, [g.worldId]: { ...world, tabletop: { ...world.tabletop, gmName: g.gm.name } } } } as VaultFile, context.account.userId, context.local);
+        },
         intend: (intent: Parameters<TableGuest['intend']>[0]) => g.intend(intent),
         owed: () => g.owed(),
         // Off the table: what's waiting (leaving the campaign) goes first.
@@ -508,6 +614,13 @@ export async function onlineCall(call: unknown, a: unknown, b: unknown): Promise
       });
     case 'takeOver':
       return answer(async () => {
+        // (A Co-GM's computer: it runs the table for the GM now.)
+        const co = [...coGms.values()].find((x) => x.host.worldId === worldId);
+        if (co && (!host || host.worldId !== worldId)) {
+          await co.host.takeOver();
+          tell();
+          return campaignState(worldId);
+        }
         if (!host || host.worldId !== worldId) throw new Error('That campaign isn’t online.');
         await host.takeOver();
         tell();
@@ -519,6 +632,15 @@ export async function onlineCall(call: unknown, a: unknown, b: unknown): Promise
         host = null;
         tell();
         return null;
+      });
+    case 'coGm':
+      return answer(async () => {
+        if (!host || host.worldId !== worldId) throw new Error('Put the campaign online first.');
+        const [user, on] = Array.isArray(b) ? (b as [unknown, unknown]) : [null, null];
+        if (typeof user !== 'string' || typeof on !== 'boolean') throw new Error('Who?');
+        await host.setCoGm(user, on);
+        tell();
+        return campaignState(worldId);
       });
     case 'invite':
       return answer(async () => {
@@ -551,7 +673,10 @@ export async function onlineCall(call: unknown, a: unknown, b: unknown): Promise
       return [...guests.values()].map((g) => g.summary());
     case 'here': {
       const g = [...guests.values()].find((x) => x.gm.user === a && x.worldId === b);
-      if (g) return { online: true, gmHere: g.gmHere(), state: g.state.state, connected: g.connected, people: g.people(), waiting: g.state.outbox?.length ?? 0, clock: g.offset } satisfies OnlineHere;
+      if (g) {
+        const co = coGms.get(g.space)?.host;
+        return { online: true, gmHere: g.gmHere(), state: g.state.state, connected: g.connected, people: g.people(), waiting: g.state.outbox?.length ?? 0, clock: g.offset, ...(g.cogm ? { cogm: true, running: Boolean(co?.referee) } : {}) } satisfies OnlineHere;
+      }
       // The GM's own campaign, online: who's at the table, and the server's clock (the music they start goes by it).
       if (host && context && a === context.local && b === host.worldId) return { online: false, hosting: true, standby: !host.referee, gmHere: true, state: null, connected: true, people: host.people(), waiting: 0, clock: host.offset } satisfies OnlineHere;
       const here: OnlineHere = { online: typeof a === 'string' && isOnline(a), gmHere: false, state: null };

@@ -1,10 +1,10 @@
-import { CopyIcon, GlobeIcon, HourglassIcon, Link2Icon, WifiOffIcon } from 'lucide-react';
+import { CopyIcon, CrownIcon, GlobeIcon, HourglassIcon, Link2Icon, WifiOffIcon } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
-import type { OnlineCampaign } from '../../../../shared/table/online';
+import { COGM_NOTE, type OnlineCampaign } from '../../../../shared/table/online';
 import type { TableRoom } from '../../../../shared/table/media';
 
 /** Bytes in words: 820 KB, 12.4 MB, 2 GB. */
@@ -103,9 +103,33 @@ export function OnlineField({ worldId }: { worldId: string }) {
           {inNow.length > 0 && (
             <ul aria-label="At the table online" className="flex flex-col gap-1">
               {inNow.map((p) => (
-                <li key={p.user} data-here={p.here ? 'yes' : 'no'} className="flex items-center gap-2 text-[13px] text-muted-foreground">
+                <li key={p.user} data-here={p.here ? 'yes' : 'no'} data-cogm={p.cogm ? 'yes' : 'no'} className="flex items-center gap-2 text-[13px] text-muted-foreground">
                   <span className={cn('size-1.5 rounded-full', p.here ? 'bg-online' : 'bg-muted-foreground/40')} />
-                  {p.name || 'A player'} <span className="text-[11.5px]">· {p.here ? (p.watching ? 'at the table' : 'here, Play closed') : 'away'}</span>
+                  {p.name || 'A player'}
+                  {p.cogm && (
+                    <span className="flex items-center gap-1 text-[11.5px] font-medium text-foreground">
+                      <CrownIcon className="size-3" /> Co-GM
+                    </span>
+                  )}
+                  <span className="text-[11.5px]">· {p.here ? (p.watching ? 'at the table' : 'here, Play closed') : 'away'}</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="ml-auto h-6 px-2 text-[11.5px]"
+                    disabled={busy}
+                    aria-label={p.cogm ? `Remove ${p.name || 'A player'} As Co-GM` : `Make ${p.name || 'A player'} Co-GM`}
+                    onClick={() =>
+                      void run(
+                        () => window.api.table.online.coGm(worldId, p.user, !p.cogm),
+                        () => {
+                          if (!p.cogm) toast(`${p.name || 'They'} Is Now A Co-GM`, { description: COGM_NOTE, duration: 12_000 });
+                        },
+                      )
+                    }
+                  >
+                    {p.cogm ? 'Remove Co-GM' : 'Make Co-GM'}
+                  </Button>
                 </li>
               ))}
             </ul>

@@ -15,6 +15,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fromBase64, toBase64 } from '../../../shared/cloud/seal';
 import type { FakeTableCloud } from './fakeServer';
+import { RateLimited } from './live';
 import { CloudError, type ChannelEvent, type TableChannel, type TableServer } from './server';
 
 const out = (v: unknown): unknown => (v instanceof Uint8Array ? { $b: toBase64(v) } : Array.isArray(v) ? v.map(out) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, out(x)])) : v);
@@ -28,7 +29,7 @@ const back = (v: unknown): unknown => {
   return v;
 };
 
-const CALLS = ['spaces', 'createSpace', 'deleteSpace', 'keys', 'members', 'createInvite', 'deleteInvite', 'invites', 'peekInvite', 'acceptInvite', 'sayHello', 'admit', 'removeMember', 'rotateKey', 'putRecords', 'pullRecords', 'referee', 'takeTable', 'time', 'putFile', 'getFile', 'deleteFiles', 'files', 'room', 'pushOwn', 'pullOwn', 'putOwnFile', 'getOwnFile', 'deleteOwnFiles', 'ownFiles'] as const;
+const CALLS = ['spaces', 'createSpace', 'deleteSpace', 'keys', 'members', 'createInvite', 'deleteInvite', 'invites', 'peekInvite', 'acceptInvite', 'sayHello', 'admit', 'removeMember', 'rotateKey', 'putRecords', 'pullRecords', 'referee', 'takeTable', 'setCoGm', 'time', 'putFile', 'getFile', 'deleteFiles', 'files', 'room', 'pushOwn', 'pullOwn', 'putOwnFile', 'getOwnFile', 'deleteOwnFiles', 'ownFiles'] as const;
 
 /** Serves a cloud in memory on 127.0.0.1 (a free port): its address, and how to stop it. */
 export function serveFakeCloud(cloud: FakeTableCloud): Promise<{ url: string; close: () => Promise<void> }> {
@@ -58,9 +59,12 @@ export function serveFakeCloud(cloud: FakeTableCloud): Promise<{ url: string; cl
             // (What's said goes to the others on the channel, as the cloud's channel would pass it.)
             const ch = cloud.as(user).channel(said.space ?? '');
             ch.join(() => {});
-            await ch.send(said.event ?? '', said.payload ?? {});
+            const limited = await ch.send(said.event ?? '', said.payload ?? {}).then(
+              () => false,
+              (e: unknown) => e instanceof RateLimited,
+            );
             ch.leave();
-            res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+            res.writeHead(200, { 'content-type': 'application/json' }).end(limited ? '{"ok":false,"why":"rate"}' : '{"ok":true}');
             return;
           }
           if (url.pathname !== '/call' || !CALLS.includes(said.call as (typeof CALLS)[number])) throw new CloudError('other', 'No such call');
@@ -138,7 +142,10 @@ export function httpTableServer(base: string, me: string): TableServer {
           })();
         },
         async send(event, payload) {
-          await fetch(`${base}/say?user=${encodeURIComponent(me)}`, { method: 'POST', body: JSON.stringify({ space, event, payload }) }).catch(() => {});
+          const said = await fetch(`${base}/say?user=${encodeURIComponent(me)}`, { method: 'POST', body: JSON.stringify({ space, event, payload }) })
+            .then((r) => r.json() as Promise<{ ok?: boolean; why?: string }>)
+            .catch(() => null);
+          if (said && !said.ok && said.why === 'rate') throw new RateLimited();
         },
         leave() {
           stop?.abort();

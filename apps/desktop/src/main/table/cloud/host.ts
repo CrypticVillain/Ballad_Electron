@@ -49,9 +49,11 @@ import { isTableMessage, type TableIntent } from '../../../shared/table/protocol
 import { judgeOnline, leftCampaign, leftSheet, onlineView, renamed, TABLE_AUDIENCE } from '../referee';
 import { applyChanges, type VaultFile } from '../transport';
 import { openRoster, rosterPrint, sealRoster, type Roster, type RosterEntry } from './roster';
-import { linkKeys, newPlayerKey, openFile, openKeys, openLiveFrame, openRefereeState, openSigned, sealCard, sealLiveFrame, sealOwn, sealPlayerKey, sealRefereeState, sealSigned } from './sealing';
-import { BATCH_MOST, CloudError, measureClock, type RecordPut, type TableChannel, type TableServer } from './server';
-import { AWAY_AFTER, Counts, fitsLive, FRAME_MOST, framed, FRESH, isLiveFrame, RECENT_MOST } from './live';
+import { linkKeys, newPlayerKey, newRefereeKey, openFile, openKeys, openLiveFrame, openSigned, sealCard, sealLiveFrame, sealOwn, sealPlayerKey, sealRefereeKey, sealRefereeRow, sealRefereeState, sealSigned } from './sealing';
+import { BATCH_MOST, CloudError, measureClock, REFEREE_AUDIENCE, type RecordPut, type TableChannel, type TableServer } from './server';
+import { committed, readLedger, type HeldRow, type PlayRow } from './ledger';
+import { campaignRecords } from './own';
+import { AWAY_AFTER, CAPS, Counts, fitsLive, FRAME_MOST, framed, FRESH, isLiveFrame, paced, RECENT_MOST } from './live';
 import { bytesFit, FILE_MOST, mediaIn, mediaKind, type MediaKind, type TableRoom } from '../../../shared/table/media';
 import { HostFiles, sha, type HostFilesState } from './files';
 import { STALE_AFTER } from './guest';
@@ -62,8 +64,15 @@ export type HostState = {
   worldId: string;
   /** Invite links made here: their secrets, by invite id. */
   invites: Record<string, string>;
-  /** The players let in: their public keys as their hello gave them, their name, their own key (base64), and when (phase 6: so a campaign that hasn't caught up with it doesn't take them out). */
-  people: Record<string, { key: string; sign: string; name: string; own: string; at?: number }>;
+  /**
+   * The players let in: their public keys as their hello gave them, their name, their own key (base64), and when (phase
+   * 6: so a campaign that hasn't caught up with it doesn't take them out); whether the GM named them Co-GM.
+   */
+  people: Record<string, { key: string; sign: string; name: string; own: string; at?: number; cogm?: boolean }>;
+  /** The key the referee's records' ids are worked out with (base64; made once by the GM's computer, kept with the state). */
+  ids?: string;
+  /** The last whole write of the referee's records (ledger.ts `played`). */
+  played?: number;
   /** The table's files (phase 4): what's known of the GM's, and what's been unused since when. */
   files?: HostFilesState;
   /**
@@ -113,6 +122,20 @@ export type HostDeps = {
     catalog?(name: string): Promise<string | null>;
   };
   now?(): number;
+  /**
+   * A Co-GM's computer (the shared table's issue 2): the GM it runs the table for (their id, name and public keys, as
+   * the invite's card has them). Its own account is the Co-GM's; it signs as them, which players take because the GM's
+   * roster names them Co-GM. Without it, this is one of the GM's own computers.
+   */
+  gm?: { user: string; name: string; key: string; sign: string };
+  /** Whether this computer takes the table over by itself when the computer running it goes quiet (Table Settings). */
+  takeOverQuiet?(): boolean;
+  /** How long the table's computer may be quiet before this one takes over (the tests' shorter one; else live.ts CAPS). */
+  quietAfter?: number;
+  /** A player's computer beside this one (a Co-GM's own): what goes live to it, handed over here (the channel never echoes). */
+  loop?: { toGuest(event: string, audience: string, session: string, data: Record<string, unknown>): void };
+  /** The campaign as the table has it, taken in (taking over, or the table's last write after this one lost it). */
+  restored?(): void;
 };
 
 /** What a player's computer sends live: an intent (`m`), numbered (`q`) in its stream (`st`), with the first it's still waiting on (`low`), and the files it refers to that are the player's own (their keys). */
@@ -147,6 +170,10 @@ const PLAYER_KEY = '\u0000key';
 export const HERE_EVERY = 10_000;
 
 const keyOf = (c: { collection: string; id: string }) => `${c.collection}/${c.id}`;
+/** Something to write with what's published: a record of an audience's, or the referee's own (a play row, a key's copy). */
+type Put = RecordPut & { key: string; json: string; change?: TableChange; row?: PlayRow; copy?: { u: string; e: number } };
+/** The most a referee's row may be, sealed (0038 records: 2 MB). */
+const ROW_MOST = 2 * 1024 * 1024 - 1024;
 
 /**
  * What this computer keeps, with what the computer that ran the table before kept (phase 6): the intents taken (the
@@ -217,6 +244,19 @@ export class TableHost {
   readonly files: HostFiles | null;
   /** The manifests last published, by audience (what tidy() goes by). */
   private manifests = new Map<string, Map<string, unknown>>();
+  /** The referee keys this computer has (by number), and the newest's. */
+  private rks = new Map<number, Bytes>();
+  private re = 0;
+  /** The referee's play rows as the server has them (by key: online ids), its key copies (by whose), and the last whole write. */
+  private rows = new Map<string, HeldRow>();
+  /** The ledger as last read whole (a computer waiting reads only what's new on top of it). */
+  private ledgerRead: Awaited<ReturnType<typeof readLedger>> = null;
+  private copies = new Map<string, { rid: string; version: number; e: number }>();
+  /** The referee key is made again (a Co-GM no longer one): every row sealed again with it. */
+  private rekey = false;
+  /** When a computer running the table was last heard (this computer's clock), and the timer that looks. */
+  private heard = 0;
+  private quietTimer: ReturnType<typeof setInterval> | null = null;
 
   private constructor(
     private readonly deps: HostDeps,
@@ -250,8 +290,26 @@ export class TableHost {
   get worldId() {
     return this.state.worldId;
   }
+  /** The GM, as the table knows them (their Monospace id): this account, unless this is a Co-GM's computer. */
   private get me() {
-    return this.deps.account.userId;
+    return this.deps.gm?.user ?? this.deps.account.userId;
+  }
+  /** Whether this is one of the GM's own computers (not a Co-GM's). */
+  get gmsOwn(): boolean {
+    return !this.deps.gm;
+  }
+  private gmSign = (): Bytes => (this.deps.gm ? fromBase64(this.deps.gm.sign)! : this.deps.account.signPublic);
+  private gmPublic = (): Bytes | null => (this.deps.gm ? fromBase64(this.deps.gm.key)! : null);
+  /** Who may sign what the table publishes: the GM, and each Co-GM the GM named. */
+  signers(): Bytes[] {
+    return [this.gmSign(), ...Object.values(this.state.people).flatMap((p) => (p.cogm ? [fromBase64(p.sign)!] : []))];
+  }
+  private async openAny(sealed: Uint8Array, keys: SpaceKeys, place: { space: string; id: string; epoch: number }, audience: string): Promise<unknown> {
+    for (const sign of this.signers()) {
+      const said = await openSigned(sealed, keys, place, audience, sign);
+      if (said !== undefined) return said;
+    }
+    return undefined;
   }
 
   /** Puts a campaign online: its table made, with its first key (your own copy) and your hello. */
@@ -260,7 +318,7 @@ export class TableHost {
     const key = newSpaceKey();
     const keys = new Map([[1, key]]);
     if ((await deps.server.createSpace(space, await sealOwn(deps.account, key, space, 1), await sealHello(deps.account, deps.name, keys, space))) !== 'ok') throw new Error('That table is there already.');
-    const state: HostState = { space, worldId, invites: {}, people: {} };
+    const state: HostState = { space, worldId, invites: {}, people: {}, ids: toBase64(newRefereeKey()) };
     deps.keep(state);
     const host = new TableHost(deps, state);
     await host.connect();
@@ -312,6 +370,37 @@ export class TableHost {
     this.beat();
     this.beating = setInterval(() => this.beat(), HERE_EVERY);
     this.beating.unref?.();
+    // (Waiting: if the computer running the table goes quiet, this one may take over by itself.)
+    this.heard = this.now();
+    this.quietTimer = setInterval(() => void this.quiet(), 1000);
+    this.quietTimer.unref?.();
+  }
+
+  /**
+   * The computer running the table hasn't been heard from for a while (CAPS.quiet; a Co-GM's waits CAPS.coGmQuiet, so
+   * the GM's own goes first): this one takes over, if Table Settings say it may. The GM's own computer, waiting while a
+   * Co-GM's runs the table, takes it back the same way (on, unless the GM turned it off); by hand, Take Over.
+   */
+  private async quiet() {
+    if (this.closed || this.role === 'referee' || this.taking || !(this.deps.takeOverQuiet?.() ?? false)) return;
+    const after = this.deps.quietAfter ?? (this.deps.gm ? CAPS.coGmQuiet : CAPS.quiet);
+    if (this.now() - this.heard < after) return;
+    this.taking = true;
+    try {
+      this.heard = this.now();
+      await this.takeOver();
+      this.deps.told?.();
+    } catch {
+      // (Not now: looked at again in a moment.)
+    } finally {
+      this.taking = false;
+    }
+  }
+  private taking = false;
+
+  /** (For tests: whether this computer would take over now, and does.) */
+  async quietNow(): Promise<void> {
+    await this.quiet();
   }
 
   /** Whether this computer runs the table (else another of the GM's does, and this one waits: read-only). */
@@ -327,18 +416,24 @@ export class TableHost {
   private async claim(take: boolean): Promise<void> {
     const r = await this.deps.server.referee(this.space);
     const mine = this.state.computer!;
+    // (The GM back while a Co-GM's computer runs the table: taken back by itself only if Table Settings say so.)
+    const coGmRuns = Boolean(r?.user && r.user !== this.deps.account.userId && this.gmsOwn);
     if (r && r.computer === mine && r.term === this.state.term) {
       this.term = r.term;
-    } else if (!r || take || r.computer === mine) {
+    } else if (!r || take || r.computer === mine || (coGmRuns && (this.deps.takeOverQuiet?.() ?? false))) {
+      // A Co-GM takes the table only once the GM's computer has run it (it made the referee key).
+      if (this.deps.gm && !r) throw new Error('The GM’s computer hasn’t run this table yet.');
       this.term = await this.deps.server.takeTable(this.space, mine);
     } else {
       this.term = 0;
       this.become('standby');
+      // (Waiting: the campaign as the table has it, so this computer shows it and takes over from there.)
+      await this.loadLedger(false).catch(() => {});
       return;
     }
-    // What the computer that ran it last kept (this one, from before; or another of the GM's).
-    const said = r?.state ? ((await openRefereeState(this.deps.account, this.space, r.state)) as Partial<Shared> | undefined) : undefined;
-    if (said && typeof said === 'object') this.state = mergeShared(this.state, said);
+    // What the computer that ran it last kept (this one, from before; another of the GM's; or a Co-GM's), and the
+    // campaign as its last write left it: this computer starts exactly there.
+    await this.loadLedger(true);
     this.state = { ...this.state, term: this.term };
     this.deps.keep(this.state);
     // (Who's taken up to where: what's kept, here or on the server; a stream not heard from in a long while, forgotten.)
@@ -351,6 +446,79 @@ export class TableHost {
     this.held.clear();
     this.seenIn.clear();
     this.become('referee');
+    // (The referee key: made by the GM's computer the first time it runs the table, or again without a Co-GM no longer one.)
+    if (this.gmsOwn) this.keyCopies();
+  }
+
+  /**
+   * The referee's records from the server (ledger.ts): the referee keys this computer has, the state (merged into
+   * what's kept here: the intents taken, who's at the table), and the campaign as the last whole write left it, which
+   * goes into this computer's (`apply`: every record the table has replaces the one here; without, only while this
+   * computer waits, for what it shows). Rows from an unfinished write are put right by the next.
+   */
+  private async loadLedger(apply: boolean, since = false) {
+    const l = await readLedger(this.deps.server, this.deps.account, this.space, this.gmPublic(), since ? (this.ledgerRead ?? undefined) : undefined);
+    this.ledgerRead = l;
+    if (!l) {
+      if (this.deps.gm) throw new Error('This computer has no copy of the referee key.');
+      return;
+    }
+    this.rks = l.keys;
+    this.re = l.re;
+    this.rows = l.rows;
+    this.copies = l.copies;
+    if (l.state) this.state = mergeShared(this.state, l.state as Partial<Shared>);
+    this.state = { ...this.state, played: Math.max(l.played, 0) };
+    this.deps.keep(this.state);
+    this.restore(apply || this.role !== 'referee');
+  }
+
+  /**
+   * The campaign here made what the table's last whole write says: each record the table has, as it has it. `all`: a
+   * record of the campaign here that the table never had goes too (this computer applied it and lost the table before
+   * writing it: thrown away, so nothing applied but unpublished stays on the wrong computer).
+   */
+  private restore(apply: boolean, all = false) {
+    if (!apply || !this.records || !this.rows.size) return;
+    const played = this.state.played ?? 0;
+    const here = campaignRecords(this.records, [this.worldId]);
+    const out: TableChange[] = [];
+    const local = (k: string) => {
+      const [collection, ...rest] = k.split('/');
+      return { collection: collection!, id: rest.join('/') };
+    };
+    for (const [k, row] of this.rows) {
+      const want = committed(row, played);
+      const record = want === undefined || want === null ? null : renamed(want, this.me, this.deps.local);
+      const now = here.get(k)?.record ?? null;
+      if (JSON.stringify(now) === JSON.stringify(record) || (record === null && now === null)) continue;
+      out.push({ ...local(k), record });
+    }
+    if (all) for (const [k, c] of here) if (!this.rows.has(k) && c.record) out.push({ ...local(k), record: null });
+    if (!out.length) return;
+    applyChanges(this.records, JSON.parse(JSON.stringify(out)) as TableChange[]);
+    const copy = JSON.parse(JSON.stringify(out)) as TableChange[];
+    this.deps.mine(copy);
+    this.deps.show?.(copy);
+    this.deps.restored?.();
+  }
+
+  /** The referee key's copies: one for the GM and each Co-GM; made again (a new key) when one isn't a Co-GM any more. */
+  private keyCopies() {
+    const cogms = Object.entries(this.state.people).filter(([, p]) => p.cogm).map(([u]) => u);
+    const gone = [...this.copies.keys()].some((u) => u !== this.deps.account.userId && !cogms.includes(u) && this.copies.get(u)!.e > 0);
+    if (!this.rks.size || gone) {
+      this.re += 1;
+      this.rks = new Map([[this.re, newRefereeKey()]]);
+      this.rekey = this.rows.size > 0 || gone;
+      this.stateDirty = true;
+    }
+    if (!this.state.ids) {
+      this.state = { ...this.state, ids: toBase64(newRefereeKey()) };
+      this.deps.keep(this.state);
+      this.stateDirty = true;
+    }
+    if ([this.deps.account.userId, ...cogms].some((u) => this.copies.get(u)?.e !== this.re) || gone) this.stateDirty = true;
   }
 
   private become(role: 'referee' | 'standby') {
@@ -370,6 +538,7 @@ export class TableHost {
       await this.claim(true);
       await this.readBack();
     });
+    this.heard = this.now();
     await this.upkeep();
     await this.publish();
     this.beat();
@@ -377,19 +546,39 @@ export class TableHost {
 
   /** Another of the GM's computers may have taken the table over (the server says so on the channel): looked at. */
   private async refereeChanged() {
-    if (this.closed || this.role !== 'referee') return;
+    this.heard = this.now();
+    if (this.closed) return;
     const r = await this.deps.server.referee(this.space).catch(() => null);
-    if (r && (r.computer !== this.state.computer || r.term !== this.term)) this.become('standby');
+    if (this.role !== 'referee') {
+      // (The GM's computer, waiting while a Co-GM's took the table: taken back by itself if Table Settings say so.)
+      if (r?.user && r.user !== this.deps.account.userId && this.gmsOwn && (this.deps.takeOverQuiet?.() ?? false)) void this.takeOver().then(() => this.deps.told?.(), () => {});
+      return;
+    }
+    if (r && (r.computer !== this.state.computer || r.term !== this.term)) await this.lost();
+  }
+
+  /**
+   * Another computer runs the table now: this one waits, and throws away what it applied but never wrote (the table's
+   * last whole write is the campaign, here too), so nothing is applied twice and nothing unpublished stays here.
+   */
+  private async lost() {
+    this.become('standby');
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    await this.loadLedger(false).catch(() => {});
+    this.restore(true, true);
   }
 
   /** On the table's channel: who's there changed, a player's intent, a player asking for what they missed, a player saying they're here. Dropped, joined again. */
   private listen() {
-    const channel = framed(this.deps.server.channel(this.space), () => this.now());
+    const channel = framed(paced(this.deps.server.channel(this.space)), () => this.now());
     this.channel = channel;
     channel.join(
       (m) => {
         if (m.event === 'people') void this.upkeep().catch(() => {});
-        else if (m.event === 'referee') void this.refereeChanged();
+        else if (m.event === 'referee') void this.inLine(() => this.refereeChanged());
+        else if (m.event === 'here') void this.hearHere(m.payload);
+        else if (m.event === 'records' && this.role !== 'referee') this.follow();
         else if (m.event === 'intent' || m.event === 'ask' || m.event === 'presence' || m.event === 'want') this.fromPlayer(m.event, m.payload);
       },
       (live) => {
@@ -408,6 +597,29 @@ export class TableHost {
     );
   }
 
+  /** Another computer that runs the table says it's here (the GM's other, or a Co-GM's): it isn't quiet. */
+  private async hearHere(payload: unknown) {
+    if (this.closed || !isLiveFrame(payload) || payload.a !== 'table' || payload.f === this.session) return;
+    for (const sign of this.signers()) {
+      const data = (await openLiveFrame(payload, this.keys, this.space, 'here', sign).catch(() => undefined)) as { at?: unknown } | undefined;
+      if (data && typeof data.at === 'number' && Math.abs(this.now() - data.at) <= FRESH) {
+        this.heard = this.now();
+        return;
+      }
+    }
+  }
+
+  /** Waiting: what the table's computer wrote, taken in a moment later (this computer shows the campaign as the table has it). */
+  private follow() {
+    if (this.following || this.closed) return;
+    this.following = setTimeout(() => {
+      this.following = null;
+      if (this.role !== 'referee') void this.inLine(() => this.loadLedger(false, true)).catch(() => {});
+    }, 1000);
+    this.following.unref?.();
+  }
+  private following: ReturnType<typeof setTimeout> | null = null;
+
   /** The server's time against this computer's (the music's clock). */
   private async measure() {
     const offset = await measureClock(this.deps.server).catch(() => null);
@@ -415,7 +627,7 @@ export class TableHost {
   }
 
   private async loadKeys() {
-    this.keys = await openKeys(this.deps.account, this.space, await this.deps.server.keys(this.space), null);
+    this.keys = await openKeys(this.deps.account, this.space, await this.deps.server.keys(this.space), this.gmPublic());
     if (!this.keys.size) throw new Error('This computer can’t open the table’s key.');
   }
 
@@ -426,16 +638,18 @@ export class TableHost {
     for (let i = 0; i < 1000; i++) {
       const page = await this.deps.server.pullRecords(this.space, cursor);
       for (const row of page.records) {
+        // (The referee's own records are ledger.ts's.)
+        if (row.audience === REFEREE_AUDIENCE) continue;
         const sent = this.sent.get(row.audience) ?? new Map<string, Sent>();
         this.sent.set(row.audience, sent);
-        const sign = this.deps.account.signPublic;
+        const sign = this.gmSign();
         // (What's a player's alone opens with their own key; their key itself, and the table's view, with the table's.)
-        const own = row.audience !== 'table' && this.state.people[row.audience] ? await openSigned(row.sealed, this.audienceKeys(row.audience), { space: this.space, id: row.id, epoch: 1 }, row.audience, sign) : undefined;
-        const said = own ?? (await openSigned(row.sealed, this.keys, { space: this.space, id: row.id, epoch: row.epoch }, row.audience, sign));
+        const own = row.audience !== 'table' && this.state.people[row.audience] ? await this.openAny(row.sealed, this.audienceKeys(row.audience), { space: this.space, id: row.id, epoch: 1 }, row.audience) : undefined;
+        const said = own ?? (await this.openAny(row.sealed, this.keys, { space: this.space, id: row.id, epoch: row.epoch }, row.audience));
         const m = said as { type?: string; changes?: TableChange[] } | undefined;
         if (m?.type === 'records' && m.changes?.length === 1) sent.set(keyOf(m.changes[0]!), { rid: row.id, version: row.version, json: JSON.stringify(m.changes[0]!.record) });
         else if (m?.type === 'player-key') sent.set(PLAYER_KEY, { rid: row.id, version: row.version, json: '' });
-        else if (row.audience === 'table' && row.id === (await this.rid(ROSTER))) {
+        else if (row.audience === 'table' && (await openRoster(row.sealed, this.keys, this.space, sign))) {
           // Who's at the table as it was signed: not signed again unless that's changed.
           sent.set(ROSTER, { rid: row.id, version: row.version, json: '' });
           const roster = await openRoster(row.sealed, this.keys, this.space, sign);
@@ -452,7 +666,8 @@ export class TableHost {
     }
   }
 
-  private rid = (key: string) => recordId(this.keys, this.space, key);
+  /** A record's id at the table: the key kept with the state (so the GM's computers and a Co-GM's work out the same), or the table's first. */
+  private rid = (key: string) => (this.state.ids ? recordId(new Map([[1, fromBase64(this.state.ids)!]]), this.space, key) : recordId(this.keys, this.space, key));
   private audienceKeys(audience: string): SpaceKeys {
     if (audience === 'table') return this.keys;
     const own = this.state.people[audience]?.own;
@@ -551,7 +766,14 @@ export class TableHost {
 
   /** Each audience's view with the manifests of the files it refers to (those ready: the rest a moment later). */
   private async withFiles(views: Map<string, Map<string, unknown>>, media: Map<string, Set<string>>) {
-    if (!this.files) return;
+    if (!this.files) {
+      // (A Co-GM's computer has none of the GM's files: the manifests published already stay as they are.)
+      for (const [audience, sent] of this.sent) {
+        const view = views.get(audience);
+        if (view) for (const [k, x] of sent) if (k.startsWith('media/') && x.json && x.json !== 'null') view.set(k, JSON.parse(x.json) as unknown);
+      }
+      return;
+    }
     const manifests = await this.files.manifestsFor(media);
     for (const [audience, list] of manifests) for (const [name, m] of list) views.get(audience)?.set(`media/${name}`, m);
     this.manifests = manifests;
@@ -581,14 +803,14 @@ export class TableHost {
       if (this.closed || !this.records || this.role !== 'referee') return;
       const { out: views, media } = this.views();
       await this.withFiles(views, media);
-      const puts: (RecordPut & { key: string; json: string; change?: TableChange })[] = [];
+      const puts: Put[] = [];
       for (const [audience, now] of views) {
         const sent = this.sent.get(audience) ?? new Map<string, Sent>();
         this.sent.set(audience, sent);
         const keys = this.audienceKeys(audience);
         const place = async (key: string) => ({ space: this.space, id: sent.get(key)?.rid ?? (await this.rid(`${audience}/${key}`)), epoch: audience === 'table' ? this.epoch() : 1 });
         // Their own key comes first, sealed to them (so they can open what follows).
-        if (audience !== 'table' && (!sent.has(PLAYER_KEY) || all)) {
+        if (audience !== 'table' && (!sent.has(PLAYER_KEY) || all) && this.gmsOwn) {
           const p = this.state.people[audience]!;
           const sealed = await sealPlayerKey(this.deps.account, fromBase64(p.own)!, fromBase64(p.key)!, this.space, audience);
           const at = { ...(await place(PLAYER_KEY)), epoch: this.epoch() };
@@ -616,10 +838,14 @@ export class TableHost {
       // What's taken, with what's published (phase 6): kept on the server too, for the next computer to run the table.
       this.prune();
       const taken = { ...(this.state.taken ?? {}) };
-      const withState = this.stateDirty || all;
+      // The campaign itself, what changed of it (and what an unfinished write left to put right): the referee's records.
+      const play = await this.playPuts(all);
+      const withState = this.stateDirty || all || play.length > 0;
       if (!puts.length && !withState) return void (await this.answer());
+      puts.push(...play);
       this.stateDirty = false;
-      const state = await sealRefereeState(this.deps.account, this.space, this.shared());
+      const writing = (this.state.played ?? 0) + 1;
+      const state = this.rks.size ? await sealRefereeState(this.rks, this.re, this.space, { ...this.shared(), played: writing }) : undefined;
       const written: typeof puts = [];
       const batches = Math.max(1, Math.ceil(puts.length / BATCH_MOST));
       for (let b = 0; b < batches; b++) {
@@ -632,8 +858,8 @@ export class TableHost {
           throw e;
         }
         if ('refereeChanged' in answer) {
-          // (Another of the GM's computers runs the table now: this one writes nothing more, and waits.)
-          this.become('standby');
+          // (Another computer runs the table now: this one writes nothing more, throws away what it didn't write, and waits.)
+          await this.lost();
           return;
         }
         if ('keyChanged' in answer) {
@@ -646,16 +872,80 @@ export class TableHost {
         for (const p of batch) {
           const v = answer.written[`${p.audience}/${p.id}`];
           if (v === undefined) continue;
-          this.sent.get(p.audience)!.set(p.key, { rid: p.id, version: v, json: p.json });
-          written.push({ ...p, base: v });
+          if (p.row) this.rows.set(p.row.k, { ...p.row, rid: p.id, version: v });
+          else if (p.copy) this.copies.set(p.copy.u, { rid: p.id, version: v, e: p.copy.e });
+          else this.sent.get(p.audience)!.set(p.key, { rid: p.id, version: v, json: p.json });
+          if (p.audience !== REFEREE_AUDIENCE) written.push({ ...p, base: v });
+        }
+        // (A referee row written meanwhile by another computer: read again, and written over next time.)
+        if (batch.some((p) => p.audience === REFEREE_AUDIENCE && answer.refused.includes(`${REFEREE_AUDIENCE}/${p.id}`))) {
+          await this.loadLedger(false).catch(() => {});
+          this.stateDirty = true;
         }
         // (Written meanwhile by another computer of the GM's: what's there is read back, and written over next time.)
         if (answer.refused.length) await this.readBack();
       }
-      if (withState) for (const [stream, t] of Object.entries(taken)) this.durable.set(stream, t.q);
+      if (withState && state) {
+        for (const [stream, t] of Object.entries(taken)) this.durable.set(stream, t.q);
+        // (The whole write went: its rows count from now on.)
+        this.state = { ...this.state, played: writing };
+        this.rekey = false;
+        this.deps.keep(this.state);
+      }
       await this.sendLive(written);
       await this.answer();
     }).then(() => this.tidy());
+  }
+
+  /**
+   * The referee's records to write with what's published (ledger.ts): each record of the campaign that changed since the
+   * last whole write (or all, `all`), each row an unfinished write left (put right), every row again with a new
+   * referee key; and the key's copies, for the GM and each Co-GM (only the GM's computer makes them).
+   */
+  private async playPuts(all: boolean): Promise<Put[]> {
+    if (!this.rks.size || !this.records) return [];
+    const out: Put[] = [];
+    const played = this.state.played ?? 0;
+    const writing = played + 1;
+    const now = campaignRecords(this.records, [this.worldId]);
+    const keys = new Set([...now.keys(), ...this.rows.keys()]);
+    for (const k of keys) {
+      const record = now.get(k)?.record ?? null;
+      const online = record === null ? null : renamed(record, this.deps.local, this.me);
+      const row = this.rows.get(k);
+      const was = row ? (committed(row, played) ?? null) : null;
+      const same = JSON.stringify(was) === JSON.stringify(online);
+      if (same && row && row.g <= played && !all && !this.rekey) continue;
+      if (same && !row && online === null) continue;
+      const id = row?.rid ?? (await this.rid(`${REFEREE_AUDIENCE}/${k}`));
+      let content: PlayRow = { k, g: writing, r: online, p: was };
+      let sealed = await sealRefereeRow(this.rks, this.re, this.space, id, content);
+      // (Too big to keep what it was as well: what it is now, alone.)
+      if (sealed.length > ROW_MOST) {
+        content = { k, g: writing, r: online, np: true };
+        sealed = await sealRefereeRow(this.rks, this.re, this.space, id, content);
+        if (sealed.length > ROW_MOST) continue;
+      }
+      out.push({ audience: REFEREE_AUDIENCE, id, base: row?.version ?? 0, key: `\u0000play/${k}`, json: '', sealed, row: content });
+    }
+    // The key's copies (the GM's computer's to make): theirs, each Co-GM's, and one that isn't a Co-GM any more, gone.
+    if (this.gmsOwn) {
+      const cogms = Object.entries(this.state.people).filter(([, p]) => p.cogm);
+      const want: [string, Bytes | null][] = [[this.deps.account.userId, null], ...cogms.map(([u, p]) => [u, fromBase64(p.key)!] as [string, Bytes])];
+      for (const [user, publicKey] of want) {
+        const c = this.copies.get(user);
+        if (c?.e === this.re) continue;
+        const id = c?.rid ?? (await this.rid(`${REFEREE_AUDIENCE}/key/${user}`));
+        const sealed = await sealRefereeKey(this.deps.account, this.rks.get(this.re)!, this.space, this.re, publicKey ? { user, publicKey } : null);
+        out.push({ audience: REFEREE_AUDIENCE, id, base: c?.version ?? 0, key: `\u0000key/${user}`, json: '', sealed, copy: { u: user, e: this.re } });
+      }
+      for (const [user, c] of this.copies) {
+        if (c.e === 0 || want.some(([u]) => u === user)) continue;
+        const sealed = new TextEncoder().encode(JSON.stringify({ t: 'rk', u: user, e: 0, k: 'gone'.padEnd(32, '-') }));
+        out.push({ audience: REFEREE_AUDIENCE, id: c.rid, base: c.version, key: `\u0000key/${user}`, json: '', sealed, copy: { u: user, e: 0 } });
+      }
+    }
+    return out;
   }
 
   /** What goes to the GM's other computers with the referee's state: all but which computer this is. */
@@ -712,6 +1002,8 @@ export class TableHost {
     const kept = [...(this.recent.get(audience) ?? []), { s, event, data }];
     this.recent.set(audience, kept.slice(-RECENT_MOST));
     await this.sendFrame(event, audience, data);
+    // (A Co-GM's own computer beside this one: handed over, as the channel won't bring it back.)
+    if (this.deps.loop && (audience === 'table' || audience === this.deps.account.userId)) this.deps.loop.toGuest(event, audience, this.session, { ...data, at: this.now() });
   }
 
   private async sendFrame(event: string, audience: string, data: Record<string, unknown>) {
@@ -728,8 +1020,9 @@ export class TableHost {
     // (Only the computer that runs the table says the GM is here: the other of theirs is only watching.)
     if (this.closed || !this.channel || this.role !== 'referee') return;
     this.beaten = sealLiveFrame(this.deps.account, this.keys, this.epoch(), this.space, 'here', 'table', this.session, ++this.count, { at: this.now(), watching: this.deps.watching?.() ?? false })
-      .then((frame) => this.channel?.send('here', frame))
+      .then((frame) => this.channel?.send('here', frame, 'here'))
       .catch(() => {});
+    this.deps.loop?.toGuest('here', 'table', this.session, { at: this.now(), watching: this.deps.watching?.() ?? false });
   }
   private beaten: Promise<unknown> = Promise.resolve();
 
@@ -1000,7 +1293,8 @@ export class TableHost {
    */
   upkeep(): Promise<void> {
     return this.inLine(async () => {
-      if (this.closed || this.role !== 'referee') return;
+      // (A Co-GM's computer lets nobody in and changes no key: that waits for the GM's.)
+      if (this.closed || this.role !== 'referee' || !this.gmsOwn) return;
       const members = await this.deps.server.members(this.space);
       const world = this.records?.worlds?.[this.worldId];
       const inCampaign = new Set((world?.tabletop?.members ?? []).map((m) => m.accountId));
@@ -1059,9 +1353,15 @@ export class TableHost {
         this.sent.delete(user);
         gone = true;
       }
+      // Who's Co-GM, as the server has it (the GM names them: setCoGm).
+      const cogm = new Set(members.filter((m) => m.cogm).map((m) => m.user));
+      for (const [user, p] of Object.entries(people)) if (Boolean(p.cogm) !== cogm.has(user)) people = { ...people, [user]: { ...p, ...(cogm.has(user) ? { cogm: true } : {}), ...(!cogm.has(user) ? { cogm: undefined } : {}) } };
+      for (const p of Object.values(people)) if (!p.cogm) delete p.cogm;
+      const cogmsChanged = JSON.stringify(Object.keys(people).filter((u) => people[u]!.cogm)) !== JSON.stringify(Object.keys(this.state.people).filter((u) => this.state.people[u]!.cogm));
       if (JSON.stringify(people) !== JSON.stringify(this.state.people)) this.stateDirty = true;
       this.state = { ...this.state, people };
       this.deps.keep(this.state);
+      if (cogmsChanged) this.keyCopies();
       if (gone) await this.newKey();
       await this.signRoster();
       this.deps.told?.();
@@ -1109,7 +1409,7 @@ export class TableHost {
 
   /** Who's at the table, for the key in use: the GM and the players let in, as this computer took them from their hellos. */
   private async signRoster() {
-    const members: RosterEntry[] = [{ user: this.me, key: toBase64(this.deps.account.publicKey), sign: toBase64(this.deps.account.signPublic), role: 'gm', name: this.deps.name }, ...Object.entries(this.state.people).map(([user, p]) => ({ user, key: p.key, sign: p.sign, role: 'player' as const, name: p.name }))];
+    const members: RosterEntry[] = [{ user: this.me, key: toBase64(this.deps.account.publicKey), sign: toBase64(this.deps.account.signPublic), role: 'gm', name: this.deps.name }, ...Object.entries(this.state.people).map(([user, p]) => ({ user, key: p.key, sign: p.sign, role: 'player' as const, name: p.name, ...(p.cogm ? { cogm: true } : {}) }))];
     const epoch = this.epoch();
     const was = this.roster;
     if (was && was.epoch === epoch && rosterPrint(epoch, was.members) === rosterPrint(epoch, members)) return;
@@ -1117,10 +1417,52 @@ export class TableHost {
     this.dirtyAfterUpkeep ??= 'some';
   }
 
+  /**
+   * The GM names a player at the table Co-GM, or not (the Players card): the server's word first (0038 set_cogm: from
+   * then on they may take the table and write its records), then the roster says so (players take what they sign as
+   * the referee's), and the referee key is sealed to them, or made again without them. Only the GM's computer; one
+   * waiting takes the table over first (it's the one that seals the key).
+   */
+  async setCoGm(user: string, on: boolean): Promise<void> {
+    if (!this.gmsOwn || this.closed) throw new Error('Only the GM names a Co-GM.');
+    if (!this.state.people[user]) throw new Error('They aren’t at the table online.');
+    if (this.role !== 'referee') await this.takeOver();
+    await this.inLine(async () => {
+      if (!(await this.deps.server.setCoGm(this.space, user, on))) throw new Error('They aren’t at the table online.');
+      const p = this.state.people[user];
+      if (!p) return;
+      const { cogm: _was, ...rest } = p;
+      this.state = { ...this.state, people: { ...this.state.people, [user]: on ? { ...rest, cogm: true } : rest } };
+      this.deps.keep(this.state);
+      this.stateDirty = true;
+      this.keyCopies();
+      await this.signRoster();
+      this.dirtyAfterUpkeep = null;
+    });
+    await this.publish();
+    this.deps.told?.();
+  }
+
+  /** (For tests: the referee key's number, and how many of the campaign's records the table keeps for the referee.) */
+  ledger(): { re: number; rows: number; played: number } {
+    return { re: this.re, rows: this.rows.size, played: this.state.played ?? 0 };
+  }
+
+  /** A Co-GM's computer: its own player's intent, handed over here (the channel never brings back what this computer sent). */
+  fromHere(user: string, data: Record<string, unknown>): void {
+    if (this.closed || this.role !== 'referee' || !this.state.people[user]) return;
+    void this.inLine(() => this.intent(user, { ...data, at: this.now() }));
+  }
+
+  /** This computer's session on the channel (what a player's computer beside it takes the GM's frames by). */
+  get sessionId(): string {
+    return this.session;
+  }
+
   /** What the GM's windows show of the table. */
   status(): Pick<OnlineCampaign, 'people' | 'invites' | 'standby'> {
     const at = new Map(this.people().map((p) => [p.user, p]));
-    const people: OnlinePerson[] = [...Object.entries(this.state.people).map(([user, p]) => ({ user, name: p.name, state: 'in' as const, here: at.get(user)?.here ?? false, watching: at.get(user)?.watching ?? false })), ...[...this.waiting].filter(([u]) => !this.state.people[u]).map(([user, name]) => ({ user, name, state: 'waiting' as const }))];
+    const people: OnlinePerson[] = [...Object.entries(this.state.people).map(([user, p]) => ({ user, name: p.name, state: 'in' as const, here: at.get(user)?.here ?? false, watching: at.get(user)?.watching ?? false, ...(p.cogm ? { cogm: true } : {}) })), ...[...this.waiting].filter(([u]) => !this.state.people[u]).map(([user, name]) => ({ user, name, state: 'waiting' as const }))];
     return { people, invites: Object.keys(this.state.invites).length || this.inviteCount, standby: this.role !== 'referee' };
   }
 
@@ -1130,6 +1472,8 @@ export class TableHost {
     if (this.timer) clearTimeout(this.timer);
     if (this.retry) clearTimeout(this.retry);
     if (this.beating) clearInterval(this.beating);
+    if (this.quietTimer) clearInterval(this.quietTimer);
+    if (this.following) clearTimeout(this.following);
     this.files?.close();
     this.channel?.leave();
     this.channel = null;

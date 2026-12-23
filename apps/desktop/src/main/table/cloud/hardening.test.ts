@@ -16,7 +16,7 @@ import { applyChanges, type VaultFile } from '../transport';
 import { cloudTable, type TableMedia } from './fakeTable';
 import { TableGuest } from './guest';
 import { TableHost, TAKEN_KEPT, type HostState } from './host';
-import { openRefereeState } from './sealing';
+import { readLedger } from './ledger';
 
 const GM = { id: 'gwen-local', name: 'Gwen', email: '' };
 const SAM = { id: 'sam-local', name: 'Sam', email: '' };
@@ -45,8 +45,7 @@ const move = (v: VaultFile, x: number) => change('tokens', 'brinT', { ...(v.toke
 
 /** What the server keeps for the GM's next computer (the referee's state), opened with the GM's key. */
 async function serverState(t: Awaited<ReturnType<typeof online>>): Promise<HostState> {
-  const r = await t.cloud.as(GM_USER).referee(t.host.space);
-  return (await openRefereeState(t.gmAccount, t.host.space, r!.state!)) as HostState;
+  return (await readLedger(t.cloud.as(GM_USER), t.gmAccount, t.host.space, null))!.state as HostState;
 }
 
 // -- 1. A move taken twice across the GM's restart ----------------------------------
