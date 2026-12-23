@@ -39,7 +39,7 @@ import { TableSettingsDialog, TableSettingsRow } from '../table/TableSettings';
 import { GameLog, UndoRedo } from '../table/GameLog';
 import { setHistorySpeaker, startHistory } from '../table/history';
 import { setMuted, setVolume, useMuted, useTableMusic, useTableSounds, useVolume, type TableSound } from './music';
-import { GM_AWAY_NOTE, OFFLINE_NOTE, STANDBY_NOTE, type OnlineHere } from '../../../../shared/table/online';
+import { COGM_RUNNING_NOTE, COGM_STANDBY_NOTE, GM_AWAY_NOTE, OFFLINE_NOTE, STANDBY_NOTE, type OnlineHere } from '../../../../shared/table/online';
 import { setTableClock } from './clock';
 import { toast } from 'sonner';
 import { arrange, bringBack, DOCK_WIDTH, PANEL_RAIL, rememberLayout, STAGE_MIN, useDock, useRowSize, type DockPanel } from './dock';
@@ -172,6 +172,18 @@ function useOnlineHere(owner: string, worldId: string): OnlineHere | null {
   return here;
 }
 
+/** Whether you're a Co-GM at this campaign online (the GM named you in their Players card). */
+function useCoGm(owner: string, worldId: string): boolean {
+  const [coGm, setCoGm] = useState(false);
+  useEffect(() => {
+    if (!worldId) return;
+    const look = () => void window.api.table.online.here(owner, worldId).then((h) => setCoGm(Boolean(h.online && h.cogm)));
+    look();
+    return window.api.table.online.onChanged(look);
+  }, [owner, worldId]);
+  return coGm;
+}
+
 /**
  * Online, over the table: who's at it (the GM and the players: here or away, and the eye when their Play window is
  * open on it; on how many computers, when it's more than one), when the GM isn't there, when this computer is
@@ -220,6 +232,18 @@ function OnlineBar({ owner, worldId }: { owner: string; worldId: string }) {
           </Button>
         </>
       )}
+      {here.online && here.cogm && (
+        <>
+          <span aria-label={here.running ? 'Your Computer Runs This Table' : 'Co-GM'} className="shrink-0 font-medium text-foreground">
+            {here.running ? COGM_RUNNING_NOTE : COGM_STANDBY_NOTE}
+          </span>
+          {!here.running && (
+            <Button size="sm" variant="outline" className="h-6 shrink-0 px-2 text-[12px]" disabled={taking} onClick={takeOver}>
+              Take Over
+            </Button>
+          )}
+        </>
+      )}
       {here.online && here.connected === false && (
         <span aria-label="Reconnecting" className="shrink-0 font-medium text-foreground">
           {OFFLINE_NOTE}
@@ -249,7 +273,9 @@ function toggleDice() {
 function Table({ owner }: { owner: string }) {
   const world = useWorld();
   const me = currentAccount();
-  const access: BoardAccess = useMemo(() => ({ gm: me === owner, accountId: me }), [me, owner]);
+  // (A Co-GM online sees the table as the GM does: their computer has the campaign as the table's referee keeps it.)
+  const coGm = useCoGm(owner, world?.id ?? '');
+  const access: BoardAccess = useMemo(() => ({ gm: me === owner || coGm, accountId: me }), [me, owner, coGm]);
   if (!world) return <div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">This campaign isn’t there any more.</div>;
   return <Seated world={world} access={access} owner={owner} />;
 }

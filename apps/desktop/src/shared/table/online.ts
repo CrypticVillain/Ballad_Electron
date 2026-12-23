@@ -20,7 +20,7 @@ export function inviteParts(text: unknown): { secret: string; print: string } | 
 }
 
 /** Someone at a campaign online, as its GM's window shows them: waiting to be let in, or in (and then whether their Ballad is at the table now, and their Play window open on it). */
-export type OnlinePerson = { user: string; name: string; state: 'waiting' | 'in'; here?: boolean; watching?: boolean };
+export type OnlinePerson = { user: string; name: string; state: 'waiting' | 'in'; here?: boolean; watching?: boolean; /** The GM named them Co-GM: they see everything the GM sees, and may run the table when no computer of the GM's does. */ cogm?: boolean };
 
 /**
  * Who's at a table online (phase 3: presence), as each computer hears it: the GM and the players let in; whether
@@ -61,12 +61,19 @@ export type JoinedCampaign = {
  * (`hosting`); whether the GM is there, whether this computer reaches the table, who's at it, how many of your moves
  * wait for the GM's computer, and the server's time minus this computer's (`clock`, ms: the music starts by it).
  */
-export type OnlineHere = { online: boolean; hosting?: boolean; /** The GM's own, but another of their computers runs the table (phase 6): read-only here, with Take Over. */ standby?: boolean; gmHere: boolean; state: JoinedCampaign['state'] | null; connected?: boolean; people?: TablePerson[]; waiting?: number; clock?: number };
+export type OnlineHere = { online: boolean; hosting?: boolean; /** You're a Co-GM at this table (the GM named you), and whether this computer runs it now. */ cogm?: boolean; running?: boolean; /** The GM's own, but another of their computers runs the table (phase 6): read-only here, with Take Over. */ standby?: boolean; gmHere: boolean; state: JoinedCampaign['state'] | null; connected?: boolean; people?: TablePerson[]; waiting?: number; clock?: number };
 
 /** What the GM's Play window says when another of their computers runs the table (phase 6). */
 export const STANDBY_NOTE = 'Another computer of yours is running this table: here you see it, and change nothing.';
 
-export const GM_AWAY_NOTE = 'The GM isn’t here: you see the table as they left it, and what you do waits for them.';
+/** What naming a Co-GM means, said once in the Players card when the GM names one. */
+export const COGM_NOTE = 'A Co-GM sees everything you see: hidden tokens, every scene, your notes, every whisper. When no computer of yours runs the table, theirs can.';
+/** A Co-GM's Play window while their computer waits (the GM's, or another Co-GM's, runs the table). */
+export const COGM_STANDBY_NOTE = 'You’re a Co-GM: you see the table as the GM does.';
+/** A Co-GM's Play window while their computer runs the table. */
+export const COGM_RUNNING_NOTE = 'Your computer is running this table for the GM.';
+
+export const GM_AWAY_NOTE = 'Nobody is running the table: you can still chat and roll in the open; your other moves wait until the GM (or a Co-GM) is back.';
 export const OFFLINE_NOTE = 'Reconnecting to the table… What you do meanwhile waits, and goes when it’s back.';
 /** An intent too old to mean what it meant when it was made (never sent): said in Play's window. */
 export const STALE_NOTE = 'Something you did while the table couldn’t be reached was too long ago to send: the table shows it as it is.';

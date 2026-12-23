@@ -19,10 +19,13 @@ export type TableRole = 'gm' | 'player';
 /** What you are at a table: its GM, a player let in, a newcomer waiting to be, or nothing. */
 export type Standing = TableRole | 'waiting' | null;
 
-export type SpaceRow = { id: string; owner: string; epoch: number; role: TableRole; admitted: boolean };
+export type SpaceRow = { id: string; owner: string; epoch: number; role: TableRole; admitted: boolean; /** A player the GM named Co-GM (0038 members.cogm): they may run the table when no computer of the GM's does. */ cogm?: boolean };
 export type KeyRow = { epoch: number; sealed: Bytes };
-export type MemberRow = { user: string; role: TableRole; admitted: boolean; hello: Bytes | null };
-/** A record as the server has it: `audience` is 'table' or one player's id. */
+export type MemberRow = { user: string; role: TableRole; admitted: boolean; hello: Bytes | null; cogm?: boolean };
+/**
+ * A record as the server has it: `audience` is 'table', one player's id, or 'referee' (the referee's own: the campaign's
+ * play state and the referee key's copies, which only the GM and Co-GMs read).
+ */
 export type RecordRow = { audience: string; id: string; sealed: Bytes; version: number; epoch: number };
 /** A record to write, in place of version `base` (0: none yet). */
 export type RecordPut = { audience: string; id: string; sealed: Bytes; base: number };
@@ -38,7 +41,10 @@ export type FileRoom = { used: number; most: number; gmUsed: number; gmMost: num
  * its term (one more each time a computer takes the table over: what the server checks each write against), and what
  * the referee keeps for the next (sealed with the GM's account key: the intents taken, who's at the table).
  */
-export type RefereeRow = { computer: string; term: number; state: Bytes | null };
+export type RefereeRow = { computer: string; term: number; state: Bytes | null; /** Who took it last (the GM, or a Co-GM). */ user?: string | null };
+
+/** The referee's own audience at a table (0038: records only the GM and Co-GMs read and write). */
+export const REFEREE_AUDIENCE = 'referee';
 
 /**
  * One of your own records (phase 5: what syncs between your computers, your characters, their journals, their maps
@@ -59,8 +65,12 @@ export type ChannelEvent = { event: string; payload: Record<string, unknown> };
 export interface TableChannel {
   /** Joins: what comes is handed to `heard`; `status` says whether it's listening. */
   join(heard: (message: ChannelEvent) => void, status?: (live: boolean) => void): void;
-  /** Says something to the others (never back to you). */
-  send(event: string, payload: Record<string, unknown>): Promise<void>;
+  /**
+   * Says something to the others (never back to you). The server may refuse it for going over its rate (live.ts
+   * RateLimited: sent again later, never dropped). `key` (live.ts paced): what's still waiting to go with the same key
+   * is replaced by this (latest wins).
+   */
+  send(event: string, payload: Record<string, unknown>, key?: string): Promise<void>;
   leave(): void;
 }
 
@@ -90,10 +100,12 @@ export interface TableServer {
    * together: a computer that isn't the referee any more writes nothing (`refereeChanged`: the term now).
    */
   putRecords(space: string, epoch: number, records: RecordPut[], term?: number, state?: Bytes): Promise<{ written: Record<string, number>; refused: string[] } | { keyChanged: number } | { refereeChanged: number }>;
-  /** Which of the GM's computers runs the table (the GM's alone to ask), or null: none has yet. */
+  /** Which computer runs the table (the GM's and Co-GMs' to ask), or null: none has yet. */
   referee(space: string): Promise<RefereeRow | null>;
-  /** This computer of the GM's runs the table from now on (the other becomes read-only): its term. */
+  /** This computer (the GM's, or a Co-GM's) runs the table from now on (the other becomes read-only): its term. */
   takeTable(space: string, computer: string): Promise<number>;
+  /** The GM names a player let in Co-GM, or not (0038 set_cogm): false, they aren't a player let in. */
+  setCoGm(space: string, user: string, on: boolean): Promise<boolean>;
   pullRecords(space: string, cursor: unknown): Promise<{ records: RecordRow[]; cursor: unknown }>;
   /**
    * A sealed file, written once (its name says what's in it: 'exists', it's there already). 'full': the table, or its

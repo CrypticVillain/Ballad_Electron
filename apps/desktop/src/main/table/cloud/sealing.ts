@@ -176,18 +176,57 @@ export const openFile = (key: Bytes, sealed: Uint8Array, space: string, name: st
 // ── The referee's state (phase 6: the GM's computers, one at a time) ──────
 
 /**
- * What the computer that runs a table keeps for the next one of the GM's to run it (the intents it has taken, who's at
- * the table and with which keys, its invites' secrets): sealed with the GM's account key, which only the GM's computers
- * have, bound to the table. The server keeps it beside which computer runs the table, written with what's published.
+ * The referee's key (the shared table's issue 2: a Co-GM): what only the computers that may run the table open, the GM's
+ * and each Co-GM's. Made by the GM's computer; its copies are records of the referee's own audience (0038 'referee'),
+ * one for each who has it: the GM's sealed with their account key, a Co-GM's sealed from the GM to them (they know the
+ * GM made it). When a Co-GM is no longer one, it's made again (`re`, its number, goes up) and sealed to the others.
  */
-const refereePlace = (space: string) => ({ space, id: 'referee-state', epoch: 1 });
-export const sealRefereeState = (gm: Account, space: string, state: unknown): Promise<Bytes> => sealRecord(utf8.encode(JSON.stringify(state)), accountAsKey(gm), refereePlace(space));
-export async function openRefereeState(gm: Account, space: string, sealed: Uint8Array): Promise<unknown> {
-  const plain = await openRecord(sealed, accountAsKey(gm), refereePlace(space));
-  if (!plain) return undefined;
+export const newRefereeKey = (): Bytes => randomBytes(KEY_BYTES);
+const refereeKeySpace = (space: string) => `${space}/referee-key`;
+/** One copy of the referee key, as a record's bytes: whose, which key, sealed (plain JSON: what's in it is sealed already). */
+export type RefereeKeyCopy = { t: 'rk'; u: string; e: number; k: string };
+export async function sealRefereeKey(gm: Account, key: Bytes, space: string, re: number, to: { user: string; publicKey: Bytes } | null): Promise<Bytes> {
+  const k = to ? await sealFromOwner(gm, key, to.publicKey, refereeKeySpace(space), re, to.user) : await sealRecord(key, accountAsKey(gm), { space: refereeKeySpace(space), id: `own/${re}`, epoch: 1 });
+  const copy: RefereeKeyCopy = { t: 'rk', u: to?.user ?? gm.userId, e: re, k: toBase64(k) };
+  return utf8.encode(JSON.stringify(copy));
+}
+/** A row of the referee's audience read as a key's copy: whose, which, and its sealed key; null, it isn't one. */
+export function refereeKeyCopy(bytes: Uint8Array): RefereeKeyCopy | null {
+  if (bytes[0] !== 0x7b) return null;
   try {
-    return JSON.parse(text.decode(plain)) as unknown;
+    const c = JSON.parse(text.decode(bytes)) as Partial<RefereeKeyCopy>;
+    return c.t === 'rk' && typeof c.u === 'string' && Number.isSafeInteger(c.e) && c.e! >= 1 && typeof c.k === 'string' ? (c as RefereeKeyCopy) : null;
   } catch {
-    return undefined;
+    return null;
   }
 }
+/** Your copy of the referee key, opened (`gm`: the GM's public key, for a Co-GM's copy; null, you're the GM). */
+export async function openRefereeKey(me: Account, copy: RefereeKeyCopy, space: string, gm: Bytes | null): Promise<Bytes | null> {
+  const sealed = fromBase64(copy.k);
+  if (!sealed || copy.u !== me.userId) return null;
+  const key = gm ? await openFromOwner(me, gm, sealed, refereeKeySpace(space), copy.e) : await openRecord(sealed, accountAsKey(me), { space: refereeKeySpace(space), id: `own/${copy.e}`, epoch: 1 });
+  return key?.length === KEY_BYTES ? key : null;
+}
+
+/**
+ * The referee's records (the play state: every record of the campaign, so the next computer to run the table starts
+ * where the last write left off) and its state (the intents taken, who's at the table, the invites): sealed with the
+ * referee key, bound to the table and the record's id. The server keeps the state beside which computer runs the
+ * table; both are written in the same call as what's published.
+ */
+const refereeRowPlace = (space: string, id: string, re: number) => ({ space: `${space}/referee`, id, epoch: re });
+export const sealRefereeRow = (keys: SpaceKeys, re: number, space: string, id: string, content: unknown): Promise<Bytes> => sealRecord(utf8.encode(JSON.stringify(content)), keys, refereeRowPlace(space, id, re));
+export async function openRefereeRow(keys: SpaceKeys, space: string, id: string, sealed: Uint8Array): Promise<unknown> {
+  for (const re of [...keys.keys()].sort((a, b) => b - a)) {
+    const plain = await openRecord(sealed, keys, refereeRowPlace(space, id, re));
+    if (!plain) continue;
+    try {
+      return JSON.parse(text.decode(plain)) as unknown;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+export const sealRefereeState = (keys: SpaceKeys, re: number, space: string, state: unknown): Promise<Bytes> => sealRefereeRow(keys, re, space, 'referee-state', state);
+export const openRefereeState = (keys: SpaceKeys, space: string, sealed: Uint8Array): Promise<unknown> => openRefereeRow(keys, space, 'referee-state', sealed);

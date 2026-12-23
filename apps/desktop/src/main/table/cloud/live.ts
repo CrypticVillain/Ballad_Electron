@@ -14,6 +14,8 @@
  *   ask        a player's: what went live that they missed (by its number), to be sent again
  *   want       a player's: a file their computer couldn't fetch from its catalog address (phase 6), to be uploaded
  *   presence   a player's: this computer of theirs is at the table (and whether its Play window is open on it), or gone
+ *   open       a player's: a line or a roll to everyone, said while nobody runs the table (it needs no ruling), shown
+ *              at once by the others until the table's computer publishes it (its intent waits for that as ever)
  *   records, people, referee   the server's: something was written, somebody came or went, another of the GM's
  *              computers runs the table now (nothing about what)
  *
@@ -46,6 +48,20 @@ import type { ChannelEvent, TableChannel } from './server';
  *              far above a player's busiest (in the crowd test, crowd.test.ts: a round's moves, rolls and chat, with
  *              presence every 10 s and intents sent again) and a GM's (a view for each audience at each change).
  *   fresh      a frame sent longer ago than this (by the sender's clock) isn't taken: room for clocks a few minutes apart.
+ *
+ * What a computer sends (paced: Realtime has a rate for the whole project, which depends on its plan; measure it with
+ * scripts/measure-realtime.mjs after going live, and put what it prints here):
+ *
+ *   perSecond, burst   one computer sends at most this many messages a second, sustained, and this many at once after
+ *              a quiet while (a token bucket). A table of seven at its busiest (crowd.test.ts) sends about 10 a second
+ *              from the GM's computer and 2 from a player's; Realtime's free plan takes 100 a second for the project.
+ *   coalesce   a player's token moves (and their marks and templates) are sent at most this often: one dragged across
+ *              the map goes as where it is now, not every step on the way (guest.ts: latest wins, per thing).
+ *   backoff, backoffMost   when Realtime says it's over its rate (or doesn't answer), the computer waits this long
+ *              before sending again, twice as long each time it's refused again, up to backoffMost; nothing is dropped.
+ *   quiet      the table's computer not heard from for this long, another that may run it (the GM's other computer,
+ *              if Table Settings' Take Over When The Table's Computer Drops is on) takes it over; a Co-GM's waits
+ *              coGmQuiet, so the GM's own goes first.
  */
 export const CAPS = {
   piece: 64 * 1024,
@@ -57,7 +73,102 @@ export const CAPS = {
   window: 5000,
   inWindow: 200,
   fresh: 4 * 60_000,
+  perSecond: 20,
+  burst: 40,
+  coalesce: 100,
+  backoff: 250,
+  backoffMost: 8000,
+  quiet: 20_000,
+  coGmQuiet: 30_000,
 } as const;
+
+/** Realtime didn't take a message: over the project's rate (or it didn't answer). Sent again later (paced). */
+export class RateLimited extends Error {
+  constructor(message = 'Over the channel’s rate') {
+    super(message);
+  }
+}
+
+/**
+ * A table's channel that sends at the pace Realtime takes (CAPS.perSecond, CAPS.burst): what's sent waits its turn,
+ * in order; a message sent with a `key` replaces one with the same key still waiting (latest wins: "here", presence);
+ * one Realtime refuses (RateLimited) is sent again after a while (CAPS.backoff, doubling, up to CAPS.backoffMost), as
+ * often as it takes: nothing is dropped while the channel's joined. Each send() resolves when its message has gone
+ * (or, replaced, when the one that replaced it has).
+ */
+export function paced(channel: TableChannel, clock: { now?: () => number; wait?: (ms: number) => Promise<void> } = {}): TableChannel & { waiting(): number } {
+  const now = clock.now ?? Date.now;
+  const wait = clock.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref?.()));
+  type Item = { event: string; payload: Record<string, unknown>; key?: string; done: () => void; promise: Promise<void> };
+  const queue: Item[] = [];
+  let tokens: number = CAPS.burst;
+  let last = now();
+  let running = false;
+  let left = false;
+  let backoff = 0;
+  const run = async () => {
+    if (running) return;
+    running = true;
+    try {
+      while (queue.length && !left) {
+        const t = now();
+        tokens = Math.min(CAPS.burst, tokens + ((t - last) * CAPS.perSecond) / 1000);
+        last = t;
+        if (tokens < 1) {
+          await wait(Math.ceil(((1 - tokens) * 1000) / CAPS.perSecond));
+          continue;
+        }
+        const item = queue[0]!;
+        try {
+          await channel.send(item.event, item.payload);
+          tokens -= 1;
+          backoff = 0;
+        } catch (e) {
+          if (e instanceof RateLimited) {
+            // (Over Realtime's rate: wait, longer each time, and send it again.)
+            backoff = backoff ? Math.min(backoff * 2, CAPS.backoffMost) : CAPS.backoff;
+            tokens = 0;
+            await wait(backoff);
+            continue;
+          }
+          // (Anything else is the channel's to report: as if it were lost on the way.)
+        }
+        queue.shift();
+        item.done();
+      }
+    } finally {
+      running = false;
+    }
+    for (const item of queue.splice(0)) item.done();
+  };
+  return {
+    join: (heard, status) => {
+      left = false;
+      channel.join(heard, status);
+    },
+    send(event, payload, key) {
+      if (key) {
+        const was = queue.find((x, i) => x.key === key && (i > 0 || !running));
+        if (was) {
+          was.event = event;
+          was.payload = payload;
+          return was.promise;
+        }
+      }
+      let done = () => {};
+      const promise = new Promise<void>((r) => (done = r));
+      queue.push({ event, payload, ...(key ? { key } : {}), done, promise });
+      void run();
+      return promise;
+    },
+    leave: () => {
+      left = true;
+      for (const item of queue.splice(0)) item.done();
+      channel.leave();
+    },
+    waiting: () => queue.length,
+  };
+}
 
 /** A live message: no bigger than this (its sealed bytes, as base64), at most IN_WINDOW in WINDOW ms (from one sender), sent no longer ago than FRESH. */
 export const FRAME_MOST = CAPS.message;
@@ -70,7 +181,7 @@ export const PRESENCE_EVERY = 10_000;
 /** How many of what went live to one audience the GM's computer keeps, to send again to somebody who missed it. */
 export const RECENT_MOST = 200;
 /** Every event the channel carries. */
-export const LIVE_EVENTS = ['view', 'verdict', 'here', 'intent', 'ask', 'want', 'presence', 'records', 'people', 'referee'] as const;
+export const LIVE_EVENTS = ['view', 'verdict', 'here', 'intent', 'ask', 'want', 'presence', 'open', 'records', 'people', 'referee'] as const;
 
 /** Whether something off the channel is shaped as a frame (what it says is still to be opened and checked). */
 export const isLiveFrame = (x: unknown): x is LiveFrame => {
@@ -160,9 +271,9 @@ export function framed(channel: TableChannel, now: () => number = Date.now): Tab
         if (whole) heard(whole);
       }, status);
     },
-    async send(event, payload) {
+    async send(event, payload, key) {
       const d = payload.d;
-      if (typeof d !== 'string' || d.length <= CAPS.piece) return channel.send(event, payload);
+      if (typeof d !== 'string' || d.length <= CAPS.piece) return channel.send(event, payload, key);
       const n = Math.ceil(d.length / CAPS.piece);
       if (n > CAPS.pieces) return;
       const id = randomInt(2 ** 31);

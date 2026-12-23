@@ -34,3 +34,16 @@ export function refereeSettings(table: unknown): RefereeSettings {
   const chosen = table && typeof table === 'object' ? (table as Record<string, unknown>) : {};
   return Object.fromEntries(Object.entries(REFEREE_DEFAULTS).map(([k, d]) => [k, typeof chosen[k] === 'boolean' ? chosen[k] : d])) as RefereeSettings;
 }
+
+/**
+ * Playing online (the shared table's issue 2): another computer that may run the table (the GM's other one, or a
+ * Co-GM's) takes it over by itself when the one running it has been quiet a while (live.ts CAPS.quiet), and the GM's
+ * computer takes it back from a Co-GM's when it's here again. Off: only by hand (Take Over), as ever.
+ */
+export const ONLINE_DEFAULTS = { takeOverQuiet: true } as const;
+
+/** Whether the campaign's Table Settings (`table`: world.tabletop.table) let a computer take the table over by itself. */
+export const takesOverQuiet = (table: unknown): boolean => {
+  const v = table && typeof table === 'object' ? (table as Record<string, unknown>).takeOverQuiet : undefined;
+  return typeof v === 'boolean' ? v : ONLINE_DEFAULTS.takeOverQuiet;
+};
