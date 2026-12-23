@@ -200,6 +200,10 @@ describe('the writing desk', () => {
 
     await section(t.win, 'Tabletop');
     await rail(t.win, 'Sessions');
+    // A session with words in it, by name: Sessions opens the one last worked on, and the sample's are all made in the
+    // same moment or two, so which is last (Session 3, still empty) depends on the clock.
+    await aside().getByRole('link', { name: /Session 2 · The Breakwater/ }).click();
+    await mainPane().getByText('Breakwater', { exact: false }).first().waitFor();
     // (Focused, not clicked: a click could land on a mention, which opens its entry.)
     await mainPane().locator('[contenteditable="true"]').first().focus();
     await t.win.keyboard.press('Control+f');
