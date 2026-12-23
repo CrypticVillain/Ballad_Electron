@@ -106,7 +106,7 @@ describe('a campaign online: a GM and a player on two computers', () => {
     const join = player.win.getByRole('region', { name: 'Join A Table Online' });
     await join.getByRole('textbox', { name: 'Invite link' }).fill(link);
     await join.getByLabel('Invite').filter({ hasText: 'invites you to Demo: The Goblin Road' }).waitFor();
-    await join.getByRole('button', { name: 'Join' }).click();
+    await join.getByRole('button', { name: 'Join Without One' }).click();
     // Let in by the GM's computer, without the GM doing anything: then it's one of theirs to play.
     const theirs = player.win.getByRole('region', { name: 'You’re A Player In' });
     await theirs.getByText(/You Play · online · GM:/).waitFor({ timeout: 30_000 });

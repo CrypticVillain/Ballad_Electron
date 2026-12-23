@@ -74,6 +74,8 @@ export type GuestState = {
   stream?: string;
   q?: number;
   outbox?: Outgoing[];
+  /** A character of this player's to bring to the campaign once they're let in (phase 5: Bring A Character), or none. */
+  bring?: string | null;
 };
 
 export type GuestDeps = {

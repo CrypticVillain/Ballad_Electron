@@ -65,7 +65,9 @@ const gmVault = (): VaultFile => ({
   pcs: { pc1: { ...brin } },
 });
 
-const playerVault = (): VaultFile => ({ version: 7, pcs: { pc1: { ...brin, mine: true } } });
+/** Kael: another of Sam's characters, in no campaign (phase 5: brought to one). */
+const KAEL = { id: 'kael', worldId: null, ownerAccountId: 'sam', name: 'Kael', hp: 18, updatedAt: BRIN_AT };
+const playerVault = (): VaultFile => ({ version: 7, pcs: { pc1: { ...brin, mine: true }, kael: { ...KAEL, mine: true } } });
 
 /** A GM's computer and a player's, Play open on the GM's campaign on both: on one computer's terms (fake.ts). */
 function table() {
@@ -258,6 +260,36 @@ scenario('a player\'s change to their sheet at the table reaches both vaults', a
   assert.equal(record(gm.vault, 'pcs', 'pc1')?.hp, 20);
   assert.equal(record(player.vault, 'pcs', 'pc1')?.hp, 20);
   assert.equal(record(player.vault, 'pcs', 'pc1')?.mine, true);
+});
+
+scenario('bringing a character of theirs: into the GM\'s party, mirrored both ways; one in a campaign, or a campaign they aren\'t in, can\'t be', async (t) => {
+  const { player, gm } = t;
+  // A campaign they aren't a player in (yet): it waits (online: until the GM's computer lets them in).
+  assert.equal(player.side.bring('kael', 'gm', 'w2'), 'wait');
+  assert.equal(player.side.bring('kael', 'gm', 'w1'), 'done');
+  await t.settle();
+  assert.equal(record(player.vault, 'pcs', 'kael')?.worldId, 'w1');
+  assert.equal(record(player.vault, 'pcs', 'kael')?.mine, true);
+  const party = record(gm.vault, 'pcs', 'kael');
+  assert.deepEqual([party?.name, party?.worldId, party?.ownerAccountId, party?.mine], ['Kael', 'w1', 'sam', false]);
+  // The GM's change (damage) comes back to the player's own character.
+  const later = '2026-12-23T00:00:00.000Z';
+  saved(gm, [change('pcs', 'kael', { ...party, hp: 3, updatedAt: later })]);
+  await t.settle();
+  assert.equal(record(player.vault, 'pcs', 'kael')?.hp, 3);
+  assert.equal(record(player.vault, 'pcs', 'kael')?.mine, true);
+  // The player's change by hand goes to the GM's copy.
+  saved(player, [change('pcs', 'kael', { ...record(player.vault, 'pcs', 'kael'), hp: 18, updatedAt: '2026-12-24T00:00:00.000Z' })]);
+  await t.settle();
+  assert.equal(record(gm.vault, 'pcs', 'kael')?.hp, 18);
+  // One campaign at a time: in one now, it can't be brought again; nor a character that isn't one of theirs.
+  assert.equal(player.side.bring('kael', 'gm', 'w1'), 'no');
+  assert.equal(player.side.bring('nobody', 'gm', 'w1'), 'no');
+  // Leaving with it: the GM's copy goes; the player's stays theirs.
+  player.side.leave('kael', 'w1');
+  await t.settle();
+  assert.ok(record(gm.vault, 'pcs', 'kael')?.deletedAt);
+  assert.ok(!record(player.vault, 'pcs', 'kael')?.deletedAt);
 });
 
 scenario('invites: listed for the invited, counted, joined or declined', async (t) => {

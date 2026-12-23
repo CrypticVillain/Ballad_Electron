@@ -18,15 +18,26 @@
  * tables/<space>/, and Play's window loads them through ballad-media://
  * (media.ts asks `fileFor`). The one-computer table uses none of it.
  *
+ * A player's own things (phase 5, table/cloud/own.ts): the linked account's
+ * characters, their journals, maps and creatures, and the tables online it's
+ * joined, synced through the Monospace account (OwnSync), a moment after they
+ * change here, every few minutes, and as it starts; what comes from another
+ * of its computers goes into its vault (table.ts fromAccount), and a table
+ * joined there is sat at here too. A character brought to a campaign online
+ * as it's joined (Bring A Character) goes into the campaign once the GM's
+ * computer lets the player in.
+ *
  * The end-to-end tests have no cloud: a copy of Ballad that isn't a release
  * build, started with BALLAD_TABLE_SERVER, talks to the test's own server in
- * memory (table/cloud/wire.ts) instead, as a made-up account of its own.
+ * memory (table/cloud/wire.ts) instead, as a made-up account of its own (or,
+ * BALLAD_TEST_ACCOUNT, the one the test made: two copies as one player's two
+ * computers).
  */
 import { app, BrowserWindow } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { makeAccount, type Account } from '../../shared/cloud/seal';
+import { fromBase64, heldAccount, makeAccount, type Account } from '../../shared/cloud/seal';
 import { IPC, type OnlineAnswer } from '../../shared/ipc';
 import type { JoinedCampaign, OnlineCampaign, OnlineHere } from '../../shared/table/online';
 import { activeAccountId, accountDir, getRegistry } from '../accounts';
@@ -36,7 +47,8 @@ import type { FileStore } from './cloud/files';
 import { onAccount, readyAccount } from '../cloud/account';
 import { CloudError } from '../cloud/failure';
 import { Secret } from '../cloud/project';
-import { flushed, intoMine, isOnline, noteOnline, playing, setOnline, showMine, showOnline } from '../table';
+import { bringOnline, flushed, fromAccount, intoMine, isOnline, noteOnline, playing, setOnline, showMine, showOnline } from '../table';
+import { freshOwn, OwnSync, type JoinedTable, type OwnFiles, type OwnState } from './cloud/own';
 import { TableGuest, peekInvite, type GuestState } from './cloud/guest';
 import { TableHost, type HostState } from './cloud/host';
 import type { TableServer } from './cloud/server';
@@ -52,11 +64,16 @@ const testAccounts = new Map<string, Promise<Account>>();
 
 let context: Context | null = null;
 let host: TableHost | null = null;
+let own: OwnSync | null = null;
+let ownEvery: ReturnType<typeof setInterval> | null = null;
 const guests = new Map<string, TableGuest>();
 const secrets = new Map<string, Secret<unknown>>();
 const secret = <T>(name: string) => (secrets.get(name) ?? secrets.set(name, new Secret<unknown>(name)).get(name)!) as Secret<T>;
 const hostKept = (local: string) => secret<HostState>(`table-host-${local}`);
 const guestsKept = (local: string) => secret<Record<string, GuestState>>(`table-guests-${local}`);
+const ownKept = (local: string) => secret<OwnState>(`own-sync-${local}`);
+/** How often the account is looked at for what another computer changed (besides a moment after anything changes here). */
+const OWN_EVERY = 60_000;
 const local = new LocalTransport();
 
 const nameOf = (id: string) => {
@@ -68,7 +85,7 @@ const nameOf = (id: string) => {
 async function contextNow(): Promise<Context | null> {
   const open = activeAccountId();
   if (TEST_SERVER) {
-    if (!testAccounts.has(open)) testAccounts.set(open, makeAccount(randomUUID()).then((m) => m.account));
+    if (!testAccounts.has(open)) testAccounts.set(open, testAccount());
     const account = await testAccounts.get(open)!;
     return { server: httpTableServer(TEST_SERVER, account.userId), account, name: nameOf(open), local: open };
   }
@@ -77,8 +94,20 @@ async function contextNow(): Promise<Context | null> {
   return { server: supabaseTableServer(ready.client, ready.account.userId), account: ready.account, name: ready.name, local: open };
 }
 
-/** Every window: something about campaigns online changed. */
+/** The test's account: one it made (BALLAD_TEST_ACCOUNT: the same on two copies of Ballad, one player's two computers), else a made-up one. */
+async function testAccount(): Promise<Account> {
+  const given = process.env.BALLAD_TEST_ACCOUNT?.trim();
+  if (given) {
+    const a = JSON.parse(given) as { userId: string; accountKey: string; keyId: string; publicKey: string; sealedPrivate: string; signPublic: string; sealedSign: string };
+    const held = await heldAccount(a.userId, fromBase64(a.accountKey)!, { keyId: a.keyId, publicKey: fromBase64(a.publicKey)!, sealedPrivate: fromBase64(a.sealedPrivate)!, signing: { signPublic: fromBase64(a.signPublic)!, sealedSign: fromBase64(a.sealedSign)! } });
+    if (held) return held;
+  }
+  return (await makeAccount(randomUUID())).account;
+}
+
+/** Every window: something about campaigns online changed (and a character waiting to be brought, brought). */
 const tell = () => {
+  bringWaiting();
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(IPC.tableOnlineChanged);
 };
 
@@ -159,7 +188,11 @@ function guestDeps(c: Context, space: () => string, worldId: () => string, gm: (
       keptGuests = s ? { ...rest, [s.space]: s } : rest;
       void guestsKept(c.local).write(keptGuests);
     },
-    show: (changes: Parameters<typeof showOnline>[2]) => showOnline(gm(), worldId(), changes),
+    show: (changes: Parameters<typeof showOnline>[2]) => {
+      showOnline(gm(), worldId(), changes);
+      // (The campaign as published now may have this player in it: a character waiting to be brought goes.)
+      bringWaiting();
+    },
     note: (text: string) => noteOnline(gm(), worldId(), text),
     watching: () => playing()?.ownerId === gm() && playing()?.worldId === worldId(),
     told: tell,
@@ -181,8 +214,97 @@ function guestFor(c: Context, state: GuestState): TableGuest {
   return g;
 }
 
+/** The open account's own files (portraits, maps): beside its vault, as its own pictures are. */
+function ownFiles(local: string): OwnFiles {
+  const file = (kind: MediaKind, name: string) => {
+    const dir = accountDir(local);
+    return dir && mediaKind(name) === kind ? path.join(dir, kind, name) : null;
+  };
+  return {
+    read: ownFile(local),
+    has: async (kind, name) => {
+      const f = file(kind, name);
+      return Boolean(f) && (await access(f!).then(() => true, () => false));
+    },
+    write: async (kind, name, bytes) => {
+      const f = file(kind, name);
+      if (!f) return;
+      await mkdir(path.dirname(f), { recursive: true });
+      await writeFile(`${f}.part`, bytes);
+      await rm(f, { force: true });
+      await writeFile(f, bytes);
+      await rm(`${f}.part`, { force: true });
+    },
+  };
+}
+
+/** The tables online the open account has joined here (not ones it's out of), for its other computers. */
+const joinedTables = (): JoinedTable[] => [...guests.values()].filter((g) => g.state.state !== 'out').map((g) => ({ id: g.space, invite: g.state.invite, card: g.state.card, updatedAt: '' }));
+
+/** A table another of this account's computers joined: sat at here too (the server knows it's let in, or waiting). */
+function joinTable(c: Context, t: JoinedTable) {
+  if (guests.has(t.id) || context !== c) return;
+  const g = guestFor(c, { space: t.id, invite: t.invite, card: t.card, state: 'waiting', cursor: null, records: {}, own: null, roster: null, seen: null });
+  guests.set(g.space, g);
+  keptGuests = { ...keptGuests, [g.space]: g.state };
+  void guestsKept(c.local).write(keptGuests);
+  void g.connect().then(tell, (error: unknown) => console.error('Joining a table online failed:', error));
+}
+
+/** A table another of this account's computers left: off it here too. */
+function leaveTable(space: string) {
+  const g = guests.get(space);
+  if (!g) return;
+  guests.delete(space);
+  void g.leave().finally(tell);
+}
+
+/** Characters waiting to be brought to a campaign online (Bring A Character): brought once the player's let in. */
+function bringWaiting() {
+  for (const g of guests.values()) {
+    const pc = g.state.bring;
+    if (!pc || g.state.state !== 'in') continue;
+    if (bringOnline(pc, g.gm.user, g.worldId) === 'wait') continue;
+    g.state.bring = null;
+    keptGuests = { ...keptGuests, [g.space]: g.state };
+    if (context) void guestsKept(context.local).write(keptGuests);
+  }
+}
+
+/** Syncs the open account's own things through its Monospace account (phase 5). */
+async function startOwn(c: Context) {
+  const state = (await ownKept(c.local).read()) ?? freshOwn();
+  own = new OwnSync(
+    {
+      server: c.server,
+      account: c.account,
+      local: c.local,
+      vault: async () => {
+        await flushed();
+        return local.read(c.local);
+      },
+      take: (changes) => {
+        if (context === c) fromAccount(changes);
+      },
+      files: ownFiles(c.local),
+      tables: joinedTables,
+      joinTable: (t) => joinTable(c, t),
+      leaveTable,
+      keep: (s) => void ownKept(c.local).write(s),
+    },
+    state,
+  );
+  void own.run();
+  ownEvery = setInterval(() => void own?.run(), OWN_EVERY);
+  ownEvery.unref?.();
+}
+
 /** Stops everything online here (signed out, another account opened, quitting). What's kept stays. */
 function stopAll() {
+  own?.close();
+  own = null;
+  if (ownEvery) clearInterval(ownEvery);
+  ownEvery = null;
   host?.close();
   host = null;
   for (const g of guests.values()) g.close();
@@ -202,6 +324,7 @@ export async function restartOnline(): Promise<void> {
     guests.set(state.space, g);
     void g.connect().catch((error: unknown) => console.error('Joining a table online failed:', error));
   }
+  await startOwn(c);
   const kept = await hostKept(c.local).read();
   if (kept) {
     await flushed();
@@ -227,7 +350,11 @@ export function startOnline(): void {
         // Off the table: what's waiting (leaving the campaign) goes first.
         leave: () => {
           guests.delete(g.space);
-          void g.leave().finally(tell);
+          void g.leave().finally(() => {
+            tell();
+            // (Off this table on the player's other computers too.)
+            own?.soon(0);
+          });
         },
       })),
     changed: (changes) => host?.changed(changes),
@@ -237,6 +364,7 @@ export function startOnline(): void {
       host?.beat();
       tell();
     },
+    ownChanged: () => own?.soon(),
   });
   setOnlineMedia(fileFor);
   onAccount(() => void restartOnline());
@@ -317,6 +445,8 @@ export async function onlineCall(call: unknown, a: unknown, b: unknown): Promise
         const c = needed();
         const deps = guestDeps(c, () => '', () => '', () => '');
         const joined = await TableGuest.join(deps, a);
+        // Bring A Character: brought once the GM's computer lets them in (Join Without One: none).
+        joined.state.bring = typeof b === 'string' && b ? b : null;
         const g = guestFor(c, joined.state);
         joined.close();
         guests.set(g.space, g);
@@ -324,6 +454,7 @@ export async function onlineCall(call: unknown, a: unknown, b: unknown): Promise
         void guestsKept(c.local).write(keptGuests);
         await g.connect();
         tell();
+        own?.soon(0);
         return g.summary();
       });
     case 'joined':

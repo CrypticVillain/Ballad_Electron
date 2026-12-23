@@ -33,6 +33,14 @@ export type FileRow = FileAt & { size: number };
 /** A table's room for files, and all of its GM's tables' together (bytes used, and the most). */
 export type FileRoom = { used: number; most: number; gmUsed: number; gmMost: number };
 
+/**
+ * One of your own records (phase 5: what syncs between your computers, your characters, their journals, their maps
+ * and creatures, the tables you've joined): its id (a keyed hash), sealed with your account key, and its version.
+ */
+export type OwnRow = { id: string; sealed: Bytes; version: number };
+/** One of your own records to write, in place of version `base` (0: none yet). */
+export type OwnPut = { id: string; sealed: Bytes; base: number };
+
 /** What happens on a table's live channel ('records', 'people': the server telling everyone something changed, nothing about what). */
 export type ChannelEvent = { event: string; payload: Record<string, unknown> };
 
@@ -83,6 +91,20 @@ export interface TableServer {
   files(space: string): Promise<FileRow[]>;
   /** The table's room (the GM's). */
   room(space: string): Promise<FileRoom>;
+  /**
+   * Your own records (phase 5), each written only if `base` is the version there (0: none): which were written (their
+   * new versions), and which were refused (another of your computers wrote it first: pull, then try again).
+   */
+  pushOwn(records: OwnPut[]): Promise<{ written: Record<string, number>; refused: string[] }>;
+  /** Your own records changed since `cursor` (null: from the start), in the order they were written. */
+  pullOwn(cursor: unknown): Promise<{ records: OwnRow[]; cursor: unknown }>;
+  /** One of your own sealed files (a portrait, a character's map): written once ('exists': there already); 'full': no room left for yours. */
+  putOwnFile(name: string, sealed: Bytes): Promise<'ok' | 'exists' | 'full'>;
+  /** One of your own sealed files, or null: it isn't there. */
+  getOwnFile(name: string): Promise<Bytes | null>;
+  deleteOwnFiles(names: string[]): Promise<void>;
+  /** Your own files, and their sizes. */
+  ownFiles(): Promise<{ name: string; size: number }[]>;
   /** The server's clock now (ms since 1970): everyone's music starts by it (0038 server_time). */
   time(): Promise<number>;
   channel(space: string): TableChannel;

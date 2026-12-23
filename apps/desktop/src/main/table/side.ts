@@ -110,7 +110,7 @@ export class TableSide {
 
   /** Sheets changed in one account's vault, mirrored into the other's (referee mirrorTargets). */
   mirror(from: string, changes: TableChange[]) {
-    const out = mirrorTargets(this.read, (worldId) => this.campaignOwner(worldId), from, changes);
+    const out = mirrorTargets(this.read, (worldId) => this.campaignOwner(worldId), from, changes, (gm) => this.transport.online?.(gm) ?? false);
     if (!out.size) return;
     const version = this.read(from)?.version;
     const playing = this.hooks.playing();
@@ -122,6 +122,26 @@ export class TableSide {
         if (shown.length) this.hooks.show(shown);
       }
     }
+  }
+
+  /**
+   * A character of the open account's brought to a campaign another account runs (phase 5: as it joins a campaign
+   * online, or later): into the campaign, played by this account, and so (mirrored) into the GM's party. Only one of
+   * theirs (`mine`) that's in no campaign (one at a time), into one they're a player in. 'wait': they aren't its
+   * player yet (a newcomer the GM's computer hasn't let in); 'no': it can't be (not theirs, gone, in a campaign).
+   */
+  bring(pcId: string, ownerId: string, worldId: string): 'done' | 'wait' | 'no' {
+    const me = this.me();
+    const pc = (this.read(me)?.pcs as Record<string, Sheet> | undefined)?.[pcId];
+    if (!pc || !pc.mine || pc.deletedAt || pc.worldId) return 'no';
+    if (ownerId === me) return 'no';
+    const world = this.read(ownerId)?.worlds?.[worldId];
+    if (!world?.tabletop?.members?.some((m) => m.accountId === me)) return 'wait';
+    const at = this.now();
+    const change: TableChange = { collection: 'pcs', id: pcId, record: { ...pc, worldId, ownerAccountId: me, updatedAt: at } };
+    this.hooks.mine([change]);
+    this.mirror(me, [change]);
+    return 'done';
   }
 
   /** Records put into another account's vault (made for it: the demo game's players' characters). */

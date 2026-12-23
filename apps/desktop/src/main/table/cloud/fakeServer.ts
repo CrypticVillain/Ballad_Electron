@@ -5,14 +5,16 @@
  * writes records, a newcomer waits (reads and hears nothing) until let in, a
  * player reads the table's records and their own, a channel is heard only by
  * the people let in (checked as they join, as Realtime does). It can be taken
- * offline (`down`) to see what a computer does without it.
+ * offline (`down`) to see what a computer does without it. Phase 5: each
+ * person's own records and files (what syncs between their computers), theirs
+ * alone, each record written only over the version it was made from.
  *
  * Patterned on Libretto's main/cloud/fakeServer.ts (December 2026). The real
  * one is tested by the suite's supabase/tests/ballad_security.test.sql.
  */
 import { tokenHash, type Bytes } from '../../../shared/cloud/seal';
-import { GM_FILES_MOST, TABLE_FILES_MOST } from '../../../shared/table/media';
-import { CloudError, type ChannelEvent, type FileAt, type MemberRow, type RecordRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
+import { GM_FILES_MOST, OWN_FILES_MOST, TABLE_FILES_MOST } from '../../../shared/table/media';
+import { CloudError, type ChannelEvent, type FileAt, type MemberRow, type OwnRow, type RecordRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
 
 type Member = { role: TableRole; admitted: boolean; hello: Bytes | null };
 type Space = { owner: string; epoch: number; members: Map<string, Member>; keys: Map<string, Bytes> };
@@ -34,10 +36,13 @@ export class FakeTableCloud {
   readonly records = new Map<string, Map<string, Row>>();
   /** Sealed files (phase 4), by "<space>/<audience>/<name>", as Storage's bucket keeps them. */
   readonly files = new Map<string, Bytes>();
+  /** Each person's own records (phase 5), by person, then id; and their own files, by person, then name. */
+  readonly own = new Map<string, Map<string, OwnRow & { tx: number }>>();
+  readonly ownFiles = new Map<string, Map<string, Bytes>>();
   /** Tables deleted with files still there (0038's ballad.deleted_spaces): space → its GM. The nightly function empties them (`nightly`). */
   readonly deletedSpaces = new Map<string, string>();
   /** 0038's room: the most a file may be (the bucket's limit), a table's files, and all of one GM's tables' together. */
-  limits = { file: 50 * 1024 * 1024, table: TABLE_FILES_MOST, gm: GM_FILES_MOST };
+  limits = { file: 50 * 1024 * 1024, table: TABLE_FILES_MOST, gm: GM_FILES_MOST, own: OWN_FILES_MOST };
   /** Who's on each table's channel. */
   readonly listening = new Map<string, Set<Listener>>();
   /** Every call, as `<user> <call>`. */
@@ -223,6 +228,48 @@ export class FakeTableCloud {
         return { written, refused };
       },
       time: async () => Date.now() + this.skew,
+      pushOwn: async (list) => {
+        if (list.length > 500) throw new CloudError('other', 'Not a batch of records');
+        const rows = this.own.get(user) ?? new Map<string, OwnRow & { tx: number }>();
+        this.own.set(user, rows);
+        const written: Record<string, number> = {};
+        const refused: string[] = [];
+        this.tx++;
+        for (const r of list) {
+          if (!/^[0-9a-f]{32}$/.test(r.id) || !(r.sealed.length >= 29)) throw new CloudError('other', 'Not a record');
+          const now = rows.get(r.id)?.version ?? 0;
+          if (now !== r.base) {
+            refused.push(r.id);
+            continue;
+          }
+          rows.set(r.id, { id: r.id, sealed: copy(r.sealed), version: now + 1, tx: this.tx });
+          written[r.id] = now + 1;
+        }
+        return { written, refused };
+      },
+      pullOwn: async (cursor) => {
+        const after = typeof cursor === 'number' ? cursor : 0;
+        const rows = [...(this.own.get(user)?.values() ?? [])].filter((r) => r.tx > after).sort((a, b) => a.tx - b.tx);
+        return { records: rows.map(({ tx: _tx, ...r }) => ({ ...r, sealed: copy(r.sealed) })), cursor: Math.max(after, ...rows.map((r) => r.tx)) };
+      },
+      putOwnFile: async (name, sealed) => {
+        if (!/^[0-9a-f]{32}$/.test(name)) throw new CloudError('other', 'Not a file’s place');
+        if (sealed.length > this.limits.file) throw new CloudError('other', 'The object exceeded the maximum allowed size');
+        const files = this.ownFiles.get(user) ?? new Map<string, Bytes>();
+        this.ownFiles.set(user, files);
+        if (files.has(name)) return 'exists';
+        if ([...files.values()].reduce((n, b) => n + b.length, 0) + sealed.length > this.limits.own) return 'full';
+        files.set(name, copy(sealed));
+        return 'ok';
+      },
+      getOwnFile: async (name) => {
+        const b = this.ownFiles.get(user)?.get(name);
+        return b ? copy(b) : null;
+      },
+      deleteOwnFiles: async (names) => {
+        for (const name of names) this.ownFiles.get(user)?.delete(name);
+      },
+      ownFiles: async () => [...(this.ownFiles.get(user) ?? [])].map(([name, b]) => ({ name, size: b.length })),
       putFile: async (id, at, sealed) => {
         const s = gmOf(id);
         fileAt(id, at);

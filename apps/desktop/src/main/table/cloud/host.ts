@@ -90,6 +90,8 @@ type Sent_ = { m: TableIntent; q: number; st: string; low: number; at: number };
 /** How many of one player's intents wait for one that's missing, and how many verdicts are remembered to answer again. */
 const WAITING_MOST = 100;
 const VERDICTS_KEPT = 50;
+/** How many of one player's computers' streams are remembered at once (each start of Ballad is a new one). */
+const STREAMS_MOST = 8;
 /** What one player may send in a while. */
 const PLAYER_WINDOW = 5000;
 const PLAYER_IN_WINDOW = 200;
@@ -123,7 +125,7 @@ export class TableHost {
   /** What went live to each audience: numbered in order (`s`), the last of it kept to send again. */
   private readonly seq = new Map<string, number>();
   private readonly recent = new Map<string, { s: number; event: string; data: Record<string, unknown> }[]>();
-  /** Each player's intents taken so far (their stream and the last number), those waiting for one that's missing, and the verdicts sent. */
+  /** Each player's computers' intents taken so far (by `<player> <stream>`: the last number), those waiting for one that's missing, and the verdicts sent. */
   private readonly taken = new Map<string, { st: string; q: number }>();
   private readonly held = new Map<string, Map<number, Sent_>>();
   private readonly verdicts = new Map<string, Map<number, TableChange[]>>();
@@ -580,29 +582,38 @@ export class TableHost {
     if (!Number.isSafeInteger(q) || !Number.isSafeInteger(low) || typeof st !== 'string' || st.length > 64 || (low as number) > (q as number)) return;
     if (!isTableMessage(m) || !['changes', 'leaveCampaign', 'leaveSheet', 'answer'].includes(m.type) || (m as TableIntent).from !== user || JSON.stringify(m).length > FRAME_MOST) return;
     const sent: Sent_ = { m: m as TableIntent, q: q as number, st, low: low as number, at: data.at as number };
-    let t = this.taken.get(user);
+    // Each of a player's computers has a stream of its own (phase 5: their laptop and their desktop at the same table).
+    const stream = `${user} ${st}`;
+    let t = this.taken.get(stream);
     // A stream not seen before (a computer started again, or this one did): from the first it's still waiting on.
-    if (!t || t.st !== st) {
+    if (!t) {
+      const theirs = [...this.taken.keys()].filter((k) => k.startsWith(`${user} `));
+      if (theirs.length >= STREAMS_MOST) this.forget(theirs[0]!);
       t = { st, q: sent.low - 1 };
-      this.taken.set(user, t);
-      this.held.delete(user);
-      this.verdicts.delete(user);
+      this.taken.set(stream, t);
     }
-    if (sent.q <= t.q) return this.verdict(user, sent.q);
-    const held = this.held.get(user) ?? new Map<number, Sent_>();
-    this.held.set(user, held);
+    if (sent.q <= t.q) return this.verdict(user, stream, sent.q);
+    const held = this.held.get(stream) ?? new Map<number, Sent_>();
+    this.held.set(stream, held);
     if (held.size < WAITING_MOST) held.set(sent.q, sent);
     while (held.has(t.q + 1)) {
       const next = held.get(t.q + 1)!;
       held.delete(next.q);
       t.q = next.q;
       const corrections = this.judgeIntent(next.m);
-      const kept = this.verdicts.get(user) ?? new Map<number, TableChange[]>();
+      const kept = this.verdicts.get(stream) ?? new Map<number, TableChange[]>();
       kept.set(next.q, corrections);
       for (const k of [...kept.keys()]) if (k <= next.q - VERDICTS_KEPT) kept.delete(k);
-      this.verdicts.set(user, kept);
-      await this.verdict(user, next.q);
+      this.verdicts.set(stream, kept);
+      await this.verdict(user, stream, next.q);
     }
+  }
+
+  /** A stream of a player's computer forgotten (the oldest, when they have too many). */
+  private forget(stream: string) {
+    this.taken.delete(stream);
+    this.held.delete(stream);
+    this.verdicts.delete(stream);
   }
 
   /**
@@ -630,10 +641,10 @@ export class TableHost {
   }
 
   /** Tells a player which of their intents are taken (all up to the last), with the truth for one that wasn't taken as sent. */
-  private async verdict(user: string, q: number) {
-    const t = this.taken.get(user);
+  private async verdict(user: string, stream: string, q: number) {
+    const t = this.taken.get(stream);
     if (!t) return;
-    await this.say('verdict', user, { q: t.q, st: t.st, c: this.verdicts.get(user)?.get(q) ?? [] });
+    await this.say('verdict', user, { q: t.q, st: t.st, c: this.verdicts.get(stream)?.get(q) ?? [] });
   }
 
   /** Who's at the table now: the GM, and each player let in, whether their Ballad is running and their Play window is on the table. */

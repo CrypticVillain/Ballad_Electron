@@ -88,8 +88,10 @@ type Online = {
   changed(changes: TableChange[]): void;
   /** Play's window opened or closed (who's watching the table changed). */
   playingChanged(): void;
+  /** The open account's own records may have changed (phase 5: its characters sync between its computers). */
+  ownChanged(): void;
 };
-let online: Online = { joined: () => [], changed: () => {}, playingChanged: () => {} };
+let online: Online = { joined: () => [], changed: () => {}, playingChanged: () => {}, ownChanged: () => {} };
 export const setOnline = (o: Online) => void (online = o);
 
 const transport = new CloudTransport(new LocalTransport(), () => online.joined());
@@ -102,6 +104,7 @@ const side = new TableSide(transport, {
   mine: (changes) => {
     mainWindow()?.webContents.send(IPC.tableChanges, changes);
     online.changed(changes);
+    online.ownChanged();
   },
   show: (changes) => {
     if (playWindow && !playWindow.isDestroyed()) playWindow.webContents.send(IPC.tableChanges, changes);
@@ -115,6 +118,20 @@ export const campaigns = (): TableCampaign[] => side.campaigns().map((c) => (isO
 
 /** Changes into the open account's own vault (its main window saves them): a player let in at a campaign online. */
 export const intoMine = (changes: TableChange[]) => mainWindow()?.webContents.send(IPC.tableChanges, changes);
+
+/**
+ * The open account's own records, from another of its computers (phase 5, table/cloud/own.ts): into its vault (its
+ * main window saves them), and a character of theirs in a campaign mirrored to its GM (online: sent to the GM's
+ * computer as an intent, judged there), as a change made here would be.
+ */
+export function fromAccount(changes: TableChange[]) {
+  if (!changes.length) return;
+  intoMine(changes);
+  side.mirror(activeAccountId(), changes.filter((c) => c.collection === 'pcs'));
+}
+
+/** A character of the open account's brought to a campaign online it's joined (as it joins): 'wait', it isn't let in yet. */
+export const bringOnline = (pcId: string, ownerId: string, worldId: string) => side.bring(pcId, ownerId, worldId);
 
 /** A campaign online changed (what its GM's computer published): on to Play's window, if it shows it; the player's own character, mirrored into their vault (the newer wins). */
 export function showOnline(gm: string, worldId: string, changes: TableChange[]) {
@@ -177,6 +194,7 @@ export function send(ownerId: string, changes: TableChange[]) {
 export const relay = (changes: TableChange[]) => {
   side.relay(changes);
   online.changed(changes);
+  online.ownChanged();
 };
 
 /** Sheets played in another account's campaign (the open account's own, or others' in its campaigns): mirrored now (on opening the app). */

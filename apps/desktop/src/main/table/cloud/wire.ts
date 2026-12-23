@@ -2,7 +2,8 @@
  * wire.ts — the cloud in memory (fakeServer.ts) over HTTP, for the
  * end-to-end tests: two copies of Ballad on one computer, a GM's and a
  * player's, talk through a small server the test starts (serveFakeCloud),
- * speaking only what the table needs: its calls (POST /call: its files too), and its
+ * speaking only what the table needs: its calls (POST /call: its files, and each
+ * person's own records and files, phase 5, too), and its
  * channel (GET /listen, as server-sent events; POST /say). A copy of Ballad
  * uses it only when it isn't a release build and BALLAD_TABLE_SERVER names
  * it (main/table/online.ts); nothing on it is real, and nothing leaves the
@@ -27,7 +28,7 @@ const back = (v: unknown): unknown => {
   return v;
 };
 
-const CALLS = ['spaces', 'createSpace', 'deleteSpace', 'keys', 'members', 'createInvite', 'deleteInvite', 'invites', 'peekInvite', 'acceptInvite', 'sayHello', 'admit', 'removeMember', 'rotateKey', 'putRecords', 'pullRecords', 'time', 'putFile', 'getFile', 'deleteFiles', 'files', 'room'] as const;
+const CALLS = ['spaces', 'createSpace', 'deleteSpace', 'keys', 'members', 'createInvite', 'deleteInvite', 'invites', 'peekInvite', 'acceptInvite', 'sayHello', 'admit', 'removeMember', 'rotateKey', 'putRecords', 'pullRecords', 'time', 'putFile', 'getFile', 'deleteFiles', 'files', 'room', 'pushOwn', 'pullOwn', 'putOwnFile', 'getOwnFile', 'deleteOwnFiles', 'ownFiles'] as const;
 
 /** Serves a cloud in memory on 127.0.0.1 (a free port): its address, and how to stop it. */
 export function serveFakeCloud(cloud: FakeTableCloud): Promise<{ url: string; close: () => Promise<void> }> {

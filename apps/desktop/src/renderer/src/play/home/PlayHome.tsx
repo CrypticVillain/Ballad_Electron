@@ -326,7 +326,7 @@ function CampaignList({
                     {there && <span className={cn('text-[12px]', there.gmHere ? 'text-primary' : 'text-muted-foreground')}>{there.gmHere ? 'The GM is here' : 'The GM isn’t here'}</span>}
                   </div>
                 </div>
-                {!c.owner && !c.online && !playing.length && <BringCharacter worldId={c.worldId} />}
+                {!c.owner && !playing.length && <BringCharacter worldId={c.worldId} />}
                 <div className="flex gap-2">
                   <Button size="sm" className="flex-1" onClick={() => onOpen(c)} aria-label={`Open Play: ${c.name}`}>
                     <ExternalLinkIcon /> Open Play
@@ -376,19 +376,28 @@ function JoinOnline({ joined, onJoined }: { joined: JoinedCampaign[]; onJoined: 
     if (answer.ok) setOffer(answer.value);
     else toast.error('That invite won’t open', { description: answer.message });
   };
-  const join = async () => {
+  // Bring A Character (one of yours in no campaign: one at a time), or Join Without One (the GM gives you one).
+  const characters = useMyCharacters();
+  const campaigns = useCampaigns();
+  const free = characters.filter((pc) => !pc.worldId);
+  const [pick, setPick] = useState('');
+  const bring = free.find((pc) => pc.id === pick) ?? free[0] ?? null;
+  const join = async (withCharacter: boolean) => {
     setBusy(true);
     try {
-      const answer = await window.api.table.online.join(link);
+      const pc = withCharacter ? bring : null;
+      const answer = await window.api.table.online.join(link, pc?.id ?? null);
       if (!answer.ok) return void toast.error('Couldn’t join', { description: answer.message });
       setLink('');
       setOffer(null);
-      toast('Joined', { description: answer.value.state === 'in' ? `You’re at ${answer.value.name}.` : `Waiting for ${answer.value.gm}’s Ballad to let you in.` });
+      const playing = pc ? `, bringing ${pc.name || 'your character'}` : '';
+      toast('Joined', { description: answer.value.state === 'in' ? `You’re at ${answer.value.name}${playing}.` : `Waiting for ${answer.value.gm}’s Ballad to let you in${playing}.` });
       onJoined();
     } finally {
       setBusy(false);
     }
   };
+  const canJoin = Boolean(offer) && !busy && offer?.mine !== 'gm' && offer?.mine !== 'player';
   return (
     <section className="flex flex-col gap-3" aria-label="Join A Table Online">
       <h2 className="label flex items-center gap-2">
@@ -401,14 +410,26 @@ function JoinOnline({ joined, onJoined }: { joined: JoinedCampaign[]; onJoined: 
       ))}
       <div className="flex gap-2">
         <Input aria-label="Invite link" placeholder="Paste the invite link your GM sent" value={link} onChange={(e) => void look(e.target.value)} className="h-8 text-[13px]" />
-        <Button size="sm" disabled={!offer || busy || offer.mine === 'gm'} onClick={() => void join()}>
-          Join
-        </Button>
       </div>
       {offer && (
         <p className="text-[12.5px] text-muted-foreground" aria-label="Invite">
           {offer.mine === 'gm' ? `That’s your own campaign, ${offer.campaign}.` : `${offer.gm} (GM) invites you to ${offer.campaign}.${offer.mine === 'player' ? ' You’re at that table already.' : offer.mine === 'waiting' ? ' You’ve asked to join already.' : ''}`}
         </p>
+      )}
+      {canJoin && (
+        <div className="flex flex-col gap-2">
+          {free.length > 0 && <SelectField label="Your character" value={bring?.id ?? ''} onChange={setPick} options={bringOptions(characters, campaigns)} />}
+          {characters.length > 0 && !free.length && <p className="text-[12.5px] text-muted-foreground">Each of your characters is in a campaign already (one at a time: take one out on their sheet), so join without one, or bring one later.</p>}
+          <div className="flex gap-2">
+            <Button size="sm" disabled={!bring} onClick={() => void join(true)}>
+              Bring A Character
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => void join(false)}>
+              Join Without One
+            </Button>
+          </div>
+          <p className="text-[12px] text-muted-foreground">Your character stays yours: the GM’s party gets a copy of their sheet, kept the same both ways. Without one, the GM gives you a character to play.</p>
+        </div>
       )}
     </section>
   );

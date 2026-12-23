@@ -10,11 +10,13 @@ import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { fromBase64, fromBytea, toBase64, toBytea, type Bytes } from '../../../shared/cloud/seal';
 import { failure } from '../../cloud/failure';
 import { LIVE_EVENTS } from './live';
-import { CloudError, type FileAt, type FileRoom, type MemberRow, type RecordRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
+import { CloudError, type FileAt, type FileRoom, type MemberRow, type OwnRow, type RecordRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
 
 /** Storage's bucket for the table's sealed files (0038), and where one is in it. */
 const BUCKET = 'ballad';
 const pathOf = (space: string, at: FileAt) => `${space}/${at.audience}/${at.name}`;
+/** One of your own files (phase 5): under your own folder, "<you>/own/<name>". */
+const ownPath = (me: string, name: string) => `${me}/own/${name}`;
 /** What Storage's answer says went wrong: its status (a number, or a string of one), else nothing. */
 const statusOf = (e: unknown): number => {
   const x = e as { statusCode?: unknown; status?: unknown; originalError?: { status?: unknown } } | null;
@@ -158,6 +160,50 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
       const o = obj(await call('file_room', { p_space: space }));
       return { used: whole(o.used), most: whole(o.most), gmUsed: whole(o.owner_used), gmMost: whole(o.owner_most) };
     },
+    pushOwn: async (list) => {
+      const o = obj(await call('push_own', { p_records: list.map((r) => ({ id: r.id, sealed: toBase64(r.sealed), base: r.base })) }));
+      const written = obj(o.written);
+      return { written: Object.fromEntries(Object.entries(written).map(([k, v]) => [k, whole(v)])), refused: rows(o.refused).map((x) => String(x)) };
+    },
+    pullOwn: async (cursor) => {
+      const o = obj(await call('pull_own', { p_cursor: cursor ?? null, p_limit: 500 }));
+      const records = rows(o.records).map((r): OwnRow => {
+        if (typeof r.id !== 'string' || !/^[0-9a-f]{32}$/.test(r.id)) throw wrong();
+        return { id: r.id, sealed: b64(r.sealed), version: whole(r.version) };
+      });
+      return { records, cursor: o.cursor ?? cursor ?? null };
+    },
+    putOwnFile: async (name, sealed) => {
+      const { error } = await client.storage.from(BUCKET).upload(ownPath(me, name), new Blob([sealed]), { upsert: false, contentType: 'application/octet-stream' });
+      if (!error) return 'ok';
+      const status = statusOf(error);
+      if (status === 409 || /already exists/i.test(error.message)) return 'exists';
+      if (status === 403 || status === 400 || /row-level security/i.test(error.message)) {
+        const room = await call('own_file_room', {}).then(obj).catch(() => null);
+        if (room && whole(room.used) + sealed.length > whole(room.most)) return 'full';
+      }
+      throw failure(error);
+    },
+    getOwnFile: async (name) => {
+      const { data, error } = await client.storage.from(BUCKET).download(ownPath(me, name));
+      if (error) {
+        const status = statusOf(error);
+        if (status === 404 || status === 400 || /not found/i.test(error.message)) return null;
+        throw failure(error);
+      }
+      return new Uint8Array(await data.arrayBuffer());
+    },
+    deleteOwnFiles: async (names) => {
+      for (let i = 0; i < names.length; i += 100) {
+        const { error } = await client.storage.from(BUCKET).remove(names.slice(i, i + 100).map((n) => ownPath(me, n)));
+        if (error) throw failure(error);
+      }
+    },
+    ownFiles: async () =>
+      rows(await call('own_files', {})).map((r) => {
+        if (typeof r.name !== 'string' || !/^[0-9a-f]{32}$/.test(r.name)) throw wrong();
+        return { name: r.name, size: whole(r.size) };
+      }),
     time: async () => {
       const at = await call('server_time', {});
       const ms = typeof at === 'string' ? Date.parse(at) : NaN;

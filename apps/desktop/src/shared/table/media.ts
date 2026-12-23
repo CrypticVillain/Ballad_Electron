@@ -32,6 +32,8 @@ export const FILE_MOST = 50 * 1024 * 1024 - 4096;
 /** The most a table's files may come to, and all of one GM's tables' together. */
 export const TABLE_FILES_MOST = 2 * 1024 ** 3;
 export const GM_FILES_MOST = 10 * 1024 ** 3;
+/** All of one person's own files together (phase 5: their characters' portraits, maps and creatures, synced between their computers): 0038 max_own_file_bytes. */
+export const OWN_FILES_MOST = 1024 ** 3;
 /** A file no view refers to any more is deleted after this long (a scene shown again next week isn't sent again). */
 export const UNUSED_FOR = 7 * 24 * 3_600_000;
 

@@ -270,7 +270,7 @@ export type BalladApi = {
     leaveCampaign(ownerId: string, worldId: string): Promise<string[]>;
     /** How many unanswered invites each account on this computer has, by account id (none: left out). */
     inviteCounts(): Promise<Record<string, number>>;
-    /** Campaigns online (main/table/online.ts, docs/shared-table.md phases 2 and 3). */
+    /** Campaigns online (main/table/online.ts, docs/shared-table.md phases 2, 3 and 5). */
     online: {
       /** A campaign of yours: whether it can go online, whether it is, who's at it. */
       state(worldId: string): Promise<OnlineCampaign>;
@@ -280,7 +280,8 @@ export type BalladApi = {
       invite(worldId: string): Promise<OnlineAnswer<string>>;
       /** What an invite link offers, before joining. */
       peek(link: string): Promise<OnlineAnswer<JoinOffer>>;
-      join(link: string): Promise<OnlineAnswer<JoinedCampaign>>;
+      /** Joins with an invite link: Bring A Character (`bring`: one of yours in no campaign, brought once you're let in), or Join Without One (the GM gives you one). */
+      join(link: string, bring?: string | null): Promise<OnlineAnswer<JoinedCampaign>>;
       /** The campaigns online you've joined (a player), and how each stands. */
       joined(): Promise<JoinedCampaign[]>;
       /** Play's window on a campaign: whether it's online (or yours, online), whether its GM is there, who's at the table, the server's clock. */

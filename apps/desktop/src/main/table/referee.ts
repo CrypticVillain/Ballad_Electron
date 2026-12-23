@@ -89,9 +89,10 @@ const isMember = (world: WorldFile | undefined, player: string) => !!world?.tabl
  * own when the GM's does. The newer wins (a copy changed since isn't
  * overwritten by an older one). The GM trashing their copy leaves the
  * player's alone; a character that left a campaign (or went to another)
- * stays out. `owner`: which account runs a campaign.
+ * stays out. `owner`: which account runs a campaign; `online`: whether a GM
+ * is online (on another computer), so the player's own fields stay theirs.
  */
-export function mirrorTargets(read: Reader, owner: (worldId: string) => string | null, from: string, changes: TableChange[]): Map<string, TableChange[]> {
+export function mirrorTargets(read: Reader, owner: (worldId: string) => string | null, from: string, changes: TableChange[], online: (gm: string) => boolean = () => false): Map<string, TableChange[]> {
   const out = new Map<string, TableChange[]>();
   for (const { collection, id, record } of changes) {
     if (collection !== 'pcs' || !record) continue;
@@ -105,9 +106,31 @@ export function mirrorTargets(read: Reader, owner: (worldId: string) => string |
     const there = (read(to)?.pcs as Record<string, Sheet> | undefined)?.[id];
     if (there?.updatedAt && sheet.updatedAt && there.updatedAt > sheet.updatedAt) continue;
     if (to === player && there && (there.worldId ?? null) !== sheet.worldId) continue;
-    out.set(to, [...(out.get(to) ?? []), { collection, id, record: { ...sheet, mine: to === player } }]);
+    // A GM online (phase 5): what's the player's alone on their sheet (their folders, their calendar) never goes to the
+    // GM's computer, and the GM's copy coming back leaves the player's as they have it.
+    const mirrored = !online(gm) ? sheet : to === gm ? withoutOwn(sheet) : withOwn(sheet, there);
+    out.set(to, [...(out.get(to) ?? []), { collection, id, record: { ...mirrored, mine: to === player } }]);
   }
   return out;
+}
+
+/**
+ * What's a player's alone on their character's sheet (phase 5): where they keep it (a folder, the archive), their own
+ * calendar, their own maps' arrangement and their sidebars. A GM online never gets them (judgeOnline keeps the GM's copy
+ * as it has them); the GM's copy coming back to the player leaves theirs as they are.
+ */
+export const PLAYER_OWN = ['folder', 'archivedAt', 'schedule', 'mapFolders', 'layouts'] as const;
+/** A sheet without what's the player's alone. */
+export function withoutOwn<T extends object>(sheet: T): T {
+  const out = { ...sheet } as Record<string, unknown>;
+  for (const k of PLAYER_OWN) delete out[k];
+  return out as T;
+}
+/** A sheet with the player's own `there` (their copy) put back. */
+export function withOwn<T extends object>(sheet: T, there: object | undefined): T {
+  const out = withoutOwn(sheet) as Record<string, unknown>;
+  for (const k of PLAYER_OWN) if (there && k in there && (there as Record<string, unknown>)[k] !== undefined) out[k] = (there as Record<string, unknown>)[k];
+  return out as T;
 }
 
 /** The campaigns `me` can play: its own (it's their GM), then the ones it's a member of. */
@@ -318,6 +341,10 @@ function withoutArmor(r: Rec, seesHits: boolean): Rec {
 
 /** What a player's window may change online, by collection: anything else is the GM's. */
 const PLAYER_COLLECTIONS = new Set(['tokens', 'playScenes', 'tableLog', 'gameLog', 'macros', 'marks', 'templates', 'pcs']);
+/** A sheet's fields only its GM changes online: which sheet it is, when it was made, and the account that plays it. */
+const SHEET_FIXED = ['id', 'createdAt', 'ownerAccountId'];
+/** How many characters one player may have in a campaign at once (bringing more is refused). */
+const CHARACTERS_MOST = 4;
 /** A token's fields that stay as the campaign has them whoever controls it: what it is, where it is, who it's for, and what the GM tells. */
 const TOKEN_FIXED = ['id', 'worldId', 'sceneId', 'kind', 'refId', 'hidden', 'assignees', 'createdAt', 'deletedAt', 'ac', 'fate'];
 
@@ -362,8 +389,10 @@ function armorOf(records: Store, tokenId: string): number | null {
  *               computer has (shared/table/hits.ts)
  *   macros      their own (judge)
  *   marks, templates   their own, on the scene the table sees
- *   sheets      their own character (never someone else's, never moved to another campaign; the newer wins), the GM's
- *               copy marked as the GM's; another's only as their roll does (damage, conditions, concentration)
+ *   sheets      their own character (never someone else's, never moved to another campaign, never given to another
+ *               player; the newer wins), the GM's copy marked as the GM's, without what's the player's alone (PLAYER_OWN);
+ *               a character of theirs they bring (phase 5: in this campaign, played by them, in nobody else's place, a
+ *               few at most); another's only as their roll does (damage, conditions, concentration)
  *
  * What's taken, and the truth for each change that wasn't taken as it was sent: the record as this player may see it
  * now (or null: gone, or never theirs to see), for their window to show.
@@ -386,7 +415,9 @@ export function judgeOnline(intent: ChangesIntent, stored: VaultFile, worldId: s
     const sent = c.record as Rec | null;
     const now = get(c.collection, c.id);
     if ((sent && sent.worldId !== worldId) || (now && now.worldId !== worldId)) return null;
-    if (now && !seen(c.collection, c.id)) return null;
+    // (A character of theirs that left, being brought back, isn't at the table to be seen.)
+    const back = c.collection === 'pcs' && now?.deletedAt && now.ownerAccountId === me;
+    if (now && !seen(c.collection, c.id) && !back) return null;
     switch (c.collection) {
       case 'tokens': {
         if (!now || !sent) return null;
@@ -423,11 +454,28 @@ export function judgeOnline(intent: ChangesIntent, stored: VaultFile, worldId: s
         return c;
       }
       case 'pcs': {
-        if (!now || now.deletedAt || !sent) return null;
+        if (!sent) return null;
+        // A character of theirs they bring (phase 5): into the party, as the GM's copy of their sheet. One that left
+        // and is brought back too; never in place of somebody else's, and only so many at once.
+        if (!now || (now.deletedAt && now.ownerAccountId === me)) {
+          if (sent.ownerAccountId !== me || sent.worldId !== worldId || sent.deletedAt || typeof sent.id !== 'string' || sent.id !== c.id) return null;
+          const theirs = Object.values(records.pcs ?? {}).filter((p) => p.worldId === worldId && p.ownerAccountId === me && !p.deletedAt && p.id !== c.id);
+          if (theirs.length >= CHARACTERS_MOST) return null;
+          return { ...c, record: { ...withoutOwn(sent), ...(now ? { createdAt: now.createdAt } : {}), mine: false } };
+        }
+        if (now.deletedAt) return null;
         if (now.ownerAccountId !== me) return seen('pcs', c.id) ? { ...c, record: only(now, sent, rolled) } : null;
         if (sent.ownerAccountId !== me || (sent.worldId ?? null) !== worldId) return null;
         if (typeof now.updatedAt === 'string' && typeof sent.updatedAt === 'string' && now.updatedAt > sent.updatedAt) return null;
-        return { ...c, record: { ...sent, mine: false } };
+        // Their own sheet, theirs to change by hand, all of it: but not what makes it this campaign's or theirs (the
+        // GM's to say), and what's the player's alone stays out of the GM's copy.
+        const out: Rec = { ...withoutOwn(sent), mine: false };
+        for (const k of SHEET_FIXED) {
+          if (k in now) out[k] = now[k];
+          else delete out[k];
+        }
+        for (const k of PLAYER_OWN) if (k in now) out[k] = now[k];
+        return { ...c, record: out };
       }
     }
     return null;
