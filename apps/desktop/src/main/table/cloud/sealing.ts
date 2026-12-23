@@ -172,3 +172,22 @@ export const fileKey = (gm: Account, space: string, audience: string, hash: stri
 const filePlace = (space: string, name: string) => ({ space, id: `file/${name}`, epoch: 1 });
 export const sealFile = (key: Bytes, bytes: Uint8Array, space: string, name: string): Promise<Bytes> => sealRecord(bytes, new Map([[1, key]]), filePlace(space, name));
 export const openFile = (key: Bytes, sealed: Uint8Array, space: string, name: string): Promise<Bytes | null> => openRecord(sealed, new Map([[1, key]]), filePlace(space, name));
+
+// ── The referee's state (phase 6: the GM's computers, one at a time) ──────
+
+/**
+ * What the computer that runs a table keeps for the next one of the GM's to run it (the intents it has taken, who's at
+ * the table and with which keys, its invites' secrets): sealed with the GM's account key, which only the GM's computers
+ * have, bound to the table. The server keeps it beside which computer runs the table, written with what's published.
+ */
+const refereePlace = (space: string) => ({ space, id: 'referee-state', epoch: 1 });
+export const sealRefereeState = (gm: Account, space: string, state: unknown): Promise<Bytes> => sealRecord(utf8.encode(JSON.stringify(state)), accountAsKey(gm), refereePlace(space));
+export async function openRefereeState(gm: Account, space: string, sealed: Uint8Array): Promise<unknown> {
+  const plain = await openRecord(sealed, accountAsKey(gm), refereePlace(space));
+  if (!plain) return undefined;
+  try {
+    return JSON.parse(text.decode(plain)) as unknown;
+  } catch {
+    return undefined;
+  }
+}

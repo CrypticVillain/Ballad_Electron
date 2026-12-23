@@ -27,6 +27,14 @@
  * as it's joined (Bring A Character) goes into the campaign once the GM's
  * computer lets the player in.
  *
+ * Hardening (phase 6): the GM on a second computer. Whichever of their
+ * computers opened Play on the campaign last runs the table (the referee);
+ * the other finds the table through the server (a table they're GM of, and
+ * what the last referee kept, sealed with their account key), waits
+ * read-only, and takes over when Play opens there or the GM says Take Over.
+ * The campaign itself goes between them through the account (own.ts, as a
+ * player's characters do), so the one that takes over has it as it was.
+ *
  * The end-to-end tests have no cloud: a copy of Ballad that isn't a release
  * build, started with BALLAD_TABLE_SERVER, talks to the test's own server in
  * memory (table/cloud/wire.ts) instead, as a made-up account of its own (or,
@@ -35,13 +43,13 @@
  */
 import { app, BrowserWindow } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fromBase64, heldAccount, makeAccount, type Account } from '../../shared/cloud/seal';
 import { IPC, type OnlineAnswer } from '../../shared/ipc';
 import type { JoinedCampaign, OnlineCampaign, OnlineHere } from '../../shared/table/online';
 import { activeAccountId, accountDir, getRegistry } from '../accounts';
-import { libraryByHash, libraryFile, setOnlineMedia } from '../media';
+import { catalogOf, fetchCatalog, libraryByHash, libraryFile, setOnlineMedia } from '../media';
 import { mediaKind, type MediaKind } from '../../shared/table/media';
 import type { FileStore } from './cloud/files';
 import { onAccount, readyAccount } from '../cloud/account';
@@ -51,6 +59,7 @@ import { bringOnline, flushed, fromAccount, intoMine, isOnline, noteOnline, play
 import { freshOwn, OwnSync, type JoinedTable, type OwnFiles, type OwnState } from './cloud/own';
 import { TableGuest, peekInvite, type GuestState } from './cloud/guest';
 import { TableHost, type HostState } from './cloud/host';
+import { openRefereeState } from './cloud/sealing';
 import type { TableServer } from './cloud/server';
 import { supabaseTableServer } from './cloud/supabase';
 import { httpTableServer } from './cloud/wire';
@@ -146,6 +155,17 @@ function tableStore(local: string, space: () => string): FileStore {
       const f = libraryFile(lib);
       return Boolean(f) && (await access(f!).then(() => true, () => false));
     },
+    list: async () => {
+      if (!accountDir(local)) return [];
+      const out: { kind: MediaKind; name: string }[] = [];
+      for (const kind of ['maps', 'music'] as const) for (const name of await readdir(path.join(dir(), kind)).catch(() => [] as string[])) if (mediaKind(name) === kind) out.push({ kind, name });
+      return out;
+    },
+    remove: async (kind, name) => {
+      const f = file(kind, name);
+      if (f && accountDir(local)) await rm(f, { force: true });
+    },
+    catalog: fetchCatalog,
   };
 }
 
@@ -159,9 +179,25 @@ async function fileFor(owner: string, name: string): Promise<string | null> {
   return null;
 }
 
+/** Whether the open account has one of its own files, and one put beside its vault (phase 6: a player's portrait, taken in). */
+const hasOwnFile = (local: string) => async (kind: MediaKind, name: string) => {
+  const dir = accountDir(local);
+  return Boolean(dir) && mediaKind(name) === kind && (await access(path.join(dir!, kind, name)).then(() => true, () => false));
+};
+const writeOwnFile = (local: string) => async (kind: MediaKind, name: string, bytes: Uint8Array) => {
+  const dir = accountDir(local);
+  if (!dir || mediaKind(name) !== kind) return;
+  const f = path.join(dir, kind, name);
+  await mkdir(path.dirname(f), { recursive: true });
+  await writeFile(`${f}.part`, bytes);
+  await rm(f, { force: true });
+  await writeFile(f, bytes);
+  await rm(`${f}.part`, { force: true });
+};
+
 function hostDeps(c: Context, worldId: string) {
   return {
-    media: { read: ownFile(c.local), library: libraryByHash },
+    media: { read: ownFile(c.local), library: libraryByHash, has: hasOwnFile(c.local), write: writeOwnFile(c.local), catalog: (name: string) => catalogOf(accountDir(c.local) ?? '', name) },
     server: c.server,
     account: c.account,
     name: c.name,
@@ -179,6 +215,7 @@ let keptGuests: Record<string, GuestState> = {};
 function guestDeps(c: Context, space: () => string, worldId: () => string, gm: () => string) {
   return {
     store: tableStore(c.local, space),
+    ownMedia: { read: ownFile(c.local) },
     server: c.server,
     account: c.account,
     name: c.name,
@@ -284,19 +321,59 @@ async function startOwn(c: Context) {
         return local.read(c.local);
       },
       take: (changes) => {
-        if (context === c) fromAccount(changes);
+        if (context !== c) return;
+        fromAccount(changes);
+        // (The campaign online, changed on another of the GM's computers: published from here, if this one runs the table.)
+        if (host) {
+          const w = host.worldId;
+          const theirs = changes.filter((x) => (x.collection === 'worlds' ? x.id === w : (x.record as { worldId?: unknown } | null)?.worldId === w));
+          if (theirs.length) host.changed(theirs);
+        }
       },
       files: ownFiles(c.local),
       tables: joinedTables,
+      // (The campaign online this account runs: between the GM's computers, so another can take the table over, phase 6.)
+      campaigns: () => (host ? [host.worldId] : []),
       joinTable: (t) => joinTable(c, t),
       leaveTable,
       keep: (s) => void ownKept(c.local).write(s),
     },
     state,
   );
-  void own.run();
-  ownEvery = setInterval(() => void own?.run(), OWN_EVERY);
+  void own.run().then(() => findHosted(c));
+  ownEvery = setInterval(() => void own?.run().then(() => findHosted(c)), OWN_EVERY);
   ownEvery.unref?.();
+}
+
+/**
+ * A table this account runs from another of its computers (phase 6): found through the server (a table it's the GM
+ * of, and what that computer keeps for the next, sealed with the account key), once this computer has its campaign
+ * (it comes through the account). It waits here, read-only, while the other runs it; Play opened here takes it over.
+ */
+let finding = false;
+async function findHosted(c: Context) {
+  if (host || finding || context !== c) return;
+  finding = true;
+  try {
+    const mine = (await c.server.spaces()).filter((s) => s.role === 'gm' && s.admitted);
+    for (const s of mine) {
+      const r = await c.server.referee(s.id);
+      const said = r?.state ? ((await openRefereeState(c.account, s.id, r.state)) as Partial<HostState> | undefined) : undefined;
+      if (!said || typeof said.worldId !== 'string' || typeof said.people !== 'object' || typeof said.invites !== 'object') continue;
+      await flushed();
+      if (!local.read(c.local)?.worlds?.[said.worldId] || host || context !== c) continue;
+      const state: HostState = { space: s.id, worldId: said.worldId, invites: said.invites ?? {}, people: said.people ?? {}, ...(said.files ? { files: said.files } : {}), ...(said.taken ? { taken: said.taken } : {}) };
+      host = await TableHost.resume(hostDeps(c, state.worldId), state);
+      // (Play already open on it here: this computer takes over.)
+      if (playing()?.ownerId === c.local && playing()?.worldId === state.worldId) void host.takeOver().then(tell);
+      tell();
+      break;
+    }
+  } catch (error) {
+    if (!(error instanceof CloudError)) console.error('Looking for a table of yours online failed:', error);
+  } finally {
+    finding = false;
+  }
 }
 
 /** Stops everything online here (signed out, another account opened, quitting). What's kept stays. */
@@ -361,9 +438,13 @@ export function startOnline(): void {
     // Whoever's at the table hears at once that Play's window opened or closed here.
     playingChanged: () => {
       for (const g of guests.values()) g.sayHere();
+      // (Play opened here on the GM's campaign online, run by another of their computers: this one takes over, phase 6.)
+      const p = playing();
+      if (host && !host.referee && context && p?.ownerId === context.local && p.worldId === host.worldId) void host.takeOver().then(tell, () => {});
       host?.beat();
       tell();
     },
+    standby: (worldId: string) => Boolean(host && host.worldId === worldId && !host.referee),
     ownChanged: () => own?.soon(),
   });
   setOnlineMedia(fileFor);
@@ -421,6 +502,15 @@ export async function onlineCall(call: unknown, a: unknown, b: unknown): Promise
           host = await TableHost.start(hostDeps(c, worldId), worldId);
         }
         tell();
+        // (The campaign, to the account: another of the GM's computers can take the table over from it.)
+        own?.soon(0);
+        return campaignState(worldId);
+      });
+    case 'takeOver':
+      return answer(async () => {
+        if (!host || host.worldId !== worldId) throw new Error('That campaign isn’t online.');
+        await host.takeOver();
+        tell();
         return campaignState(worldId);
       });
     case 'stop':
@@ -463,7 +553,7 @@ export async function onlineCall(call: unknown, a: unknown, b: unknown): Promise
       const g = [...guests.values()].find((x) => x.gm.user === a && x.worldId === b);
       if (g) return { online: true, gmHere: g.gmHere(), state: g.state.state, connected: g.connected, people: g.people(), waiting: g.state.outbox?.length ?? 0, clock: g.offset } satisfies OnlineHere;
       // The GM's own campaign, online: who's at the table, and the server's clock (the music they start goes by it).
-      if (host && context && a === context.local && b === host.worldId) return { online: false, hosting: true, gmHere: true, state: null, connected: true, people: host.people(), waiting: 0, clock: host.offset } satisfies OnlineHere;
+      if (host && context && a === context.local && b === host.worldId) return { online: false, hosting: true, standby: !host.referee, gmHere: true, state: null, connected: true, people: host.people(), waiting: 0, clock: host.offset } satisfies OnlineHere;
       const here: OnlineHere = { online: typeof a === 'string' && isOnline(a), gmHere: false, state: null };
       return here;
     }

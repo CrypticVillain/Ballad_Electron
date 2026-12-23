@@ -12,26 +12,162 @@
  *   here       the GM's: their Ballad is running (and whether their Play window is open on the table)
  *   intent     a player's: what they'd like to happen, for the GM's computer to judge
  *   ask        a player's: what went live that they missed (by its number), to be sent again
- *   presence   a player's: they're at the table (and whether their Play window is open on it), or gone
- *   records, people   the server's: something was written, somebody came or went (nothing about what)
+ *   want       a player's: a file their computer couldn't fetch from its catalog address (phase 6), to be uploaded
+ *   presence   a player's: this computer of theirs is at the table (and whether its Play window is open on it), or gone
+ *   records, people, referee   the server's: something was written, somebody came or went, another of the GM's
+ *              computers runs the table now (nothing about what)
+ *
+ * Phase 6: Realtime takes a message of so many bytes at most (the project's plan says how many: 256 KB on the free
+ * plan), so a frame bigger than one message goes in pieces (`framed`), each a message of its own, and is put together
+ * again before anything else looks at it; the pieces' sealing is the whole frame's, so a piece that isn't what was sent
+ * makes the whole one not open. A sender has only so many pieces on their way at once, and so many in a while.
+ * Something too big even in pieces doesn't go live: the GM's records are pulled (they're written first), and a
+ * player's intent goes as a sealed file at the table (guest.ts), whose key the intent carries.
+ *
+ * Every cap of the channel is here, in one place (CAPS), measured against what the table sends (live.test.ts).
  */
+import { randomInt } from 'node:crypto';
 import type { LiveFrame } from './sealing';
+import type { ChannelEvent, TableChannel } from './server';
 
-/** A live message: no bigger than this, at most IN_WINDOW in WINDOW ms (from one sender), sent no longer ago than FRESH. */
-export const FRAME_MOST = 300 * 1024;
-export const WINDOW = 5000;
-export const IN_WINDOW = 200;
-export const FRESH = 4 * 60_000;
+/**
+ * The channel's caps (measured: live.test.ts; docs/shared-table.md, phase 6).
+ *
+ *   piece      one message on the channel: a frame's sealed bytes (base64) up to this, in one message; a bigger one in
+ *              pieces of this. Realtime's own limit is 256 KB a message on the free plan (3 MB on Pro): a piece with
+ *              its fields is under a third of that.
+ *   message    a whole frame put together (base64). Measured (live.test.ts): a token's move 0.4 KB, a level 5 cleric's
+ *              whole sheet 15 KB, a cave with 300 walls 32 KB, a round's chat 7 KB; so nearly everything goes in one
+ *              piece, and 1 MB leaves room for a sheet with a long journal in its notes. Bigger: not live.
+ *   pieces     the most pieces one frame may come in (message / piece, rounded up).
+ *   unfinished frames from one sender whose pieces are still coming (more are dropped), and from everyone together.
+ *   pieceWait  a frame not finished this long after its first piece is dropped.
+ *   window, inWindow   what one sender's computer may send (frames; pieces count one each) in a while: 40 a second,
+ *              far above a player's busiest (in the crowd test, crowd.test.ts: a round's moves, rolls and chat, with
+ *              presence every 10 s and intents sent again) and a GM's (a view for each audience at each change).
+ *   fresh      a frame sent longer ago than this (by the sender's clock) isn't taken: room for clocks a few minutes apart.
+ */
+export const CAPS = {
+  piece: 64 * 1024,
+  message: 1024 * 1024,
+  pieces: 16,
+  unfinished: 2,
+  unfinishedAll: 64,
+  pieceWait: 30_000,
+  window: 5000,
+  inWindow: 200,
+  fresh: 4 * 60_000,
+} as const;
+
+/** A live message: no bigger than this (its sealed bytes, as base64), at most IN_WINDOW in WINDOW ms (from one sender), sent no longer ago than FRESH. */
+export const FRAME_MOST = CAPS.message;
+export const WINDOW = CAPS.window;
+export const IN_WINDOW = CAPS.inWindow;
+export const FRESH = CAPS.fresh;
 /** The GM's Ballad says it's running every 10 s, and so does a player's: not heard from for this long, they aren't. */
 export const AWAY_AFTER = 25_000;
 export const PRESENCE_EVERY = 10_000;
 /** How many of what went live to one audience the GM's computer keeps, to send again to somebody who missed it. */
 export const RECENT_MOST = 200;
 /** Every event the channel carries. */
-export const LIVE_EVENTS = ['view', 'verdict', 'here', 'intent', 'ask', 'presence', 'records', 'people'] as const;
+export const LIVE_EVENTS = ['view', 'verdict', 'here', 'intent', 'ask', 'want', 'presence', 'records', 'people', 'referee'] as const;
 
 /** Whether something off the channel is shaped as a frame (what it says is still to be opened and checked). */
 export const isLiveFrame = (x: unknown): x is LiveFrame => {
   const f = x as Partial<LiveFrame>;
-  return typeof f === 'object' && f !== null && typeof f.d === 'string' && f.d.length <= FRAME_MOST * 1.4 && Number.isSafeInteger(f.e) && typeof f.a === 'string' && f.a.length <= 64 && typeof f.f === 'string' && /^[\w-]{8,64}$/.test(f.f) && Number.isSafeInteger(f.n) && f.n! > 0;
+  return typeof f === 'object' && f !== null && typeof f.d === 'string' && f.d.length <= FRAME_MOST && Number.isSafeInteger(f.e) && typeof f.a === 'string' && f.a.length <= 64 && typeof f.f === 'string' && /^[\w-]{8,64}$/.test(f.f) && Number.isSafeInteger(f.n) && f.n! > 0;
 };
+
+/**
+ * What's been taken from each sender's session (phase 6): a frame's count must be new, and no older than REPLAY_WINDOW
+ * behind the newest taken, so a frame the network delivers after one sent after it is still taken (once), and one
+ * heard before is never taken again.
+ */
+export const REPLAY_WINDOW = 256;
+export class Counts {
+  private readonly seen = new Map<string, { top: number; taken: Set<number> }>();
+  /** Whether a frame counted `n`, from a sender's session (`key`), is one not taken before: if so, it is now. */
+  take(key: string, n: number): boolean {
+    const s = this.seen.get(key) ?? { top: 0, taken: new Set<number>() };
+    if (n <= s.top - REPLAY_WINDOW || s.taken.has(n)) return false;
+    s.taken.add(n);
+    if (n > s.top) {
+      s.top = n;
+      for (const x of s.taken) if (x <= n - REPLAY_WINDOW) s.taken.delete(x);
+    }
+    this.seen.set(key, s);
+    if (this.seen.size > 2000) this.seen.delete(this.seen.keys().next().value!);
+    return true;
+  }
+}
+
+/** Whether something would fit live, as JSON (sealing and base64 add about a third, and the signature and count a little). */
+export const fitsLive = (data: unknown): boolean => Math.ceil((JSON.stringify(data).length + 120) * 4 / 3) + 64 <= FRAME_MOST;
+
+/** A piece of a frame on the channel: the frame's fields, a part of its sealed bytes, and which part (`c`: the frame's own number, this piece's, how many). */
+type Piece = LiveFrame & { c: [number, number, number] };
+
+const isPiece = (p: Record<string, unknown>): p is Piece => {
+  const c = p.c;
+  return Array.isArray(c) && c.length === 3 && c.every((x) => Number.isSafeInteger(x) && x >= 0) && c[2] >= 2 && c[2] <= CAPS.pieces && c[1] < c[2] && typeof p.d === 'string' && p.d.length <= CAPS.piece && typeof p.f === 'string' && /^[\w-]{8,64}$/.test(p.f) && Number.isSafeInteger(p.e) && Number.isSafeInteger(p.n) && typeof p.a === 'string' && p.a.length <= 64;
+};
+
+/**
+ * A table's channel that sends a frame bigger than one message in pieces and puts pieces together again (Libretto's
+ * frames, live.ts there). What isn't a piece passes as it is. Pieces are held only so long, so many from a sender at
+ * once (by their session, `f`), and so many in a while: more are dropped (the whole frame then never comes, as if
+ * the channel lost it: what's numbered is asked for again, an intent sent again).
+ */
+export function framed(channel: TableChannel, now: () => number = Date.now): TableChannel {
+  const held = new Map<string, { from: string; at: number; event: string; first: Piece; got: (string | null)[] }>();
+  const times = new Map<string, number[]>();
+  const allowed = (from: string) => {
+    const t = now();
+    const list = (times.get(from) ?? []).filter((x) => t - x < CAPS.window);
+    if (list.length >= CAPS.inWindow) return false;
+    list.push(t);
+    times.set(from, list);
+    if (times.size > 500) for (const [k, v] of times) if (!v.some((x) => t - x < CAPS.window)) times.delete(k);
+    return true;
+  };
+  const take = (event: string, p: Piece): ChannelEvent | null => {
+    const t = now();
+    for (const [k, h] of held) if (t - h.at > CAPS.pieceWait) held.delete(k);
+    if (!allowed(p.f)) return null;
+    const [id, i, n] = p.c;
+    const name = `${event} ${p.f} ${id}`;
+    let h = held.get(name);
+    if (!h) {
+      if (held.size >= CAPS.unfinishedAll || [...held.values()].filter((x) => x.from === p.f).length >= CAPS.unfinished) return null;
+      h = { from: p.f, at: t, event, first: p, got: Array.from({ length: n }, () => null) };
+      held.set(name, h);
+    }
+    // (Every piece says the same of its frame; a second copy of a piece isn't taken.)
+    if (h.got.length !== n || h.got[i] !== null || p.e !== h.first.e || p.a !== h.first.a || p.n !== h.first.n) return null;
+    h.got[i] = p.d;
+    if (h.got.some((x) => x === null)) return null;
+    held.delete(name);
+    const { c: _c, ...frame } = h.first;
+    return { event, payload: { ...frame, d: h.got.join('') } };
+  };
+  return {
+    join(heard, status) {
+      channel.join((m) => {
+        if (m.payload.c === undefined) return heard(m);
+        // (Said to be a piece, but not shaped as one: dropped, never passed on as if it were whole.)
+        if (!isPiece(m.payload)) return;
+        const whole = take(m.event, m.payload);
+        if (whole) heard(whole);
+      }, status);
+    },
+    async send(event, payload) {
+      const d = payload.d;
+      if (typeof d !== 'string' || d.length <= CAPS.piece) return channel.send(event, payload);
+      const n = Math.ceil(d.length / CAPS.piece);
+      if (n > CAPS.pieces) return;
+      const id = randomInt(2 ** 31);
+      for (let i = 0; i < n; i++) await channel.send(event, { ...payload, d: d.slice(i * CAPS.piece, (i + 1) * CAPS.piece), c: [id, i, n] });
+    },
+    leave: () => channel.leave(),
+  };
+}

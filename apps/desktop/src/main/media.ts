@@ -18,7 +18,7 @@ import { copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/pro
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
-import { AUDIO_EXTENSIONS, AUDIO_FILE as AUDIO, IMAGE_FILE as IMAGE, LIBRARY_FILE } from '../shared/table/media';
+import { AUDIO_EXTENSIONS, AUDIO_FILE as AUDIO, CATALOG_URL, IMAGE_FILE as IMAGE, LIBRARY_FILE } from '../shared/table/media';
 import { accountDir } from './accounts';
 import { vaultDir } from './vault';
 
@@ -145,7 +145,35 @@ export function libraryByHash(): Promise<Map<string, string>> {
 }
 const BUNDLED = /^[a-z0-9-]+\.(png|jpg)$/;
 /** Dyson Logos's map images, the only place the Library downloads from. */
-const DYSON = /^https:\/\/dysonlogos\.blog\/wp-content\/uploads\/\d{4}\/\d{2}\/[A-Za-z0-9._-]+\.(png|jpe?g)$/i;
+const DYSON = CATALOG_URL;
+
+/** Where a vault says which of its maps came from a catalog address (phase 6: a map from there is named by it at a table online). */
+const catalogIndex = (dir: string) => path.join(dir, 'catalog.json');
+/** The catalog address one of a vault's maps was downloaded from (`dir`: the vault's folder), or null. */
+export async function catalogOf(dir: string, name: string): Promise<string | null> {
+  if (!IMAGE.test(name)) return null;
+  const index = await readFile(catalogIndex(dir), 'utf8').then((t) => JSON.parse(t) as Record<string, unknown>, () => ({}) as Record<string, unknown>);
+  const url = index[name];
+  return typeof url === 'string' && DYSON.test(url) ? url : null;
+}
+async function noteCatalog(name: string, url: string) {
+  const dir = vaultDir();
+  const index = await readFile(catalogIndex(dir), 'utf8').then((t) => JSON.parse(t) as Record<string, string>, () => ({}) as Record<string, string>);
+  await writeFile(catalogIndex(dir), JSON.stringify({ ...index, [name]: url }));
+}
+
+/** A map from its catalog address, as the Library downloads it (3,000 px), for a table online (phase 6): its bytes, or null. */
+export async function fetchCatalog(url: string): Promise<Uint8Array | null> {
+  if (!DYSON.test(url)) return null;
+  try {
+    const response = await net.fetch(`${url}?w=3000`);
+    if (!response.ok) return null;
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    return bytes.length && bytes.length <= 50 * 1024 * 1024 ? bytes : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Copies one of the Library's maps beside the vault, to make it a map: one
@@ -167,6 +195,8 @@ export async function importLibraryMap(input: { bundled?: string; url?: string }
     if (!ext) return null;
     const file = `${randomUUID()}${ext}`;
     await writeFile(path.join(mapsDir(), file), Buffer.from(await response.arrayBuffer()));
+    // (Where it came from: online, players' computers fetch it from there too, phase 6.)
+    await noteCatalog(file, input.url).catch(() => {});
     return { file };
   }
   return null;

@@ -9,7 +9,9 @@
  * portrait) through the account, and sits at the same table; on the desktop
  * the player hurts Sable on her sheet, and the laptop sees it. The GM damages
  * Sable on the party's sheet: the player's own Sable shows it, on both
- * computers. Every window stays behind yours (app.ts).
+ * computers. Phase 6: Sable's portrait, the player's own, reaches the GM's
+ * computer too (sealed, through the player's folder at the table), and goes
+ * on to the table from there. Every window stays behind yours (app.ts).
  */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -108,6 +110,15 @@ describe('characters across computers: a player\'s laptop and desktop, and the G
     await until('the portrait in the account', () => [...(cloud.ownFiles.values() ?? [])].some((m) => m.size > 0));
     const sealed = [...cloud.ownFiles.values()].flatMap((m) => [...m.values()]);
     assert.ok(!sealed.some((b) => Buffer.from(b).includes(Buffer.from(`Sable's portrait ${process.pid}`))));
+  });
+
+  test('Sable\'s portrait reaches the GM\'s computer, sealed on the way, and goes on to the table as the GM\'s own files do', async () => {
+    const atGm = path.join(userDataDir(), 'vault', 'maps', PORTRAIT);
+    await until('the portrait on the GM’s computer', () => existsSync(atGm) && readFileSync(atGm).equals(portraitBytes()));
+    // At the table it's sealed (for the table now, from the GM's computer), never as it is.
+    await until('the portrait at the table', () => [...cloud.files.keys()].some((k) => k.includes('/table/')));
+    assert.ok(![...cloud.files.values()].some((b) => Buffer.from(b).includes(Buffer.from(`Sable's portrait ${process.pid}`))));
+    assert.ok(cloud.calls.some((c) => c.endsWith(' putFile') && !c.startsWith(String([...cloud.spaces.values()][0]!.owner))), 'the player’s computer put it at the table for the GM’s');
   });
 
   test('the desktop, started after, has Sable and her portrait through the account, and sits at the same table', async () => {

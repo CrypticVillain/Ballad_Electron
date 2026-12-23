@@ -63,6 +63,7 @@ import { BrowserWindow, ipcMain, shell } from 'electron';
 import path from 'node:path';
 import type { TableAct, TableCampaign, TableChange, TableInvite, TablePlaying } from '../shared/ipc';
 import { IPC } from '../shared/ipc';
+import { STANDBY_NOTE } from '../shared/table/online';
 import { activeAccountId } from './accounts';
 import { iconImage } from './appIcon';
 import { attachTextMenu } from './contextMenu';
@@ -90,8 +91,10 @@ type Online = {
   playingChanged(): void;
   /** The open account's own records may have changed (phase 5: its characters sync between its computers). */
   ownChanged(): void;
+  /** Whether the open account's campaign online is run by another of its computers now (phase 6): read-only here. */
+  standby(worldId: string): boolean;
 };
-let online: Online = { joined: () => [], changed: () => {}, playingChanged: () => {}, ownChanged: () => {} };
+let online: Online = { joined: () => [], changed: () => {}, playingChanged: () => {}, ownChanged: () => {}, standby: () => false };
 export const setOnline = (o: Online) => void (online = o);
 
 const transport = new CloudTransport(new LocalTransport(), () => online.joined());
@@ -187,6 +190,13 @@ export async function load(ownerId: string, worldId: string): Promise<string | n
  * Online, the GM's computer judges them (the side sends them there as an intent; its verdict corrects the window).
  */
 export function send(ownerId: string, changes: TableChange[]) {
+  // (The GM's own campaign online, run by another of their computers now: nothing changes here; Play's window is shown it as it is.)
+  if (ownerId === activeAccountId() && playWorld && online.standby(playWorld)) {
+    const v = transport.read(ownerId) as Record<string, Record<string, unknown> | undefined> | null;
+    if (playWindow && !playWindow.isDestroyed()) playWindow.webContents.send(IPC.tableChanges, changes.map((c) => ({ ...c, record: v?.[c.collection]?.[c.id] ?? null })));
+    noteOnline(ownerId, playWorld, STANDBY_NOTE);
+    return;
+  }
   side.send(ownerId, changes);
 }
 

@@ -35,6 +35,17 @@
  * view refers to (a manifest, one of the records) is never shown to Play's
  * window; the file itself is fetched, checked and kept beside this account's
  * vault (files.ts GuestFiles), and Play's window waits for it (`file`).
+ *
+ * Hardening (phase 6): the channel's frames (live.ts framed: a big message in
+ * pieces); an intent too big even so goes as a sealed file at the table, its
+ * key in the intent; the player's own pictures an intent shows (a brought
+ * character's portrait, their token's picture) go sealed to their folder at
+ * the table for the GM's computer, which takes them in; presence is this
+ * computer's, by its session (a player on two computers is one person, gone
+ * only when both are); a Dyson Logos map comes from its catalog address when
+ * it can (else the GM's computer is asked to upload it); the table's files
+ * go from this computer when it's off the table, and when no view has shown
+ * them for a month.
  */
 import { randomUUID } from 'node:crypto';
 import type { TableChange } from '../../../shared/ipc';
@@ -44,16 +55,25 @@ import { inviteParts, STALE_NOTE, type JoinedCampaign, type JoinOffer, type Tabl
 import type { TableIntent } from '../../../shared/table/protocol';
 import { renamed } from '../referee';
 import type { VaultFile } from '../transport';
-import { AWAY_AFTER, FRAME_MOST, FRESH, IN_WINDOW, isLiveFrame, PRESENCE_EVERY, WINDOW } from './live';
+import { AWAY_AFTER, Counts, fitsLive, FRESH, IN_WINDOW, isLiveFrame, PRESENCE_EVERY, WINDOW, framed } from './live';
 import { openRoster, replaces, type Roster } from './roster';
-import { linkKeys, openCard, openKeys, openLiveFrame, openPlayerKey, openSigned, sealLiveFrame, type Card } from './sealing';
+import { fileKey, fileName, linkKeys, openCard, openKeys, openLiveFrame, openPlayerKey, openSigned, sealFile, sealLiveFrame, type Card } from './sealing';
 import { CloudError, measureClock, type TableChannel, type TableServer } from './server';
-import { FILE_WAIT, GuestFiles, type FileStore, type FileWhere } from './files';
+import { FILE_WAIT, GuestFiles, sha, type FileStore, type FileWhere } from './files';
+import { bytesFit, mediaIn, mediaKind, type MediaKind } from '../../../shared/table/media';
 
 export { AWAY_AFTER } from './live';
 
-/** An intent waiting for the GM's computer's verdict: its number, what it is (ids as online), when it was made. */
-export type Outgoing = { q: number; m: TableIntent; made: number };
+/** A file this computer put at the table for the GM's (phase 6): its object there, its key (base64), its hash and size. */
+export type Upload = { o: string; k: string; h: string; n: number };
+/**
+ * An intent waiting for the GM's computer's verdict: its number, what it is (ids as online), when it was made; the
+ * player's own pictures it shows, put at the table for the GM's computer (phase 6), and, too big to go live, the
+ * sealed file it went as.
+ */
+export type Outgoing = { q: number; m: TableIntent; made: number; files?: Record<string, Upload>; big?: Upload };
+/** The biggest intent that goes as a file (host.ts takes no bigger). */
+const BIG_MOST = 16 * 1024 * 1024;
 
 /** What a player's computer keeps of a campaign online. */
 export type GuestState = {
@@ -76,6 +96,10 @@ export type GuestState = {
   outbox?: Outgoing[];
   /** A character of this player's to bring to the campaign once they're let in (phase 5: Bring A Character), or none. */
   bring?: string | null;
+  /** The player's own pictures put at the table for the GM's computer (phase 6), by name. */
+  uploads?: Record<string, Upload>;
+  /** When each of the table's files kept here was last in a view (phase 6: one not for a month goes). */
+  fileSeen?: Record<string, number>;
 };
 
 export type GuestDeps = {
@@ -96,6 +120,8 @@ export type GuestDeps = {
   watching?(): boolean;
   /** Where this computer keeps the table's files (phase 4). Without it, none are fetched. */
   store?: FileStore;
+  /** The player's own pictures, beside their vault (phase 6: a brought character's portrait goes to the GM's computer from here). */
+  ownMedia?: { read(kind: MediaKind, name: string): Promise<Uint8Array | null> };
   now?(): number;
 };
 
@@ -124,7 +150,7 @@ export class TableGuest {
   private channel: TableChannel | null = null;
   private poll: ReturnType<typeof setInterval> | null = null;
   private line: Promise<unknown> = Promise.resolve();
-  private heard = new Map<string, number>();
+  private readonly counts = new Counts();
   private times: number[] = [];
   private closed = false;
   private pulling = false;
@@ -145,8 +171,8 @@ export class TableGuest {
   /** When each intent was last sent. */
   private readonly sentAt = new Map<number, number>();
   private going: Promise<unknown> = Promise.resolve();
-  /** Who else is at the table: when each player's computer last said so (this computer's clock), and whether they're watching. */
-  private readonly presence = new Map<string, { at: number; watching: boolean }>();
+  /** Who else is at the table: when each of each player's computers (by its session) last said so (this computer's clock), and whether it's watching. */
+  private readonly presence = new Map<string, Map<string, { at: number; watching: boolean }>>();
   private presenceBeat: ReturnType<typeof setInterval> | null = null;
   /** The table's files on this computer (phase 4), if it keeps them. */
   readonly files: GuestFiles | null;
@@ -159,7 +185,21 @@ export class TableGuest {
     state.stream ??= randomUUID();
     state.q ??= 0;
     state.outbox ??= [];
-    this.files = deps.store ? new GuestFiles({ server: deps.server, space: () => this.space, store: deps.store, told: deps.told }) : null;
+    state.fileSeen ??= {};
+    this.files = deps.store
+      ? new GuestFiles({
+          server: deps.server,
+          space: () => this.space,
+          store: deps.store,
+          told: deps.told,
+          want: (name) => void this.want(name),
+          get seen() {
+            return state.fileSeen!;
+          },
+          keep: () => this.keep(),
+          now: () => this.now(),
+        })
+      : null;
   }
 
   get space() {
@@ -232,6 +272,8 @@ export class TableGuest {
     if (this.state.state !== 'in') {
       this.channel?.leave();
       this.channel = null;
+      // (Off the table, taken out or the table gone: its files go from this computer, phase 6.)
+      if (this.state.state === 'out' && was !== 'out') await this.deps.store?.clear().catch(() => {});
       return;
     }
     // Back (or here for the first time): listening again, the clock measured, what was missed caught up, what waited sent.
@@ -247,10 +289,11 @@ export class TableGuest {
       void this.flush(true);
       this.files?.again();
     }
+    void this.files?.tidy().catch(() => {});
   }
 
   private listen() {
-    const channel = this.deps.server.channel(this.space);
+    const channel = framed(this.deps.server.channel(this.space), () => this.now());
     this.channel = channel;
     channel.join(
       (m) => {
@@ -416,11 +459,9 @@ export class TableGuest {
       if (!sender) return;
       const data = (await openLiveFrame(frame, keys, this.space, event, sender)) as Record<string, unknown> | undefined;
       if (!data || typeof data.at !== 'number' || Math.abs(this.now() - data.at) > FRESH) return;
-      // (Taken once: its count has to go up, within the sender's session.)
-      const heard = `${frame.a} ${frame.f}`;
-      if (frame.n <= (this.heard.get(heard) ?? 0)) return;
-      this.heard.set(heard, frame.n);
-      if (!fromGm) return this.saw(frame.a, data);
+      // (Taken once: its count is new, within the sender's session; one the network brought late is still taken.)
+      if (!this.counts.take(`${frame.a} ${frame.f}`, frame.n)) return;
+      if (!fromGm) return this.saw(frame.a, frame.f, data);
       // The GM's computer started again, or came back after a while: what's waiting for it goes again.
       const away = !this.gmHere();
       const restarted = this.gmSession !== null && this.gmSession !== frame.f;
@@ -444,12 +485,23 @@ export class TableGuest {
     return m ? fromBase64(m.sign) : null;
   }
 
-  /** Another player's computer says they're at the table (or, `left`, gone). */
-  private saw(user: string, data: Record<string, unknown>) {
-    const was = this.presence.get(user);
-    const now = { at: data.left === true ? 0 : this.now(), watching: data.watching === true && data.left !== true };
-    this.presence.set(user, now);
-    if (!was || was.watching !== now.watching || (was.at === 0) !== (now.at === 0) || this.now() - was.at > AWAY_AFTER) this.deps.told?.();
+  /** One of another player's computers says it's at the table (or, `left`, gone): by its session (phase 6: one person, counted by computer). */
+  private saw(user: string, session: string, data: Record<string, unknown>) {
+    const before = this.personNow(user);
+    const theirs = this.presence.get(user) ?? new Map<string, { at: number; watching: boolean }>();
+    this.presence.set(user, theirs);
+    if (data.left === true) theirs.delete(session);
+    else theirs.set(session, { at: this.now(), watching: data.watching === true });
+    for (const [k, v] of theirs) if (this.now() - v.at > 10 * AWAY_AFTER) theirs.delete(k);
+    const after = this.personNow(user);
+    if (before.here !== after.here || before.watching !== after.watching || before.computers !== after.computers) this.deps.told?.();
+  }
+
+  /** Whether another player is here (any computer of theirs said so lately), watching, on how many computers. */
+  private personNow(user: string): { here: boolean; watching: boolean; computers: number } {
+    const now = this.now();
+    const fresh = [...(this.presence.get(user)?.values() ?? [])].filter((p) => now - p.at < AWAY_AFTER);
+    return { here: fresh.length > 0, watching: fresh.some((p) => p.watching), computers: fresh.length };
   }
 
   /**
@@ -528,12 +580,29 @@ export class TableGuest {
   /** The GM's computer took this player's intents up to `q` (in this stream): they're done; the truth for what it didn't take as sent is shown. */
   private verdict(audience: string, data: Record<string, unknown>) {
     if (audience !== this.deps.account.userId || data.st !== this.state.stream || !Number.isSafeInteger(data.q)) return;
-    const corrections = Array.isArray(data.c) ? data.c.filter((c): c is TableChange => changeHolds(c, this.worldId)).slice(0, 1000) : [];
+    let corrections = Array.isArray(data.c) ? data.c.filter((c): c is TableChange => changeHolds(c, this.worldId)).slice(0, 1000) : [];
     const before = this.state.outbox!.length;
+    // (The truth was too big to go live: what this computer has of the table is it, for what those intents changed.)
+    if (data.more === true) corrections = this.truthFor(this.state.outbox!.filter((o) => o.q <= (data.q as number)));
     this.state.outbox = this.state.outbox!.filter((o) => o.q > (data.q as number));
     for (const q of [...this.sentAt.keys()]) if (q <= (data.q as number)) this.sentAt.delete(q);
     if (before !== this.state.outbox.length) this.keep();
     if (corrections.length) this.deps.show(renamed(corrections, this.deps.account.userId, this.deps.local));
+  }
+
+  /** What the intents changed, as this computer has the table (online ids). */
+  private truthFor(list: Outgoing[]): TableChange[] {
+    const keys = new Map<string, { collection: string; id: string }>();
+    for (const o of list) if (o.m.type === 'changes') for (const c of o.m.changes) keys.set(`${c.collection}/${c.id}`, c);
+    return [...keys.values()].map((c) => this.effective(c.collection, c.id));
+  }
+
+  /** A file this computer couldn't fetch from its catalog address: the GM's computer is asked to upload it (phase 6). */
+  private async want(name: string) {
+    const own = this.ownKeys();
+    if (!own || !this.channel) return;
+    const frame = await sealLiveFrame(this.deps.account, own, 1, this.space, 'want', this.deps.account.userId, this.session, ++this.count, { name, at: this.now() });
+    await this.channel?.send('want', frame).catch(() => {});
   }
 
   /** Asks the GM's computer for what went live to an audience that didn't come (numbers `from` to `to`). */
@@ -589,15 +658,70 @@ export class TableGuest {
       const last = this.sentAt.get(o.q);
       if (!again && last !== undefined && now - last < RESEND_AFTER) continue;
       const me = this.deps.account.userId;
-      const frame = await sealLiveFrame(this.deps.account, own, 1, this.space, 'intent', me, this.session, ++this.count, { m: o.m, q: o.q, st: this.state.stream, low, at: this.now() });
-      if (frame.d.length > FRAME_MOST) {
-        this.drop([o], 'That was too big to send to the table: it’s as it was.');
-        continue;
+      // The player's own pictures it shows, at the table for the GM's computer (once each).
+      if (o.files === undefined) {
+        o.files = await this.uploadFiles(o.m).catch(() => undefined);
+        if (o.files) this.keep();
       }
+      const body: Record<string, unknown> = { m: o.m, q: o.q, st: this.state.stream, low, at: this.now(), ...(o.files && Object.keys(o.files).length ? { files: o.files } : {}) };
+      // Too big to go live even in pieces: a sealed file at the table, and the intent says where (and its key).
+      if (!fitsLive(body)) {
+        o.big ??= (await this.uploadIntent(o.m).catch(() => null)) ?? undefined;
+        if (!o.big) {
+          this.drop([o], 'That was too big to send to the table: it’s as it was.');
+          continue;
+        }
+        this.keep();
+        delete body.m;
+        body.big = o.big;
+      }
+      const frame = await sealLiveFrame(this.deps.account, own, 1, this.space, 'intent', me, this.session, ++this.count, body);
       if (!this.channel) return;
       await this.channel.send('intent', frame).catch(() => {});
       this.sentAt.set(o.q, now);
     }
+  }
+
+  /** A file of this player's put at the table (its own folder there), sealed with a key worked out from their account key: where, and its key. */
+  private async upload(bytes: Uint8Array): Promise<Upload | null> {
+    const me = this.deps.account.userId;
+    const h = sha(bytes);
+    const o = await fileName(this.deps.account, this.space, me, h);
+    const key = await fileKey(this.deps.account, this.space, me, h);
+    const answer = await this.deps.server.putFile(this.space, { audience: me, name: o }, await sealFile(key, bytes, this.space, o));
+    return answer === 'full' ? null : { o, k: toBase64(key), h, n: bytes.length };
+  }
+
+  /**
+   * The player's own pictures an intent's sheets and tokens show (a brought character's portrait, their token's picture:
+   * phase 6), which this computer has beside its vault: put at the table for the GM's computer, once each.
+   */
+  private async uploadFiles(m: TableIntent): Promise<Record<string, Upload>> {
+    const out: Record<string, Upload> = {};
+    const media = this.deps.ownMedia;
+    if (!media || m.type !== 'changes') return out;
+    const shown = mediaIn(m.changes.filter((c) => c.collection === 'pcs' || c.collection === 'tokens').map((c) => c.record));
+    const uploads = (this.state.uploads ??= {});
+    for (const name of shown) {
+      if (mediaKind(name) !== 'maps') continue;
+      if (uploads[name]) {
+        out[name] = uploads[name];
+        continue;
+      }
+      const bytes = await media.read('maps', name).catch(() => null);
+      if (!bytes || !bytesFit(name, bytes)) continue;
+      const up = await this.upload(bytes);
+      if (!up) continue;
+      uploads[name] = up;
+      out[name] = up;
+    }
+    return out;
+  }
+
+  /** An intent too big to go live (phase 6), as a sealed file at the table. */
+  private async uploadIntent(m: TableIntent): Promise<Upload | null> {
+    const bytes = new TextEncoder().encode(JSON.stringify(m));
+    return bytes.length > BIG_MOST ? null : this.upload(bytes);
   }
 
   /** Intents that won't be sent: out of the outbox, a note in Play's window, and what they'd have changed shown as this computer has it. */
@@ -629,16 +753,15 @@ export class TableGuest {
 
   /** Who's at the table, as this computer hears it: the GM and the players (the GM's roster), whether each is here and watching. */
   people(): TablePerson[] {
-    const now = this.now();
     const me = this.deps.account.userId;
     const members = this.state.roster?.members ?? [{ user: this.gm.user, name: this.gm.name, role: 'gm' as const, key: '', sign: '' }];
     return members.map((m): TablePerson => {
       const you = m.user === me;
       const gm = m.role === 'gm';
-      const seen = this.presence.get(m.user);
-      const here = you ? this.connected : gm ? this.gmHere() : Boolean(seen && seen.at && now - seen.at < AWAY_AFTER);
-      const watching = you ? (this.deps.watching?.() ?? false) : gm ? here && this.gmWatching : here && Boolean(seen?.watching);
-      return { user: renamed(m.user, me, this.deps.local), name: gm ? this.gm.name : m.name, role: m.role, here, watching, you };
+      const seen = this.personNow(m.user);
+      const here = you ? this.connected : gm ? this.gmHere() : seen.here;
+      const watching = you ? (this.deps.watching?.() ?? false) : gm ? here && this.gmWatching : seen.watching;
+      return { user: renamed(m.user, me, this.deps.local), name: gm ? this.gm.name : m.name, role: m.role, here, watching, you, ...(!you && !gm ? { computers: seen.computers } : {}) };
     });
   }
 

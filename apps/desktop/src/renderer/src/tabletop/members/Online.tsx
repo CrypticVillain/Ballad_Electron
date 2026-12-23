@@ -92,6 +92,14 @@ export function OnlineField({ worldId }: { worldId: string }) {
         </>
       ) : (
         <>
+          {state.standby && (
+            <div aria-label="Another Computer Runs This Table" className="flex flex-col gap-2 rounded-lg bg-muted/50 px-3 py-2 text-[12.5px] text-muted-foreground">
+              <span>Another computer of yours is running this table: here you see it, and change nothing. Opening Play here takes it over too.</span>
+              <Button type="button" size="sm" variant="outline" className="self-start" disabled={busy} onClick={() => void run(() => window.api.table.online.takeOver(worldId))}>
+                Take Over
+              </Button>
+            </div>
+          )}
           {inNow.length > 0 && (
             <ul aria-label="At the table online" className="flex flex-col gap-1">
               {inNow.map((p) => (

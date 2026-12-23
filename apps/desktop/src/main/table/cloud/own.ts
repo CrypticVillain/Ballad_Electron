@@ -30,11 +30,16 @@
  *          says) before it's kept
  *
  * It works offline: what changed waits (the fingerprints say so) and goes when the cloud can be reached.
+ *
+ * Phase 6: a GM's campaign online goes the same way between the GM's own computers (`campaigns`: the world and every
+ * record of it, its pictures and tracks as their own files), so whichever of them takes the table over has it as the
+ * other left it. Ids in it are the GM's Monospace id in the account, each computer's own local account here.
  */
 import { randomUUID } from 'node:crypto';
 import type { TableChange } from '../../../shared/ipc';
 import { openRecord, recordId, sealRecord, type Account, type SpaceKeys } from '../../../shared/cloud/seal';
 import { bytesFit, mediaIn, mediaKind, type MediaKind } from '../../../shared/table/media';
+import { renamed } from '../referee';
 import type { VaultFile } from '../transport';
 import { sha } from './files';
 import type { Card } from './sealing';
@@ -87,11 +92,32 @@ export function canon(v: unknown): string {
 }
 
 /** What this computer keeps of the sync: where the last pull ended, what the account has of each record (its id there, its version, its fingerprint: null, deleted), and the files sent (by name here: their name there and hash). */
-export type OwnState = { cursor: unknown; known: Record<string, { rid: string; version: number; print: string | null }>; files: Record<string, { n: string; h: string }> };
+export type OwnState = { cursor: unknown; known: Record<string, { rid: string; version: number; print: string | null; w?: boolean }>; files: Record<string, { n: string; h: string }> };
 export const freshOwn = (): OwnState => ({ cursor: null, known: {}, files: {} });
 
-/** What one record of the account says, opened: its collection and id, the record (null: deleted forever, at `at`), and its files (by name: their name in the account, and hash). */
-type Envelope = { c: string; id: string; r: Rec | null; at: string; f: Record<string, { n: string; h: string }> };
+/** What one record of the account says, opened: its collection and id, the record (null: deleted forever, at `at`), and its files (by name: their name in the account, and hash); `w`: one of a campaign online the account runs (phase 6). */
+type Envelope = { c: string; id: string; r: Rec | null; at: string; f: Record<string, { n: string; h: string }>; w?: boolean };
+
+/** A collection's name, as a campaign's records may be in (phase 6: whatever the vault keeps them in). */
+const COLLECTION = /^[a-z][A-Za-z]{1,39}$/;
+
+/**
+ * A campaign this account runs online, record by record (phase 6: between the GM's computers): its world, and every
+ * record that says it's of it (by `worldId`).
+ */
+export function campaignRecords(vault: VaultFile | null, worldIds: string[]): Map<string, TableChange> {
+  const out = new Map<string, TableChange>();
+  if (!vault || !worldIds.length) return out;
+  const worlds = new Set(worldIds);
+  for (const [collection, records] of Object.entries(vault)) {
+    if (!COLLECTION.test(collection) || !records || typeof records !== 'object') continue;
+    for (const r of Object.values(records as Record<string, Rec>)) {
+      if (!r || typeof r !== 'object' || typeof r.id !== 'string') continue;
+      if (collection === 'worlds' ? worlds.has(r.id) : typeof r.worldId === 'string' && worlds.has(r.worldId)) out.set(`${collection}/${r.id}`, { collection, id: r.id, record: r });
+    }
+  }
+  return out;
+}
 
 /** Where a player's own files are on this computer (their vault's folders). */
 export type OwnFiles = { read(kind: MediaKind, name: string): Promise<Uint8Array | null>; has(kind: MediaKind, name: string): Promise<boolean>; write(kind: MediaKind, name: string, bytes: Uint8Array): Promise<void> };
@@ -109,6 +135,8 @@ export type OwnDeps = {
   files?: OwnFiles;
   /** The tables online this account has joined here; one another of its computers joined (sat at here too); one it left. */
   tables?(): JoinedTable[];
+  /** The campaigns online this account runs (phase 6): synced between its computers too. */
+  campaigns?(): string[];
   joinTable?(t: JoinedTable): void;
   leaveTable?(space: string): void;
   keep(state: OwnState): void;
@@ -193,12 +221,16 @@ export class OwnSync {
     if (this.timer) clearTimeout(this.timer);
   }
 
-  /** This computer's records, and the tables it's joined, by key. */
+  /** This computer's records, the tables it's joined, and the campaigns online it runs, by key. */
   private here(vault: VaultFile | null): Map<string, TableChange> {
     const out = owned(vault);
     for (const t of this.deps.tables?.() ?? []) out.set(`${TABLES}/${t.id}`, { collection: TABLES, id: t.id, record: t });
+    for (const [k, c] of campaignRecords(vault, this.deps.campaigns?.() ?? [])) if (!out.has(k)) out.set(k, c);
+    this.campaign = new Set([...campaignRecords(vault, this.deps.campaigns?.() ?? []).keys()].filter((k) => !owned(vault).has(k)));
     return out;
   }
+  /** Which records here are a campaign's (phase 6), as here() last saw. */
+  private campaign = new Set<string>();
 
   private async once(): Promise<void> {
     const vault = await this.deps.vault();
@@ -224,7 +256,7 @@ export class OwnSync {
         const key = `${env.c}/${env.id}`;
         const known = this.state.known[key];
         if (known && known.version >= row.version) continue;
-        const incoming = env.r ? this.inward(env.c, env.r) : null;
+        const incoming = env.r ? this.inward(env.c, env.r, env.w === true) : null;
         const now = here.get(key)?.record as Rec | undefined;
         const nowPrint = now ? canon(now) : null;
         const changedHere = known ? nowPrint !== known.print : now !== undefined;
@@ -246,10 +278,10 @@ export class OwnSync {
             else if (now) this.deps.leaveTable?.(env.id);
           } else if (incoming || now) put({ collection: env.c, id: env.id, record: incoming });
           if (incoming) wanted.push(env);
-          this.state.known[key] = { rid: row.id, version: row.version, print: incoming ? canon(incoming) : null };
+          this.state.known[key] = { rid: row.id, version: row.version, print: incoming ? canon(incoming) : null, ...(env.w ? { w: true } : {}) };
         } else {
           // Ours wins: sent over the version that's there now.
-          this.state.known[key] = { rid: row.id, version: row.version, print: incoming ? canon(incoming) : null };
+          this.state.known[key] = { rid: row.id, version: row.version, print: incoming ? canon(incoming) : null, ...(env.w ? { w: true } : {}) };
         }
         here.set(key, { collection: env.c, id: env.id, record: theirs ? incoming : now ?? null });
       }
@@ -265,12 +297,14 @@ export class OwnSync {
     await this.push(work);
   }
 
-  /** A record as this computer has it: a character played by this account is this local account's (online, the Monospace account's). */
-  private inward(c: string, r: Rec): Rec {
+  /** A record as this computer has it: a character played by this account is this local account's (online, the Monospace account's); a campaign's, every id of the account's this local account's. */
+  private inward(c: string, r: Rec, campaign = false): Rec {
+    if (campaign) return renamed(r, this.me, this.deps.local);
     if (c !== 'pcs') return r;
     return { ...r, mine: true, ...(r.ownerAccountId === this.me ? { ownerAccountId: this.deps.local } : {}) };
   }
-  private outward(c: string, r: Rec): Rec {
+  private outward(c: string, r: Rec, campaign = false): Rec {
+    if (campaign) return renamed(r, this.deps.local, this.me);
     if (c !== 'pcs' || r.ownerAccountId !== this.deps.local) return r;
     return { ...r, ownerAccountId: this.me };
   }
@@ -293,13 +327,13 @@ export class OwnSync {
     if (!plain) return null;
     try {
       const e = JSON.parse(new TextDecoder().decode(plain)) as Partial<Envelope>;
-      const okC = e.c === TABLES || (OWN_COLLECTIONS as readonly string[]).includes(String(e.c));
+      const okC = e.c === TABLES || (OWN_COLLECTIONS as readonly string[]).includes(String(e.c)) || (e.w === true && COLLECTION.test(String(e.c)));
       if (!okC || typeof e.id !== 'string' || !e.id || e.id.length > 100 || typeof e.at !== 'string') return null;
       if (e.r !== null && (!e.r || typeof e.r !== 'object' || Array.isArray(e.r) || e.r.id !== e.id)) return null;
       // (Its id is where it says it is: a record can't be put in another's place.)
       if ((await this.rid(`${e.c}/${e.id}`)) !== rid) return null;
       const f = e.f && typeof e.f === 'object' ? Object.fromEntries(Object.entries(e.f).filter(([k, v]) => mediaKind(k) && v && typeof v.n === 'string' && /^[0-9a-f]{32}$/.test(v.n) && typeof v.h === 'string' && /^[\w-]{43}$/.test(v.h))) : {};
-      return { c: e.c!, id: e.id, r: e.r ?? null, at: e.at, f };
+      return { c: e.c!, id: e.id, r: e.r ?? null, at: e.at, f, ...(e.w === true ? { w: true } : {}) };
     } catch {
       return null;
     }
@@ -367,6 +401,8 @@ export class OwnSync {
     }
     for (const [key, known] of Object.entries(this.state.known)) {
       if (here.has(key) || known.print === null) continue;
+      // (A campaign's, while this computer doesn't run it: kept as the account has it, never deleted from here.)
+      if (known.w) continue;
       const [collection, ...rest] = key.split('/');
       const id = rest.join('/');
       // Still here, just not this player's own any more: it stops syncing (it's never deleted elsewhere for that).
@@ -387,7 +423,8 @@ export class OwnSync {
         if (sent) f[name] = sent;
       }
       const rid = this.state.known[o.key]?.rid ?? (await this.rid(o.key));
-      const env: Envelope = { c: o.change.collection, id: o.change.id, r: r && this.outward(o.change.collection, r), at: new Date(this.now()).toISOString(), f };
+      const w = this.campaign.has(o.key) || (r === null && this.state.known[o.key]?.w === true);
+      const env: Envelope = { c: o.change.collection, id: o.change.id, r: r && this.outward(o.change.collection, r, w), at: new Date(this.now()).toISOString(), f, ...(w ? { w: true } : {}) };
       const bytes = await sealRecord(new TextEncoder().encode(JSON.stringify(env)), this.keys(), this.place(rid));
       if (bytes.length > RECORD_MOST) continue;
       sealed.push({ id: rid, sealed: bytes, base: o.base, key: o.key, print: o.print });
@@ -395,7 +432,7 @@ export class OwnSync {
     for (let i = 0; i < sealed.length; i += PUSH_MOST) {
       const batch = sealed.slice(i, i + PUSH_MOST);
       const { written, refused } = await this.deps.server.pushOwn(batch.map(({ id, sealed: s, base }) => ({ id, sealed: s, base })));
-      for (const b of batch) if (written[b.id] !== undefined) this.state.known[b.key] = { rid: b.id, version: written[b.id]!, print: b.print };
+      for (const b of batch) if (written[b.id] !== undefined) this.state.known[b.key] = { rid: b.id, version: written[b.id]!, print: b.print, ...(this.campaign.has(b.key) ? { w: true } : {}) };
       // Another computer wrote first: pulled, settled, and sent again.
       if (refused.length) this.again = true;
       this.deps.keep(this.state);

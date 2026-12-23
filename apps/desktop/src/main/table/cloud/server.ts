@@ -34,6 +34,13 @@ export type FileRow = FileAt & { size: number };
 export type FileRoom = { used: number; most: number; gmUsed: number; gmMost: number };
 
 /**
+ * Which of the GM's computers runs a table now (phase 6: one referee at a time): its id (a computer's own, made on it),
+ * its term (one more each time a computer takes the table over: what the server checks each write against), and what
+ * the referee keeps for the next (sealed with the GM's account key: the intents taken, who's at the table).
+ */
+export type RefereeRow = { computer: string; term: number; state: Bytes | null };
+
+/**
  * One of your own records (phase 5: what syncs between your computers, your characters, their journals, their maps
  * and creatures, the tables you've joined): its id (a keyed hash), sealed with your account key, and its version.
  */
@@ -74,18 +81,30 @@ export interface TableServer {
   peekInvite(token: string): Promise<InvitePeek | null>;
   acceptInvite(token: string): Promise<{ space: string; invite: string; mine: Standing }>;
   sayHello(space: string, hello: Bytes): Promise<void>;
-  admit(space: string, user: string, epoch: number, sealed: Bytes): Promise<'ok' | 'key_changed'>;
+  /** `term`: the referee's (phase 6); another computer of the GM's took the table over since: 'referee_changed'. */
+  admit(space: string, user: string, epoch: number, sealed: Bytes, term?: number): Promise<'ok' | 'key_changed' | 'referee_changed'>;
   removeMember(space: string, user: string): Promise<boolean>;
-  rotateKey(space: string, from: number, keys: { user: string; sealed: Bytes }[]): Promise<'ok' | 'key_changed' | 'people_changed'>;
-  putRecords(space: string, epoch: number, records: RecordPut[]): Promise<{ written: Record<string, number>; refused: string[] } | { keyChanged: number }>;
+  rotateKey(space: string, from: number, keys: { user: string; sealed: Bytes }[], term?: number): Promise<'ok' | 'key_changed' | 'people_changed' | 'referee_changed'>;
+  /**
+   * What the GM's computer publishes, with (phase 6) the referee's term and what it keeps (`state`, sealed), written
+   * together: a computer that isn't the referee any more writes nothing (`refereeChanged`: the term now).
+   */
+  putRecords(space: string, epoch: number, records: RecordPut[], term?: number, state?: Bytes): Promise<{ written: Record<string, number>; refused: string[] } | { keyChanged: number } | { refereeChanged: number }>;
+  /** Which of the GM's computers runs the table (the GM's alone to ask), or null: none has yet. */
+  referee(space: string): Promise<RefereeRow | null>;
+  /** This computer of the GM's runs the table from now on (the other becomes read-only): its term. */
+  takeTable(space: string, computer: string): Promise<number>;
   pullRecords(space: string, cursor: unknown): Promise<{ records: RecordRow[]; cursor: unknown }>;
   /**
    * A sealed file, written once (its name says what's in it: 'exists', it's there already). 'full': the table, or its
-   * GM's tables together, have no room for it (0038's limits, held by Storage's rules). The GM's alone.
+   * GM's tables together, have no room for it (0038's limits, held by Storage's rules). The GM's, and (phase 6) a
+   * player's in their own folder at the table (`at.audience` their own id), for the GM's computer: a brought
+   * character's portrait, an intent too big to go live; within the table's room, and a player's.
    */
   putFile(space: string, at: FileAt, sealed: Bytes): Promise<'ok' | 'exists' | 'full'>;
   /** A sealed file, for whoever may read it (the table's: everyone let in; a player's: theirs and the GM's). Null: it isn't there. */
   getFile(space: string, at: FileAt): Promise<Bytes | null>;
+  /** The GM's, any of the table's; a player's, those in their own folder. */
   deleteFiles(space: string, files: FileAt[]): Promise<void>;
   /** Every file at a table, and its size (the GM's). */
   files(space: string): Promise<FileRow[]>;

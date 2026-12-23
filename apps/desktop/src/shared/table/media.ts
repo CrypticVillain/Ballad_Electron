@@ -20,6 +20,12 @@ export const AUDIO_FILE = new RegExp(`^[a-f0-9-]{36}\\.(${AUDIO_EXTENSIONS.join(
 /** A file of the Library's that comes with Ballad (public/library/maps and music). */
 export const LIBRARY_FILE = /^(maps\/[a-z0-9-]+\.(png|jpg)|music\/[a-z0-9-]+\.mp3)$/;
 
+/**
+ * A map's catalog address (phase 6): Dyson Logos's map images, which every copy of Ballad can fetch (the Library's
+ * download, main/media.ts), so a map from there is named by it at a table, not uploaded.
+ */
+export const CATALOG_URL = /^https:\/\/dysonlogos\.blog\/wp-content\/uploads\/\d{4}\/\d{2}\/[A-Za-z0-9._-]+\.(png|jpe?g)$/i;
+
 export type MediaKind = 'maps' | 'music';
 export const mediaKind = (name: string): MediaKind | null => (IMAGE_FILE.test(name) ? 'maps' : AUDIO_FILE.test(name) ? 'music' : null);
 
@@ -34,6 +40,13 @@ export const TABLE_FILES_MOST = 2 * 1024 ** 3;
 export const GM_FILES_MOST = 10 * 1024 ** 3;
 /** All of one person's own files together (phase 5: their characters' portraits, maps and creatures, synced between their computers): 0038 max_own_file_bytes. */
 export const OWN_FILES_MOST = 1024 ** 3;
+/**
+ * What one player's computer may put at a table (phase 6: a brought character's portrait, their token's picture, an
+ * intent too big to go live), all of it together: 0038 max_player_file_bytes. It counts toward the table's room too.
+ */
+export const PLAYER_FILES_MOST = 256 * 1024 ** 2;
+/** A table's file a player's computer keeps that no view has referred to for this long is deleted (it comes again if it's shown again). */
+export const KEPT_UNUSED_FOR = 30 * 24 * 3_600_000;
 /** A file no view refers to any more is deleted after this long (a scene shown again next week isn't sent again). */
 export const UNUSED_FOR = 7 * 24 * 3_600_000;
 
@@ -62,9 +75,10 @@ export function mediaIn(records: Iterable<unknown>): Set<string> {
  * What a player is told of one file (the collection 'media', id: the file's name): what it is (its kind, size, type,
  * and a hash of its bytes, to check what comes), and where it is: the Library's own file (`lib`), or a sealed object
  * at the table (`o`, its key `k`), or nowhere (`missing`: 'room', the table had no room for it; 'gone', the GM's
- * computer hasn't the file).
+ * computer hasn't the file). Phase 6: or its catalog address (`url`: a Dyson Logos map, which a player's Ballad fetches
+ * from there as the GM's did), with the sealed object too once a player's computer couldn't (it asked: `want`).
  */
-export type Manifest = { id: string; kind: MediaKind; n: number; h: string; t: string; lib?: string; o?: string; k?: string; missing?: 'room' | 'gone' };
+export type Manifest = { id: string; kind: MediaKind; n: number; h: string; t: string; lib?: string; o?: string; k?: string; url?: string; missing?: 'room' | 'gone' };
 
 /** Whether a manifest from the GM's computer is shaped as one (for the file `id`). */
 export function manifestHolds(r: unknown, id: string): r is Manifest {
@@ -73,6 +87,8 @@ export function manifestHolds(r: unknown, id: string): r is Manifest {
   if (!Number.isSafeInteger(m.n) || m.n! < 0 || m.n! > FILE_MOST || typeof m.h !== 'string' || !/^[\w-]{43}$/.test(m.h) || typeof m.t !== 'string' || m.t.length > 20) return false;
   if (m.missing !== undefined) return (m.missing === 'room' || m.missing === 'gone') && m.lib === undefined && m.o === undefined;
   if (m.lib !== undefined) return typeof m.lib === 'string' && LIBRARY_FILE.test(m.lib) && m.lib.startsWith(`${m.kind}/`) && m.o === undefined;
+  if (m.url !== undefined && (typeof m.url !== 'string' || m.kind !== 'maps' || !CATALOG_URL.test(m.url))) return false;
+  if (m.url !== undefined && m.o === undefined && m.k === undefined) return true;
   return typeof m.o === 'string' && /^[0-9a-f]{32}$/.test(m.o) && typeof m.k === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(m.k);
 }
 

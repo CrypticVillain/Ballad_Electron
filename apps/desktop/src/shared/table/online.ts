@@ -26,13 +26,13 @@ export type OnlinePerson = { user: string; name: string; state: 'waiting' | 'in'
  * Who's at a table online (phase 3: presence), as each computer hears it: the GM and the players let in; whether
  * each one's Ballad is at the table now (`here`), and their Play window open on it (`watching`). `you`: this computer's.
  */
-export type TablePerson = { user: string; name: string; role: 'gm' | 'player'; here: boolean; watching: boolean; you: boolean };
+export type TablePerson = { user: string; name: string; role: 'gm' | 'player'; here: boolean; watching: boolean; you: boolean; /** On how many of their computers they're here (phase 6: one person, counted by computer). */ computers?: number };
 
 /**
  * A campaign of yours, online: whether it can be (`available`; not: `why`, in words), whether it is, and who's at it;
  * its room for maps and music (phase 4: used and the limits, the biggest files, what didn't fit).
  */
-export type OnlineCampaign = { available: boolean; why: string | null; online: boolean; people: OnlinePerson[]; invites: number; room?: TableRoom | null };
+export type OnlineCampaign = { available: boolean; why: string | null; online: boolean; people: OnlinePerson[]; invites: number; room?: TableRoom | null; /** Another of the GM's computers runs the table now (phase 6): this one only shows it, with Take Over. */ standby?: boolean };
 
 /** What an invite link offers, before joining: whose campaign, and what you are at it already. */
 export type JoinOffer = { gm: string; campaign: string; mine: 'gm' | 'player' | 'waiting' | null };
@@ -61,7 +61,10 @@ export type JoinedCampaign = {
  * (`hosting`); whether the GM is there, whether this computer reaches the table, who's at it, how many of your moves
  * wait for the GM's computer, and the server's time minus this computer's (`clock`, ms: the music starts by it).
  */
-export type OnlineHere = { online: boolean; hosting?: boolean; gmHere: boolean; state: JoinedCampaign['state'] | null; connected?: boolean; people?: TablePerson[]; waiting?: number; clock?: number };
+export type OnlineHere = { online: boolean; hosting?: boolean; /** The GM's own, but another of their computers runs the table (phase 6): read-only here, with Take Over. */ standby?: boolean; gmHere: boolean; state: JoinedCampaign['state'] | null; connected?: boolean; people?: TablePerson[]; waiting?: number; clock?: number };
+
+/** What the GM's Play window says when another of their computers runs the table (phase 6). */
+export const STANDBY_NOTE = 'Another computer of yours is running this table: here you see it, and change nothing.';
 
 export const GM_AWAY_NOTE = 'The GM isn’t here: you see the table as they left it, and what you do waits for them.';
 export const OFFLINE_NOTE = 'Reconnecting to the table… What you do meanwhile waits, and goes when it’s back.';

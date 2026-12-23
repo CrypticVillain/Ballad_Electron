@@ -24,7 +24,7 @@
  */
 import { createHash } from 'node:crypto';
 import { toBase64, fromBase64, type Account } from '../../../shared/cloud/seal';
-import { bytesFit, FILE_MOST, manifestHolds, mediaKind, sniff, UNUSED_FOR, type Manifest, type MediaKind, type TableRoom } from '../../../shared/table/media';
+import { bytesFit, CATALOG_URL, FILE_MOST, KEPT_UNUSED_FOR, manifestHolds, mediaKind, sniff, UNUSED_FOR, type Manifest, type MediaKind, type TableRoom } from '../../../shared/table/media';
 import { fileKey, fileName, openFile, sealFile } from './sealing';
 import { CloudError, type FileRoom, type TableServer } from './server';
 
@@ -44,6 +44,8 @@ export type HostFilesDeps = {
   read(kind: MediaKind, name: string): Promise<Uint8Array | null>;
   /** The Library's bundled files, by a hash of their bytes: 'maps/<file>' or 'music/<file>'. */
   library?(): Promise<Map<string, string>>;
+  /** A file's catalog address (phase 6: a Dyson Logos map, downloaded from there): named by it, not uploaded. */
+  catalog?(name: string): Promise<string | null>;
   state: HostFilesState;
   keep(): void;
   /** A manifest is ready that wasn't: publish again. */
@@ -67,6 +69,8 @@ export class HostFiles {
   private readonly objects = new Map<string, string>();
   private lastTidy = 0;
   private roomAt = 0;
+  /** Files a player's computer couldn't fetch from their catalog address (phase 6), by "<audience> <name>": uploaded after all. */
+  private readonly wanted = new Set<string>();
   private retry: ReturnType<typeof setTimeout> | null = null;
   closed = false;
 
@@ -98,14 +102,16 @@ export class HostFiles {
       out.set(audience, mine);
       for (const name of names) {
         let m = this.manifests.get(at(audience, name));
-        // Known from before (this session, or kept): ready at once if it's the Library's or at the table already.
+        // Known from before (this session, or kept): ready at once if it's the Library's, from a catalog, or at the table already.
         const known = this.deps.state.known[name];
         if (!m && known && there) {
           const lib = library?.get(known.h);
+          const url = await this.catalog(audience, name);
           if (lib) m = this.made(audience, name, { id: name, kind: mediaKind(name)!, n: known.n, h: known.h, t: known.t, lib });
           else {
             const o = await fileName(this.deps.account, this.space, audience, known.h);
-            if (there.has(`${audience}/${o}`)) m = this.made(audience, name, { id: name, kind: mediaKind(name)!, n: known.n, h: known.h, t: known.t, o, k: toBase64(await fileKey(this.deps.account, this.space, audience, known.h)) });
+            if (there.has(`${audience}/${o}`)) m = this.made(audience, name, { id: name, kind: mediaKind(name)!, n: known.n, h: known.h, t: known.t, o, k: toBase64(await fileKey(this.deps.account, this.space, audience, known.h)), ...(url ? { url } : {}) });
+            else if (url && !this.wanted.has(at(audience, name))) m = this.made(audience, name, { id: name, kind: mediaKind(name)!, n: known.n, h: known.h, t: known.t, url });
           }
         }
         if (m) mine.set(name, m);
@@ -114,6 +120,36 @@ export class HostFiles {
     }
     if (this.queue.size) this.work();
     return out;
+  }
+
+  /** A file's catalog address, if it has one every copy of Ballad can fetch from. */
+  private async catalog(_audience: string, name: string): Promise<string | null> {
+    const url = await this.deps.catalog?.(name).catch(() => null);
+    return url && CATALOG_URL.test(url) && mediaKind(name) === 'maps' ? url : null;
+  }
+
+  /**
+   * A player's computer couldn't fetch a file from its catalog address (phase 6): it's uploaded after all, for the
+   * audiences whose manifest gave only the address. Whether anything's to be done (then: publish a moment later).
+   */
+  want(name: string, audiences: string[]): boolean {
+    let any = false;
+    for (const audience of audiences) {
+      const key = at(audience, name);
+      const m = this.manifests.get(key);
+      if (!m?.url || m.o || this.wanted.has(key)) continue;
+      this.wanted.add(key);
+      this.manifests.delete(key);
+      this.queue.set(key, { audience, name });
+      any = true;
+    }
+    if (any) this.work();
+    return any;
+  }
+
+  /** A file at the table that's gone (a player's, taken: phase 6), out of what this computer knows is there. */
+  forget(audience: string, o: string) {
+    this.there?.delete(`${audience}/${o}`);
   }
 
   private made(audience: string, name: string, m: Manifest): Manifest {
@@ -167,6 +203,10 @@ export class HostFiles {
     const lib = (await this.deps.library?.().catch(() => null))?.get(known.h);
     const base = { id: name, kind, n: known.n, h: known.h, t: known.t };
     if (lib) return void this.made(audience, name, { ...base, lib });
+    // From a catalog every copy of Ballad can fetch from: named by its address, not uploaded (unless a player's computer couldn't).
+    const url = await this.catalog(audience, name);
+    const wanted = this.wanted.has(at(audience, name));
+    if (url && !wanted) return void this.made(audience, name, { ...base, url });
     const there = await this.load();
     const o = await fileName(this.deps.account, this.space, audience, known.h);
     const key = await fileKey(this.deps.account, this.space, audience, known.h);
@@ -186,7 +226,7 @@ export class HostFiles {
     }
     this.refused.delete(name);
     delete this.deps.state.unused[path];
-    this.made(audience, name, { ...base, o, k: toBase64(key) });
+    this.made(audience, name, { ...base, o, k: toBase64(key), ...(url ? { url } : {}) });
   }
 
   /**
@@ -285,6 +325,11 @@ export type FileStore = {
   clear(): Promise<void>;
   /** Whether this copy of Ballad has one of the Library's files. */
   library?(lib: string): Promise<boolean>;
+  /** The table's files kept here, and one deleted (phase 6: not shown for KEPT_UNUSED_FOR). */
+  list?(): Promise<{ kind: MediaKind; name: string }[]>;
+  remove?(kind: MediaKind, name: string): Promise<void>;
+  /** A file from its catalog address (phase 6: a Dyson Logos map, as the Library downloads it), or null: it couldn't be had. */
+  catalog?(url: string): Promise<Uint8Array | null>;
 };
 
 /** Where a file is for Play's window: in the table's folder, the Library's own, or nowhere (it couldn't be had: `why`). */
@@ -296,7 +341,18 @@ export type FileState = 'loading' | 'ready' | 'failed' | 'room' | 'gone';
 /** How long Play's window waits for a file it asked for that isn't here yet (its manifest still to come, or it's being fetched). */
 export const FILE_WAIT = 120_000;
 
-export type GuestFilesDeps = { server: TableServer; space: () => string; store: FileStore; told?(): void };
+export type GuestFilesDeps = {
+  server: TableServer;
+  space: () => string;
+  store: FileStore;
+  told?(): void;
+  /** A file this computer couldn't fetch from its catalog address: the GM's computer is asked to upload it (phase 6). */
+  want?(name: string): void;
+  /** When each kept file was last in a view (phase 6: kept with the rest of what this computer keeps), and that it changed. */
+  seen?: Record<string, number>;
+  keep?(): void;
+  now?(): number;
+};
 
 export class GuestFiles {
   private manifests = new Map<string, { audience: string; m: Manifest }>();
@@ -305,8 +361,13 @@ export class GuestFiles {
   private readonly queue: string[] = [];
   private running = 0;
   private closed = false;
+  /** Files whose catalog address didn't give them (this session): fetched from the table instead. */
+  private readonly noCatalog = new Set<string>();
+  private tidied = 0;
 
   constructor(private readonly deps: GuestFilesDeps) {}
+
+  private now = () => this.deps.now?.() ?? Date.now();
 
   /** The manifests this computer has now (each file's own audience's over the table's): what isn't here is fetched. */
   sync(manifests: Map<string, { audience: string; m: unknown }>) {
@@ -319,6 +380,46 @@ export class GuestFiles {
       void this.look(name);
     }
     for (const name of [...this.manifests.keys()]) if (!next.has(name)) this.manifests.delete(name);
+    // (When each was last in a view: one that isn't for a long while goes, tidy.)
+    const seen = this.deps.seen;
+    if (seen) {
+      const now = this.now();
+      let changed = false;
+      for (const name of next.keys()) {
+        if ((seen[name] ?? 0) < now - 3_600_000) {
+          seen[name] = now;
+          changed = true;
+        }
+      }
+      if (changed) this.deps.keep?.();
+    }
+  }
+
+  /**
+   * The table's files kept here that no view has referred to for KEPT_UNUSED_FOR (phase 6): deleted (one shown again
+   * comes again). At most once an hour, unless `now`.
+   */
+  async tidy(now = false): Promise<number> {
+    const store = this.deps.store;
+    const seen = this.deps.seen;
+    const t = this.now();
+    if (!store.list || !store.remove || !seen || (!now && t - this.tidied < 3_600_000)) return 0;
+    this.tidied = t;
+    let gone = 0;
+    for (const f of await store.list().catch(() => [])) {
+      if (this.manifests.has(f.name)) continue;
+      const since = seen[f.name];
+      if (since === undefined) seen[f.name] = t;
+      else if (t - since >= KEPT_UNUSED_FOR) {
+        await store.remove(f.kind, f.name).catch(() => {});
+        delete seen[f.name];
+        this.states.delete(f.name);
+        gone++;
+      }
+    }
+    for (const name of Object.keys(seen)) if (!this.manifests.has(name) && t - seen[name]! >= KEPT_UNUSED_FOR) delete seen[name];
+    this.deps.keep?.();
+    return gone;
   }
 
   private set(name: string, state: FileState) {
@@ -364,8 +465,23 @@ export class GuestFiles {
   /** One file fetched, opened and checked, and kept. Anything wrong with it: it isn't kept (failed: Play's window says so, with a retry). */
   private async fetch(name: string): Promise<void> {
     const x = this.manifests.get(name);
-    if (!x?.m.o || !x.m.k) return;
+    if (!x) return;
     const { audience, m } = x;
+    // From its catalog address first (phase 6: a Dyson Logos map), checked as anything from the table is.
+    if (m.url && this.deps.store.catalog && !this.noCatalog.has(name)) {
+      const bytes = await this.deps.store.catalog(m.url).catch(() => null);
+      if (bytes && bytes.length === m.n && sha(bytes) === m.h && bytesFit(name, bytes)) {
+        if (this.manifests.get(name) !== x) return;
+        await this.deps.store.write(m.kind, name, bytes).catch(() => {});
+        return this.set(name, 'ready');
+      }
+      this.noCatalog.add(name);
+    }
+    if (!m.o || !m.k) {
+      // (Offline, or the address failed: the GM's computer is asked to upload it, and its manifest comes again.)
+      if (m.url) this.deps.want?.(name);
+      return;
+    }
     try {
       const sealed = await this.deps.server.getFile(this.deps.space(), { audience, name: m.o! });
       const key = fromBase64(m.k!);

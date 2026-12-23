@@ -13,8 +13,8 @@
  * one is tested by the suite's supabase/tests/ballad_security.test.sql.
  */
 import { tokenHash, type Bytes } from '../../../shared/cloud/seal';
-import { GM_FILES_MOST, OWN_FILES_MOST, TABLE_FILES_MOST } from '../../../shared/table/media';
-import { CloudError, type ChannelEvent, type FileAt, type MemberRow, type OwnRow, type RecordRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
+import { GM_FILES_MOST, OWN_FILES_MOST, PLAYER_FILES_MOST, TABLE_FILES_MOST } from '../../../shared/table/media';
+import { CloudError, type ChannelEvent, type FileAt, type MemberRow, type OwnRow, type RecordRow, type RefereeRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
 
 type Member = { role: TableRole; admitted: boolean; hello: Bytes | null };
 type Space = { owner: string; epoch: number; members: Map<string, Member>; keys: Map<string, Bytes> };
@@ -30,6 +30,26 @@ const fileAt = (space: string, at: FileAt): FileAt => {
 };
 const json = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 
+/**
+ * A slow, lossy network (phase 6), for the tests of many players: each live message reaches each listener after
+ * `latency` ms and up to `jitter` more, is lost on the way with the chance `drop`, and with the chance `reorder` is held
+ * back long enough to come after the ones sent after it; each call takes `latency` (and up to `jitter`) each way, and
+ * fails as if the connection dropped with the chance `callDrop`. `random`: a seeded one, so a run can be had again.
+ */
+export type FakeNetwork = { latency: number; jitter: number; drop: number; reorder: number; callDrop?: number; random: () => number };
+
+/** A seeded random number (mulberry32): the same seed, the same run. */
+export function seeded(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 export class FakeTableCloud {
   readonly spaces = new Map<string, Space>();
   readonly invites = new Map<string, Invite>();
@@ -42,7 +62,7 @@ export class FakeTableCloud {
   /** Tables deleted with files still there (0038's ballad.deleted_spaces): space → its GM. The nightly function empties them (`nightly`). */
   readonly deletedSpaces = new Map<string, string>();
   /** 0038's room: the most a file may be (the bucket's limit), a table's files, and all of one GM's tables' together. */
-  limits = { file: 50 * 1024 * 1024, table: TABLE_FILES_MOST, gm: GM_FILES_MOST, own: OWN_FILES_MOST };
+  limits = { file: 50 * 1024 * 1024, table: TABLE_FILES_MOST, gm: GM_FILES_MOST, own: OWN_FILES_MOST, player: PLAYER_FILES_MOST };
   /** Who's on each table's channel. */
   readonly listening = new Map<string, Set<Listener>>();
   /** Every call, as `<user> <call>`. */
@@ -55,6 +75,12 @@ export class FakeTableCloud {
   readonly cut = new Set<string>();
   /** How far the server's clock is from this computer's (ms): its time() says so. */
   skew = 0;
+  /** The network between the computers and the cloud (phase 6): null, at once and never lost. */
+  net: FakeNetwork | null = null;
+  /** Which of each table's GM's computers runs it (phase 6): 0038's ballad.referees. */
+  readonly referees = new Map<string, RefereeRow>();
+  /** Live messages on their way (the network's delay): passed on when the tests wait for them (`delivered`). */
+  private inFlight = new Set<Promise<void>>();
   /** (For tests: a live message about to be passed on, which can be held back, or passed on later: false.) */
   passing: ((m: { space: string; from: string; event: string; payload: unknown }) => boolean) | null = null;
   private tx = 0;
@@ -66,13 +92,43 @@ export class FakeTableCloud {
 
   private tell(space: string, event: string, from: string | null = null, payload: Record<string, unknown> = {}) {
     if (this.down) return;
-    for (const l of [...(this.listening.get(space) ?? [])]) if (l.user !== from && !this.cut.has(l.user)) l.heard({ event, payload: json(payload) });
+    for (const l of [...(this.listening.get(space) ?? [])]) {
+      if (l.user === from || this.cut.has(l.user)) continue;
+      const net = this.net;
+      if (!net) {
+        l.heard({ event, payload: json(payload) });
+        continue;
+      }
+      // (A slow network: late, now and then lost, now and then after what was sent after it.)
+      if (net.random() < net.drop) continue;
+      const late = net.latency + net.random() * net.jitter + (net.random() < net.reorder ? net.latency + net.jitter * 2 + 5 : 0);
+      const copy = json(payload);
+      const going = new Promise<void>((done) =>
+        setTimeout(() => {
+          if (!this.down && !this.cut.has(l.user) && this.listening.get(space)?.has(l)) l.heard({ event, payload: copy });
+          done();
+        }, late),
+      );
+      this.inFlight.add(going);
+      void going.then(() => this.inFlight.delete(going));
+    }
+  }
+
+  /** (For tests: every live message on its way has arrived, or been lost.) */
+  async delivered(): Promise<void> {
+    for (let i = 0; i < 10 && this.inFlight.size; i++) await Promise.all([...this.inFlight]);
   }
 
   /** A table's files' bytes (0038 file_bytes). */
   fileBytes(space: string): number {
     let n = 0;
     for (const [k, b] of this.files) if (k.startsWith(`${space}/`)) n += b.length;
+    return n;
+  }
+  /** The bytes under one folder ("<space>/<audience>/"). */
+  folderBytes(prefix: string): number {
+    let n = 0;
+    for (const [k, b] of this.files) if (k.startsWith(prefix)) n += b.length;
     return n;
   }
   /** All of one GM's tables' files, the deleted ones' that are still there included (0038 owner_file_bytes). */
@@ -105,6 +161,11 @@ export class FakeTableCloud {
       const m = this.spaces.get(id)?.members.get(user);
       return !m ? null : m.admitted ? m.role : 'waiting';
     };
+    /** Whether a write from the computer with `term` may go (0038: none has taken the table yet, or it's this one's). */
+    const referees = (id: string, term: number | undefined) => {
+      const r = this.referees.get(id);
+      return !r || r.term === term;
+    };
     const findInvite = async (token: string) => {
       const hash = await tokenHash(token);
       return [...this.invites].find(([, i]) => i.hash === hash && (i.expires === null || i.expires > Date.now()) && (i.most === null || i.uses < i.most)) ?? null;
@@ -124,6 +185,7 @@ export class FakeTableCloud {
         if (this.fileBytes(id) > 0 || [...this.files.keys()].some((k) => k.startsWith(`${id}/`))) this.deletedSpaces.set(id, user);
         this.spaces.delete(id);
         this.records.delete(id);
+        this.referees.delete(id);
         for (const [k, i] of this.invites) if (i.space === id) this.invites.delete(k);
         return true;
       },
@@ -171,8 +233,9 @@ export class FakeTableCloud {
         m.hello = copy(hello);
         this.tell(id, 'people');
       },
-      admit: async (id, who, epoch, sealed) => {
+      admit: async (id, who, epoch, sealed, term) => {
         const s = gmOf(id);
+        if (!referees(id, term)) return 'referee_changed';
         if (s.epoch !== epoch) return 'key_changed';
         const m = s.members.get(who);
         if (!m || m.role !== 'player') throw new CloudError('gone', 'Nobody by that id is at this table');
@@ -192,8 +255,9 @@ export class FakeTableCloud {
         this.tell(id, 'people');
         return true;
       },
-      rotateKey: async (id, from, keys) => {
+      rotateKey: async (id, from, keys, term) => {
         const s = gmOf(id);
+        if (!referees(id, term)) return 'referee_changed';
         if (s.epoch !== from) return 'key_changed';
         const inNow = [...s.members].filter(([, m]) => m.admitted).map(([u]) => u).sort();
         if (inNow.join() !== keys.map((k) => k.user).sort().join()) return 'people_changed';
@@ -202,9 +266,12 @@ export class FakeTableCloud {
         this.tell(id, 'people');
         return 'ok';
       },
-      putRecords: async (id, epoch, list) => {
+      putRecords: async (id, epoch, list, term, state) => {
         const s = gmOf(id);
+        // (Only the computer that runs the table now writes: 0038 put_records checks its term.)
+        if (!referees(id, term)) return { refereeChanged: this.referees.get(id)!.term };
         if (s.epoch !== epoch) return { keyChanged: s.epoch };
+        if (state && state.length > 1024 * 1024) throw new CloudError('other', 'Not a referee’s state');
         if (list.length > 500) throw new CloudError('other', 'Not a batch of records');
         const rows = this.records.get(id) ?? new Map<string, Row>();
         this.records.set(id, rows);
@@ -224,8 +291,23 @@ export class FakeTableCloud {
           rows.set(key, { audience: r.audience, id: r.id, sealed: copy(r.sealed), version: now + 1, epoch, tx: this.tx });
           written[key] = now + 1;
         }
+        if (state) this.referees.get(id)!.state = copy(state);
         if (Object.keys(written).length) this.tell(id, 'records');
         return { written, refused };
+      },
+      referee: async (id) => {
+        gmOf(id);
+        const r = this.referees.get(id);
+        return r ? { computer: r.computer, term: r.term, state: r.state && copy(r.state) } : null;
+      },
+      takeTable: async (id, computer) => {
+        gmOf(id);
+        if (!/^[0-9a-f-]{36}$/.test(computer)) throw new CloudError('other', 'Not a computer’s id');
+        const was = this.referees.get(id);
+        const term = (was?.term ?? 0) + 1;
+        this.referees.set(id, { computer, term, state: was?.state ?? null });
+        this.tell(id, 'referee');
+        return term;
       },
       time: async () => Date.now() + this.skew,
       pushOwn: async (list) => {
@@ -271,7 +353,10 @@ export class FakeTableCloud {
       },
       ownFiles: async () => [...(this.ownFiles.get(user) ?? [])].map(([name, b]) => ({ name, size: b.length })),
       putFile: async (id, at, sealed) => {
-        const s = gmOf(id);
+        const s = this.spaces.get(id);
+        const role = roleIn(id);
+        // The GM's, for the table or a player let in; a player's own (phase 6), in their own folder.
+        if (!s || !role || (role === 'player' && at.audience !== user)) throw new CloudError('denied', 'Only the table’s GM can do this');
         fileAt(id, at);
         const audienceOk = at.audience === 'table' || (s.members.get(at.audience)?.role === 'player' && s.members.get(at.audience)!.admitted);
         if (!audienceOk) throw new CloudError('denied', 'Not an audience at this table');
@@ -279,6 +364,7 @@ export class FakeTableCloud {
         const key = `${id}/${at.audience}/${at.name}`;
         if (this.files.has(key)) return 'exists';
         if (this.fileBytes(id) + sealed.length > this.limits.table || this.ownerBytes(s.owner) + sealed.length > this.limits.gm) return 'full';
+        if (role === 'player' && this.folderBytes(`${id}/${user}/`) + sealed.length > this.limits.player) return 'full';
         this.files.set(key, copy(sealed));
         return 'ok';
       },
@@ -290,7 +376,8 @@ export class FakeTableCloud {
         return b ? copy(b) : null;
       },
       deleteFiles: async (id, list) => {
-        gmOf(id);
+        const role = roleIn(id);
+        if (!role || (role === 'player' && list.some((at) => at.audience !== user))) throw new CloudError('denied', 'Only the table’s GM can do this');
         for (const at of list) this.files.delete(`${id}/${fileAt(id, at).audience}/${at.name}`);
       },
       files: async (id) => {
@@ -341,8 +428,15 @@ export class FakeTableCloud {
         if (typeof value !== 'function' || name === 'channel') return value;
         return async (...args: unknown[]) => {
           if (this.down || this.cut.has(user)) throw new CloudError('offline', 'The cloud can’t be reached');
+          const net = this.net;
+          if (net) {
+            await new Promise((r) => setTimeout(r, net.latency + net.random() * net.jitter));
+            if (net.random() < (net.callDrop ?? 0)) throw new CloudError('offline', 'The connection dropped');
+          }
           this.calls.push(`${user} ${name}`);
-          return (value as (...a: unknown[]) => Promise<unknown>)(...args);
+          const answer = await (value as (...a: unknown[]) => Promise<unknown>)(...args);
+          if (net) await new Promise((r) => setTimeout(r, net.latency + net.random() * net.jitter));
+          return answer;
         };
       },
     });

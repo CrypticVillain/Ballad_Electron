@@ -103,19 +103,30 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
       return { space: uuid(o.space), invite: uuid(o.invite), mine: standing(o.mine) };
     },
     sayHello: async (space, hello) => void (await call('say_hello', { p_space: space, p_hello: toBytea(hello) })),
-    admit: async (space, user, epoch, sealed) => ((await call('admit', { p_space: space, p_user: user, p_epoch: epoch, p_sealed: toBytea(sealed) })) === 'ok' ? 'ok' : 'key_changed'),
+    admit: async (space, user, epoch, sealed, term) => {
+      const answer = await call('admit', { p_space: space, p_user: user, p_epoch: epoch, p_sealed: toBytea(sealed), p_term: term ?? null });
+      return answer === 'ok' ? 'ok' : answer === 'referee_changed' ? 'referee_changed' : 'key_changed';
+    },
     removeMember: async (space, user) => (await call('remove_member', { p_space: space, p_user: user })) === true,
-    rotateKey: async (space, from, keys) => {
-      const answer = await call('rotate_key', { p_space: space, p_from: from, p_keys: keys.map((k) => ({ user: k.user, sealed: toBase64(k.sealed) })) });
-      if (answer !== 'ok' && answer !== 'key_changed' && answer !== 'people_changed') throw wrong();
+    rotateKey: async (space, from, keys, term) => {
+      const answer = await call('rotate_key', { p_space: space, p_from: from, p_keys: keys.map((k) => ({ user: k.user, sealed: toBase64(k.sealed) })), p_term: term ?? null });
+      if (answer !== 'ok' && answer !== 'key_changed' && answer !== 'people_changed' && answer !== 'referee_changed') throw wrong();
       return answer;
     },
-    putRecords: async (space, epoch, list) => {
-      const o = obj(await call('put_records', { p_space: space, p_epoch: epoch, p_records: list.map((r) => ({ audience: r.audience, id: r.id, sealed: toBase64(r.sealed), base: r.base })) }));
+    putRecords: async (space, epoch, list, term, state) => {
+      const o = obj(await call('put_records', { p_space: space, p_epoch: epoch, p_records: list.map((r) => ({ audience: r.audience, id: r.id, sealed: toBase64(r.sealed), base: r.base })), p_term: term ?? null, p_state: state ? toBytea(state) : null }));
+      if (o.referee_changed !== undefined) return { refereeChanged: whole(o.referee_changed) };
       if (o.key_changed !== undefined) return { keyChanged: whole(o.key_changed) };
       const written = obj(o.written);
       return { written: Object.fromEntries(Object.entries(written).map(([k, v]) => [k, whole(v)])), refused: rows(o.refused).map((x) => String(x)) };
     },
+    referee: async (space) => {
+      const r = (await select('referees', 'computer, term, state', (q) => q.eq('space_id', space)))[0];
+      if (!r) return null;
+      if (typeof r.computer !== 'string' || !/^[0-9a-f-]{36}$/.test(r.computer)) throw wrong();
+      return { computer: r.computer, term: whole(r.term), state: r.state === null || r.state === undefined ? null : bytea(r.state) };
+    },
+    takeTable: async (space, computer) => whole(await call('take_table', { p_space: space, p_computer: computer })),
     pullRecords: async (space, cursor) => {
       const o = obj(await call('pull_records', { p_space: space, p_cursor: cursor ?? null, p_limit: 500 }));
       const records = rows(o.records).map((r): RecordRow => {

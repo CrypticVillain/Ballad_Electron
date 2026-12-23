@@ -39,7 +39,7 @@ import { TableSettingsDialog, TableSettingsRow } from '../table/TableSettings';
 import { GameLog, UndoRedo } from '../table/GameLog';
 import { setHistorySpeaker, startHistory } from '../table/history';
 import { setMuted, setVolume, useMuted, useTableMusic, useTableSounds, useVolume, type TableSound } from './music';
-import { GM_AWAY_NOTE, OFFLINE_NOTE, type OnlineHere } from '../../../../shared/table/online';
+import { GM_AWAY_NOTE, OFFLINE_NOTE, STANDBY_NOTE, type OnlineHere } from '../../../../shared/table/online';
 import { setTableClock } from './clock';
 import { toast } from 'sonner';
 import { arrange, bringBack, DOCK_WIDTH, PANEL_RAIL, rememberLayout, STAGE_MIN, useDock, useRowSize, type DockPanel } from './dock';
@@ -174,13 +174,22 @@ function useOnlineHere(owner: string, worldId: string): OnlineHere | null {
 
 /**
  * Online, over the table: who's at it (the GM and the players: here or away, and the eye when their Play window is
- * open on it), when the GM isn't there, when this computer is reconnecting, and how many of your moves wait for the
- * GM's computer.
+ * open on it; on how many computers, when it's more than one), when the GM isn't there, when this computer is
+ * reconnecting, and how many of your moves wait for the GM's computer. The GM's, when another of their computers
+ * runs the table (phase 6): this one changes nothing, and offers Take Over.
  */
 function OnlineBar({ owner, worldId }: { owner: string; worldId: string }) {
   const here = useOnlineHere(owner, worldId);
+  const [taking, setTaking] = useState(false);
   if (!here || (!here.online && !here.hosting)) return null;
   const people = here.people ?? [];
+  const takeOver = () => {
+    setTaking(true);
+    void window.api.table.online.takeOver(worldId).then((a) => {
+      setTaking(false);
+      if (!a.ok) toast(a.message);
+    });
+  };
   return (
     <div role="status" aria-label="Playing Online" className="flex shrink-0 items-center gap-3 border-b bg-muted/40 px-4 py-1.5 text-[12.5px] text-muted-foreground">
       <GlobeIcon className="size-3.5 shrink-0" />
@@ -193,9 +202,24 @@ function OnlineBar({ owner, worldId }: { owner: string; worldId: string }) {
               {p.role === 'gm' ? ' · GM' : ''}
             </span>
             {p.watching && <EyeIcon className="size-3" aria-label="Watching" />}
+            {(p.computers ?? 0) > 1 && (
+              <span aria-label="Computers" className="font-mono text-[10.5px]" title={`On ${p.computers} computers`}>
+                ×{p.computers}
+              </span>
+            )}
           </li>
         ))}
       </ul>
+      {here.hosting && here.standby && (
+        <>
+          <span aria-label="Another Computer Runs This Table" className="shrink-0 font-medium text-foreground">
+            {STANDBY_NOTE}
+          </span>
+          <Button size="sm" variant="outline" className="h-6 shrink-0 px-2 text-[12px]" disabled={taking} onClick={takeOver}>
+            Take Over
+          </Button>
+        </>
+      )}
       {here.online && here.connected === false && (
         <span aria-label="Reconnecting" className="shrink-0 font-medium text-foreground">
           {OFFLINE_NOTE}

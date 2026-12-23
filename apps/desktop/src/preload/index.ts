@@ -118,6 +118,7 @@ const api: BalladBridge = {
       state: (worldId) => ipcRenderer.invoke(IPC.tableOnline, 'state', worldId),
       start: (worldId) => ipcRenderer.invoke(IPC.tableOnline, 'start', worldId),
       stop: (worldId) => ipcRenderer.invoke(IPC.tableOnline, 'stop', worldId),
+      takeOver: (worldId) => ipcRenderer.invoke(IPC.tableOnline, 'takeOver', worldId),
       invite: (worldId) => ipcRenderer.invoke(IPC.tableOnline, 'invite', worldId),
       peek: (link) => ipcRenderer.invoke(IPC.tableOnline, 'peek', link),
       join: (link, bring) => ipcRenderer.invoke(IPC.tableOnline, 'join', link, bring ?? null),
