@@ -177,7 +177,8 @@ test('sealing: the server holds only sealed bytes, and a record the GM didn\'t s
     const rows = [...t.cloud.records.values()].flatMap((m) => [...m.values()]);
     assert.ok(rows.length > 5);
     const all = rows.map((r) => Buffer.from(r.sealed).toString('latin1')).join('') + JSON.stringify(t.cloud.wire);
-    for (const s of ['Welcome', 'The Chapel', 'Sunken Lantern', 'Sam', ...SECRETS]) assert.ok(!all.includes(s), `${s} isn't readable on the server`);
+    // The name as it would be written in a record, with its quotes: three letters alone turn up by chance in sealed bytes.
+    for (const s of ['Welcome', 'The Chapel', 'Sunken Lantern', '"Sam"', ...SECRETS]) assert.ok(!all.includes(s), `${s} isn't readable on the server`);
     // Opened with the table's key and checked against another's signing key: refused.
     const table = rows.find((r) => r.audience === 'table')!;
     const keys = await openKeys(t.playerAccount, t.host.space, await t.cloud.as(SAM_USER).keys(t.host.space), t.gmAccount.publicKey);
