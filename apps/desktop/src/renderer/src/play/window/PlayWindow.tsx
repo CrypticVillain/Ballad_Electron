@@ -193,8 +193,18 @@ function useCoGm(owner: string, worldId: string): boolean {
 function OnlineBar({ owner, worldId }: { owner: string; worldId: string }) {
   const here = useOnlineHere(owner, worldId);
   const [taking, setTaking] = useState(false);
+  // (A Co-GM taking a player off the table: asked twice, the second click does it.)
+  const [removing, setRemoving] = useState<string | null>(null);
   if (!here || (!here.online && !here.hosting)) return null;
   const people = here.people ?? [];
+  const remove = (user: string, name: string) => {
+    if (removing !== user) return setRemoving(user);
+    setRemoving(null);
+    void window.api.table.online.remove(owner, worldId, user).then((a) => {
+      if (!a.ok) toast(a.message);
+      else toast(`${name} Is Being Taken Off The Table`);
+    });
+  };
   const takeOver = () => {
     setTaking(true);
     void window.api.table.online.takeOver(worldId).then((a) => {
@@ -218,6 +228,11 @@ function OnlineBar({ owner, worldId }: { owner: string; worldId: string }) {
               <span aria-label="Computers" className="font-mono text-[10.5px]" title={`On ${p.computers} computers`}>
                 ×{p.computers}
               </span>
+            )}
+            {here.online && here.cogm && here.removes && p.role === 'player' && !p.you && !p.cogm && (
+              <Button size="sm" variant="ghost" className="h-5 px-1.5 text-[11px]" aria-label={removing === p.user ? `Confirm Removing ${p.name}` : `Remove ${p.name} From The Table`} onBlur={() => setRemoving(null)} onClick={() => remove(p.user, p.name)}>
+                {removing === p.user ? 'Confirm Remove' : 'Remove'}
+              </Button>
             )}
           </li>
         ))}

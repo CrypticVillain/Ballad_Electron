@@ -1,4 +1,4 @@
-import { ONLINE_DEFAULTS, REFEREE_DEFAULTS } from '../../../../shared/table/settings';
+import { COGM_DEFAULTS, ONLINE_DEFAULTS, REFEREE_DEFAULTS } from '../../../../shared/table/settings';
 import { tabletopDefaults } from '@/lib/sections';
 import type { World } from '@/lib/model';
 import { useVault } from '@/stores/vault';
@@ -70,6 +70,8 @@ export type TableRules = {
   wallsStopTokens: boolean;
   /** Online: another computer that may run the table (yours, or a Co-GM's) takes it over by itself when the one running it drops. */
   takeOverQuiet: boolean;
+  /** Online: a Co-GM whose computer runs the table may take a player off it (never another Co-GM, never you). */
+  cogmRemoves: boolean;
 };
 
 export const DEFAULT_TABLE_RULES: TableRules = {
@@ -91,6 +93,7 @@ export const DEFAULT_TABLE_RULES: TableRules = {
   // The ones the referee goes by (online, on the GM's computer: shared/table/settings.ts), from the same place.
   ...REFEREE_DEFAULTS,
   ...ONLINE_DEFAULTS,
+  ...COGM_DEFAULTS,
 };
 
 /** One kind of automation: its own toggle, under Apply Rules Automatically. */
@@ -190,6 +193,11 @@ export const TABLE_RULE_INFO: { group: string; rules: { key: keyof TableRules; l
         key: 'takeOverQuiet',
         label: 'Take Over When The Table’s Computer Drops',
         note: 'Your other computer (or a Co-GM’s), open on the campaign, runs the table by itself once the one running it has been silent for 20 seconds; yours takes it back from a Co-GM’s when you’re here again. Off: only Take Over, by hand.',
+      },
+      {
+        key: 'cogmRemoves',
+        label: 'Co-GMs Can Remove Players',
+        note: 'A Co-GM whose computer is running the table can take a player off it (never another Co-GM, never you). Off: only you remove players. Either way a Co-GM running the table lets in whoever comes with one of your invite links.',
       },
     ],
   },

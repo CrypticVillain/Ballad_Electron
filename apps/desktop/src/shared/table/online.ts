@@ -26,7 +26,7 @@ export type OnlinePerson = { user: string; name: string; state: 'waiting' | 'in'
  * Who's at a table online (phase 3: presence), as each computer hears it: the GM and the players let in; whether
  * each one's Ballad is at the table now (`here`), and their Play window open on it (`watching`). `you`: this computer's.
  */
-export type TablePerson = { user: string; name: string; role: 'gm' | 'player'; here: boolean; watching: boolean; you: boolean; /** On how many of their computers they're here (phase 6: one person, counted by computer). */ computers?: number };
+export type TablePerson = { user: string; name: string; role: 'gm' | 'player'; here: boolean; watching: boolean; you: boolean; /** A Co-GM (the GM's list says so). */ cogm?: boolean; /** On how many of their computers they're here (phase 6: one person, counted by computer). */ computers?: number };
 
 /**
  * A campaign of yours, online: whether it can be (`available`; not: `why`, in words), whether it is, and who's at it;
@@ -61,7 +61,7 @@ export type JoinedCampaign = {
  * (`hosting`); whether the GM is there, whether this computer reaches the table, who's at it, how many of your moves
  * wait for the GM's computer, and the server's time minus this computer's (`clock`, ms: the music starts by it).
  */
-export type OnlineHere = { online: boolean; hosting?: boolean; /** You're a Co-GM at this table (the GM named you), and whether this computer runs it now. */ cogm?: boolean; running?: boolean; /** The GM's own, but another of their computers runs the table (phase 6): read-only here, with Take Over. */ standby?: boolean; gmHere: boolean; state: JoinedCampaign['state'] | null; connected?: boolean; people?: TablePerson[]; waiting?: number; clock?: number };
+export type OnlineHere = { online: boolean; hosting?: boolean; /** You're a Co-GM at this table (the GM named you), and whether this computer runs it now. */ cogm?: boolean; running?: boolean; /** A Co-GM's: the GM's Table Settings let Co-GMs take a player off the table. */ removes?: boolean; /** The GM's own, but another of their computers runs the table (phase 6): read-only here, with Take Over. */ standby?: boolean; gmHere: boolean; state: JoinedCampaign['state'] | null; connected?: boolean; people?: TablePerson[]; waiting?: number; clock?: number };
 
 /** What the GM's Play window says when another of their computers runs the table (phase 6). */
 export const STANDBY_NOTE = 'Another computer of yours is running this table: here you see it, and change nothing.';
@@ -69,7 +69,7 @@ export const STANDBY_NOTE = 'Another computer of yours is running this table: he
 /** What naming a Co-GM means, said once in the Players card when the GM names one. */
 export const COGM_NOTE = 'A Co-GM sees everything you see: hidden tokens, every scene, your notes, every whisper. When no computer of yours runs the table, theirs can.';
 /** A Co-GM's Play window while their computer waits (the GM's, or another Co-GM's, runs the table). */
-export const COGM_STANDBY_NOTE = 'You’re a Co-GM: you see the table as the GM does.';
+export const COGM_STANDBY_NOTE = 'You’re a Co-GM: you see the table as the GM does, and run it with the GM’s tools.';
 /** A Co-GM's Play window while their computer runs the table. */
 export const COGM_RUNNING_NOTE = 'Your computer is running this table for the GM.';
 
@@ -77,3 +77,5 @@ export const GM_AWAY_NOTE = 'Nobody is running the table: you can still chat and
 export const OFFLINE_NOTE = 'Reconnecting to the table… What you do meanwhile waits, and goes when it’s back.';
 /** An intent too old to mean what it meant when it was made (never sent): said in Play's window. */
 export const STALE_NOTE = 'Something you did while the table couldn’t be reached was too long ago to send: the table shows it as it is.';
+/** A change the GM or a Co-GM made that the computer running the table didn't take as they made it: said once, in their Play window. */
+export const REFUSED_NOTE = 'The table didn’t take a change you made: it shows it as it is.';

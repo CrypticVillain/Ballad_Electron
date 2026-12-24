@@ -142,6 +142,9 @@ export function showOnline(gm: string, worldId: string, changes: TableChange[]) 
   side.mirror(gm, changes);
 }
 
+/** A campaign online changed, for a Co-GM (their window shows the GM's view, from their own copy of the table's records): only the player's own character, mirrored into their vault. */
+export const mirrorOnline = (gm: string, changes: TableChange[]) => side.mirror(gm, changes);
+
 /** A player's changes the GM's computer took (the open account's own campaign online): on to Play's window, if it shows it. */
 export function showMine(worldId: string, changes: TableChange[]) {
   if (playOwner === activeAccountId() && playWorld === worldId && playWindow && !playWindow.isDestroyed()) playWindow.webContents.send(IPC.tableChanges, changes);

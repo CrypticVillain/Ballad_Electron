@@ -91,9 +91,15 @@ export interface TableServer {
   peekInvite(token: string): Promise<InvitePeek | null>;
   acceptInvite(token: string): Promise<{ space: string; invite: string; mine: Standing }>;
   sayHello(space: string, hello: Bytes): Promise<void>;
-  /** `term`: the referee's (phase 6); another computer of the GM's took the table over since: 'referee_changed'. */
+  /**
+   * `term`: the referee's (phase 6); another computer took the table over since: 'referee_changed'. The GM's, or (0040) a
+   * Co-GM's whose computer runs the table (theirs is the term).
+   */
   admit(space: string, user: string, epoch: number, sealed: Bytes, term?: number): Promise<'ok' | 'key_changed' | 'referee_changed'>;
+  /** The GM takes a player out, or a player leaves; (0040) a Co-GM whose computer runs the table takes out a player who isn't a Co-GM, if the GM allowed it (`setCoGmRemoves`). */
   removeMember(space: string, user: string): Promise<boolean>;
+  /** The GM says whether Co-GMs may take a player off the table (0040 set_cogm_removes; Table Settings' Co-GMs Can Remove Players). */
+  setCoGmRemoves(space: string, on: boolean): Promise<void>;
   rotateKey(space: string, from: number, keys: { user: string; sealed: Bytes }[], term?: number): Promise<'ok' | 'key_changed' | 'people_changed' | 'referee_changed'>;
   /**
    * What the GM's computer publishes, with (phase 6) the referee's term and what it keeps (`state`, sealed), written
@@ -109,7 +115,8 @@ export interface TableServer {
   pullRecords(space: string, cursor: unknown): Promise<{ records: RecordRow[]; cursor: unknown }>;
   /**
    * A sealed file, written once (its name says what's in it: 'exists', it's there already). 'full': the table, or its
-   * GM's tables together, have no room for it (0038's limits, held by Storage's rules). The GM's, and (phase 6) a
+   * GM's tables together, have no room for it (0038's limits, held by Storage's rules). The GM's, a Co-GM's (0040: within
+   * the same room, the GM's), and (phase 6) a
    * player's in their own folder at the table (`at.audience` their own id), for the GM's computer: a brought
    * character's portrait, an intent too big to go live; within the table's room, and a player's.
    */
@@ -118,9 +125,9 @@ export interface TableServer {
   getFile(space: string, at: FileAt): Promise<Bytes | null>;
   /** The GM's, any of the table's; a player's, those in their own folder. */
   deleteFiles(space: string, files: FileAt[]): Promise<void>;
-  /** Every file at a table, and its size (the GM's). */
+  /** Every file at a table, and its size (the GM's, and a Co-GM's to ask). */
   files(space: string): Promise<FileRow[]>;
-  /** The table's room (the GM's). */
+  /** The table's room (the GM's, and a Co-GM's to ask). */
   room(space: string): Promise<FileRoom>;
   /**
    * Your own records (phase 5), each written only if `base` is the version there (0: none): which were written (their

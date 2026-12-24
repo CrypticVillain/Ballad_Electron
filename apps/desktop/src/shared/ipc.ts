@@ -280,6 +280,8 @@ export type BalladApi = {
       takeOver(worldId: string): Promise<OnlineAnswer<OnlineCampaign>>;
       /** Names a player at your table online Co-GM, or not (they see everything you see, and may run the table when no computer of yours does). */
       coGm(worldId: string, user: string, on: boolean): Promise<OnlineAnswer<OnlineCampaign>>;
+      /** A Co-GM takes a player off a table online (the GM's Table Settings let Co-GMs; never a Co-GM, never the GM): judged by the computer that runs the table. */
+      remove(ownerId: string, worldId: string, user: string): Promise<OnlineAnswer<null>>;
       /** A new invite link for a campaign of yours online (shown once). */
       invite(worldId: string): Promise<OnlineAnswer<string>>;
       /** What an invite link offers, before joining. */

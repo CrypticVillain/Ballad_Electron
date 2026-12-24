@@ -51,12 +51,12 @@ import { randomUUID } from 'node:crypto';
 import type { TableChange } from '../../../shared/ipc';
 import { fromBase64, latestEpoch, linkToken, sealHello, toBase64, type Account, type Bytes, type SpaceKeys } from '../../../shared/cloud/seal';
 import { changeHolds, viewHolds } from '../../../shared/table/check';
-import { inviteParts, STALE_NOTE, type JoinedCampaign, type JoinOffer, type TablePerson } from '../../../shared/table/online';
+import { inviteParts, REFUSED_NOTE, STALE_NOTE, type JoinedCampaign, type JoinOffer, type TablePerson } from '../../../shared/table/online';
 import type { TableIntent } from '../../../shared/table/protocol';
 import { renamed } from '../referee';
 import type { VaultFile } from '../transport';
 import { AWAY_AFTER, CAPS, Counts, fitsLive, FRESH, IN_WINDOW, isLiveFrame, PRESENCE_EVERY, WINDOW, framed, paced } from './live';
-import { openRoster, replaces, type Roster } from './roster';
+import { grantHolds, notBefore, openRoster, replaces, type GmPlace, type Roster } from './roster';
 import { fileKey, fileName, linkKeys, openCard, openKeys, openLiveFrame, openPlayerKey, openSigned, sealFile, sealLiveFrame, type Card } from './sealing';
 import { CloudError, measureClock, type TableChannel, type TableServer } from './server';
 import { FILE_WAIT, GuestFiles, sha, type FileStore, type FileWhere } from './files';
@@ -95,6 +95,13 @@ export type GuestState = {
   /** This player's own key (base64), once the GM's computer has sent it. */
   own: string | null;
   roster: Roster | null;
+  /**
+   * The newest of the GM's own lists this computer has seen (by the GM's signature on it, or on a grant from it): a
+   * Co-GM's list or key counts only by a grant that isn't older (roster.ts). And the grants a key was taken by
+   * already: a key this computer holds stays held when the GM's next list comes.
+   */
+  floor?: GmPlace | null;
+  granted?: string[];
   /** When the GM's computer was last heard from (ms). */
   seen: number | null;
   /** This computer's stream of intents (a new one each time it joins), the last number given, and those not yet taken. */
@@ -119,6 +126,8 @@ export type GuestDeps = {
   keep(state: GuestState | null): void;
   /** Changes to the campaign (as this account here sees them), for Play's window. */
   show(changes: TableChange[]): void;
+  /** The truth for what the table didn't take as this player's window sent it, for that window (without it: `show`). */
+  correct?(changes: TableChange[]): void;
   /** Something the windows show changed (let in, the GM came or went, who's at the table, connected or not). */
   told?(): void;
   /** Something to say in Play's window (an intent too old to send). */
@@ -134,7 +143,7 @@ export type GuestDeps = {
    * A Co-GM's computer running the table beside this player's (the channel never brings back what this computer sent):
    * an intent handed to it here (true: taken over there; false: it doesn't run the table now).
    */
-  loop?: { toHost(body: Record<string, unknown>): boolean };
+  loop?: { toHost(body: Record<string, unknown>): boolean; /** Whether it runs the table now. */ runs?(): boolean };
 };
 
 /** What a player's window sends that's theirs to move again and again (a token dragged): what's not yet sent goes as where it is now. */
@@ -351,7 +360,24 @@ export class TableGuest {
   }
 
   private async loadKeys() {
-    this.keys = await openKeys(this.deps.account, this.space, await this.deps.server.keys(this.space), fromBase64(this.gm.key));
+    this.keys = await openKeys(this.deps.account, this.space, await this.deps.server.keys(this.space), fromBase64(this.gm.key), async (c) => {
+      // A key from a Co-GM's computer (it let this player in, or gave the table a new key, while the GM's was away):
+      // only by the GM's grant for that Co-GM, signed with the key the invite named, and not older than the newest of
+      // the GM's own lists seen here (a Co-GM named no longer hands on nothing that counts).
+      if (!(await grantHolds(this.gmSign(), this.space, c, c.grant))) return false;
+      const granted = (this.state.granted ??= []);
+      if (granted.includes(c.grant.sig)) return true;
+      if (!notBefore(c.grant, this.state.floor)) return false;
+      this.state.granted = [...granted, c.grant.sig].slice(-100);
+      this.raise(c.grant);
+      return true;
+    });
+  }
+  /** One of the GM's own lists was seen (the GM's signature on it, or on a grant from it): nothing older counts from now on. */
+  private raise(at: GmPlace) {
+    if (this.state.floor && notBefore(this.state.floor, at)) return;
+    this.state.floor = { e: at.e, n: at.n };
+    this.keep();
   }
 
   private ownKeys(): SpaceKeys | null {
@@ -409,8 +435,11 @@ export class TableGuest {
     if (said === undefined) {
       // The GM's list of who's at the table.
       if (audience === 'table') {
-        const roster = await openRoster(sealed, this.keys, this.space, this.gmSign());
-        if (roster && replaces(roster, this.state.roster)) {
+        // (The GM's own, or a Co-GM's by the GM's grant: still with the GM the invite named, by their id and both keys.)
+        const roster = await openRoster(sealed, this.keys, this.space, this.gmSign(), this.state.floor);
+        const gm = roster?.members.find((x) => x.role === 'gm');
+        if (roster && gm?.user === this.gm.user && gm.key === this.gm.key && replaces(roster, this.state.roster)) {
+          if (roster.gm) this.raise(roster.gm);
           // (Who's Co-GM may have changed: the windows are told.)
           const was = this.cogm;
           this.state.roster = roster;
@@ -420,9 +449,12 @@ export class TableGuest {
       }
       return Boolean(own);
     }
-    const m = said as { type?: unknown; sealed?: unknown };
+    const m = said as { type?: unknown; sealed?: unknown; by?: unknown };
     if (m.type === 'player-key' && audience === this.deps.account.userId && typeof m.sealed === 'string') {
-      const key = await openPlayerKey(this.deps.account, fromBase64(this.gm.key)!, fromBase64(m.sealed) ?? new Uint8Array(), this.space);
+      // (From the GM; or from a Co-GM whose computer let this player in, as the list names them.)
+      const from = typeof m.by === 'string' ? this.state.roster?.members.find((x) => x.user === m.by && x.role === 'player' && x.cogm)?.key : this.gm.key;
+      if (!from) return false;
+      const key = await openPlayerKey(this.deps.account, fromBase64(from)!, fromBase64(m.sealed) ?? new Uint8Array(), this.space);
       if (key) this.state.own = toBase64(key);
       return true;
     }
@@ -538,7 +570,8 @@ export class TableGuest {
     const change = c as TableChange;
     if (this.effective('tableLog', change.id).record) return;
     this.opened.set(change.id, change);
-    this.deps.show(renamed([change], this.deps.account.userId, this.deps.local));
+    // (Straight to this player's window, a Co-GM's too.)
+    (this.deps.correct ?? this.deps.show)(renamed([change], this.deps.account.userId, this.deps.local));
   }
   /** What's been said in the open while nobody ran the table (by entry), shown until the table has it. */
   private readonly opened = new Map<string, TableChange>();
@@ -651,14 +684,18 @@ export class TableGuest {
   /** The GM's computer took this player's intents up to `q` (in this stream): they're done; the truth for what it didn't take as sent is shown. */
   private verdict(audience: string, data: Record<string, unknown>) {
     if (audience !== this.deps.account.userId || data.st !== this.state.stream || !Number.isSafeInteger(data.q)) return;
-    let corrections = Array.isArray(data.c) ? data.c.filter((c): c is TableChange => changeHolds(c, this.worldId)).slice(0, 1000) : [];
+    // (A Co-GM's: the truth of anything in the campaign, as the GM's view has it; a player's: only what a player's view may hold.)
+    const holds = (c: unknown): c is TableChange => (this.cogm ? typeof c === 'object' && c !== null && typeof (c as TableChange).collection === 'string' && typeof (c as TableChange).id === 'string' && /^[\w-]{1,200}$/.test((c as TableChange).id) && ((c as TableChange).record === null || typeof (c as TableChange).record === 'object') : changeHolds(c, this.worldId));
+    let corrections = Array.isArray(data.c) ? data.c.filter(holds).slice(0, 1000) : [];
     const before = this.state.outbox!.length;
     // (The truth was too big to go live: what this computer has of the table is it, for what those intents changed.)
     if (data.more === true) corrections = this.truthFor(this.state.outbox!.filter((o) => o.q <= (data.q as number)));
     this.state.outbox = this.state.outbox!.filter((o) => o.q > (data.q as number));
     for (const q of [...this.sentAt.keys()]) if (q <= (data.q as number)) this.sentAt.delete(q);
     if (before !== this.state.outbox.length) this.keep();
-    if (corrections.length) this.deps.show(renamed(corrections, this.deps.account.userId, this.deps.local));
+    // (A Co-GM's change the table didn't take as they made it: said once, plainly.)
+    if (data.no === true && before !== this.state.outbox.length) this.deps.note?.(REFUSED_NOTE);
+    if (corrections.length) (this.deps.correct ?? this.deps.show)(renamed(corrections, this.deps.account.userId, this.deps.local));
   }
 
   /** What the intents changed, as this computer has the table (online ids). */
@@ -759,7 +796,7 @@ export class TableGuest {
       if (!again && last !== undefined && now - last < RESEND_AFTER) continue;
       const me = this.deps.account.userId;
       // The player's own pictures it shows, at the table for the GM's computer (once each).
-      if (o.files === undefined) {
+      if (o.files === undefined && !this.deps.loop?.runs?.()) {
         o.files = await this.uploadFiles(o.m).catch(() => undefined);
         if (o.files) this.keep();
       }
@@ -805,15 +842,19 @@ export class TableGuest {
     const out: Record<string, Upload> = {};
     const media = this.deps.ownMedia;
     if (!media || m.type !== 'changes') return out;
-    const shown = mediaIn(m.changes.filter((c) => c.collection === 'pcs' || c.collection === 'tokens').map((c) => c.record));
+    // (A Co-GM's: whatever their changes show that's their own, a scene's map and its music too; the GM's computer, or
+    // whichever runs the table, takes it in and puts it at the table.)
+    const all = this.cogm;
+    const shown = mediaIn(m.changes.filter((c) => all || c.collection === 'pcs' || c.collection === 'tokens').map((c) => c.record));
     const uploads = (this.state.uploads ??= {});
     for (const name of shown) {
-      if (mediaKind(name) !== 'maps') continue;
+      const kind = mediaKind(name);
+      if (!kind || (!all && kind !== 'maps') || Object.keys(out).length >= 20) continue;
       if (uploads[name]) {
         out[name] = uploads[name];
         continue;
       }
-      const bytes = await media.read('maps', name).catch(() => null);
+      const bytes = await media.read(kind, name).catch(() => null);
       if (!bytes || !bytesFit(name, bytes)) continue;
       const up = await this.upload(bytes);
       if (!up) continue;
@@ -866,7 +907,7 @@ export class TableGuest {
       const seen = this.personNow(m.user);
       const here = you ? this.connected : gm ? this.gmHere() : seen.here;
       const watching = you ? (this.deps.watching?.() ?? false) : gm ? here && this.gmWatching : seen.watching;
-      return { user: renamed(m.user, me, this.deps.local), name: gm ? this.gm.name : m.name, role: m.role, here, watching, you, ...(!you && !gm ? { computers: seen.computers } : {}) };
+      return { user: renamed(m.user, me, this.deps.local), name: gm ? this.gm.name : m.name, role: m.role, here, watching, you, ...(m.cogm ? { cogm: true } : {}), ...(!you && !gm ? { computers: seen.computers } : {}) };
     });
   }
 

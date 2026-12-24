@@ -29,7 +29,7 @@ const back = (v: unknown): unknown => {
   return v;
 };
 
-const CALLS = ['spaces', 'createSpace', 'deleteSpace', 'keys', 'members', 'createInvite', 'deleteInvite', 'invites', 'peekInvite', 'acceptInvite', 'sayHello', 'admit', 'removeMember', 'rotateKey', 'putRecords', 'pullRecords', 'referee', 'takeTable', 'setCoGm', 'time', 'putFile', 'getFile', 'deleteFiles', 'files', 'room', 'pushOwn', 'pullOwn', 'putOwnFile', 'getOwnFile', 'deleteOwnFiles', 'ownFiles'] as const;
+const CALLS = ['spaces', 'createSpace', 'deleteSpace', 'keys', 'members', 'createInvite', 'deleteInvite', 'invites', 'peekInvite', 'acceptInvite', 'sayHello', 'admit', 'removeMember', 'setCoGmRemoves', 'rotateKey', 'putRecords', 'pullRecords', 'referee', 'takeTable', 'setCoGm', 'time', 'putFile', 'getFile', 'deleteFiles', 'files', 'room', 'pushOwn', 'pullOwn', 'putOwnFile', 'getOwnFile', 'deleteOwnFiles', 'ownFiles'] as const;
 
 /** Serves a cloud in memory on 127.0.0.1 (a free port): its address, and how to stop it. */
 export function serveFakeCloud(cloud: FakeTableCloud): Promise<{ url: string; close: () => Promise<void> }> {
@@ -40,7 +40,8 @@ export function serveFakeCloud(cloud: FakeTableCloud): Promise<{ url: string; cl
     if (req.method === 'GET' && url.pathname === '/listen') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
       res.write(': listening\n\n');
-      const channel = cloud.as(user).channel(url.searchParams.get('space') ?? '');
+      // (Each copy of Ballad's channel is a connection of its own: what it says reaches the same person's other computer, never itself.)
+      const channel = cloud.channelAs(user, url.searchParams.get('space') ?? '', url.searchParams.get('conn') || `${user} http`);
       channel.join((m) => res.write(`data: ${JSON.stringify(m)}\n\n`), (live) => res.write(`data: ${JSON.stringify({ event: '$status', payload: { live } })}\n\n`));
       open.add(res);
       req.on('close', () => {
@@ -57,8 +58,7 @@ export function serveFakeCloud(cloud: FakeTableCloud): Promise<{ url: string; cl
           const said = JSON.parse(body || '{}') as { call?: string; args?: unknown[]; space?: string; event?: string; payload?: Record<string, unknown> };
           if (url.pathname === '/say') {
             // (What's said goes to the others on the channel, as the cloud's channel would pass it.)
-            const ch = cloud.as(user).channel(said.space ?? '');
-            ch.join(() => {});
+            const ch = cloud.channelAs(user, said.space ?? '', `say ${url.searchParams.get('conn') || `${user} http`}`);
             const limited = await ch.send(said.event ?? '', said.payload ?? {}).then(
               () => false,
               (e: unknown) => e instanceof RateLimited,
@@ -111,13 +111,14 @@ export function httpTableServer(base: string, me: string): TableServer {
     me,
     channel: (space) => {
       let stop: AbortController | null = null;
+      const conn = encodeURIComponent(`${me} ${Math.random().toString(36).slice(2)}`);
       const channel: TableChannel = {
         join(heard, status) {
           stop = new AbortController();
           const signal = stop.signal;
           void (async () => {
             try {
-              const res = await fetch(`${base}/listen?user=${encodeURIComponent(me)}&space=${encodeURIComponent(space)}`, { signal });
+              const res = await fetch(`${base}/listen?user=${encodeURIComponent(me)}&space=${encodeURIComponent(space)}&conn=${conn}`, { signal });
               const reader = res.body!.getReader();
               const text = new TextDecoder();
               let buffer = '';
@@ -142,7 +143,7 @@ export function httpTableServer(base: string, me: string): TableServer {
           })();
         },
         async send(event, payload) {
-          const said = await fetch(`${base}/say?user=${encodeURIComponent(me)}`, { method: 'POST', body: JSON.stringify({ space, event, payload }) })
+          const said = await fetch(`${base}/say?user=${encodeURIComponent(me)}&conn=${conn}`, { method: 'POST', body: JSON.stringify({ space, event, payload }) })
             .then((r) => r.json() as Promise<{ ok?: boolean; why?: string }>)
             .catch(() => null);
           if (said && !said.ok && said.why === 'rate') throw new RateLimited();

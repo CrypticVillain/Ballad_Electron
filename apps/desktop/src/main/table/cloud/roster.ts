@@ -10,6 +10,19 @@
  * of the table's records (host.ts); a player takes it only if it's signed by
  * the GM key their invite named (guest.ts).
  *
+ * A Co-GM's computer running the table (docs/shared-table.md, "A Co-GM runs
+ * the table") signs the list too, when it lets somebody in or the table gets
+ * a new key while the GM's computer is away. A player takes that only by a
+ * chain from the GM's own signature: with each list the GM signs goes a
+ * grant for each Co-GM it names (the GM's signature over that person's id and
+ * keys, and which of the GM's lists it's from), and a Co-GM's list carries
+ * the grants. Whoever opens it checks the grant with the GM key their invite
+ * named, that it's not older than the newest of the GM's own lists they've
+ * seen (so a Co-GM named no longer signs nothing that counts from the moment
+ * the GM's next list is seen), that the list still has the one GM it had,
+ * and that everyone it calls Co-GM has a grant of the GM's: a Co-GM makes no
+ * Co-GM, and never changes who the GM is.
+ *
  * Copied from Libretto (Libretto_Electron, src/main/cloud/roster.ts, December
  * 2026), with its roles (owner, editor, viewer) as the table's (gm, player)
  * and without what Libretto adds for editing together (how much one person
@@ -19,34 +32,80 @@ import { fromBase64, openRecord, sealRecord, signAs, signedBy, toBase64, type Ac
 import type { TableRole } from './server';
 
 export type RosterEntry = { user: string; /** Their public keys (base64): the one keys are sealed to, and the one they sign with. */ key: string; sign: string; role: TableRole; name: string; /** A player the GM named Co-GM: what they sign as the table's referee counts as the GM's. */ cogm?: boolean };
-export type Roster = { epoch: number; n: number; members: RosterEntry[] };
+/** Which of the GM's own lists something stands on: the key's number it was for, and its count. */
+export type GmPlace = { e: number; n: number };
+/** The GM's word that somebody is a Co-GM (their signature over that person's id and both keys), as of one of the GM's lists. */
+export type Grant = GmPlace & { sig: string };
+export type Roster = {
+  epoch: number;
+  n: number;
+  members: RosterEntry[];
+  /** The GM's grants, by Co-GM (with every list the GM signs; carried by a Co-GM's). */
+  grants?: Record<string, Grant>;
+  /** A Co-GM's list: who signed it. Without: the GM's own. */
+  by?: string;
+  /** The GM's own list this one stands on (itself, if the GM signed it). */
+  gm?: GmPlace;
+};
 
 const PEOPLE_MOST = 50;
 export const rosterPlace = (space: string, epoch: number) => ({ space, id: 'roster', epoch });
 const sorted = (members: RosterEntry[]) => [...members].sort((a, b) => (a.user < b.user ? -1 : a.user > b.user ? 1 : 0)).map((m) => ({ user: m.user, key: m.key, sign: m.sign, role: m.role, name: m.name.slice(0, 200), ...(m.cogm && m.role === 'player' ? { cogm: true } : {}) }));
 const words = (members: RosterEntry[]) => new TextEncoder().encode(JSON.stringify(members));
 
+/** Whether one of the GM's lists is the other, or a later one. */
+export const notBefore = (a: GmPlace, b: GmPlace | null | undefined): boolean => !b || a.e > b.e || (a.e === b.e && a.n >= b.n);
+
+const grantAbout = (space: string, at: GmPlace, m: { user: string; key: string; sign: string }) => [space, at.e, at.n, m.user, m.key, m.sign];
+/** The GM's grant for a Co-GM, as of the GM's list `at`. */
+export async function signGrant(gm: Account, space: string, at: GmPlace, m: { user: string; key: string; sign: string }): Promise<Grant> {
+  return { e: at.e, n: at.n, sig: toBase64(await signAs(gm, 'table-cogm', grantAbout(space, at, m))) };
+}
+/** Whether a grant is the GM's (the holder of `gmSign`) for that person, with those keys. */
+export async function grantHolds(gmSign: Uint8Array, space: string, m: { user: string; key: string; sign: string }, grant: unknown): Promise<boolean> {
+  const g = grant as Partial<Grant> | null;
+  if (!g || typeof g !== 'object' || !Number.isSafeInteger(g.e) || !Number.isSafeInteger(g.n) || g.e! < 1 || g.n! < 1 || typeof g.sig !== 'string') return false;
+  const sig = fromBase64(g.sig);
+  return Boolean(sig) && (await signedBy(gmSign, sig!, 'table-cogm', grantAbout(space, { e: g.e!, n: g.n! }, m)));
+}
+
 /** What two lists differ by, if anything (to know whether a new one needs signing). */
 export const rosterPrint = (epoch: number, members: RosterEntry[]): string => `${epoch} ${JSON.stringify(sorted(members))}`;
 
-/** The list, signed by you (the table's GM) and sealed with the key it's for (`keys` has it). */
-export async function sealRoster(gm: Account, space: string, keys: SpaceKeys, roster: Roster): Promise<Bytes> {
+/**
+ * The list, signed and sealed with the key it's for (`keys` has it). By the table's GM: with a grant for each Co-GM
+ * it names. By a Co-GM (`cogm`: the grants they hold, their own among them): signed by them, carrying the grants.
+ */
+export async function sealRoster(signer: Account, space: string, keys: SpaceKeys, roster: Roster, cogm?: { grants: Record<string, Grant> }): Promise<Bytes> {
   const members = sorted(roster.members);
-  const sig = await signAs(gm, 'table-roster', [space, roster.epoch, roster.n], words(members));
-  return sealRecord(new TextEncoder().encode(JSON.stringify({ v: 1, epoch: roster.epoch, n: roster.n, members, sig: toBase64(sig) })), keys, rosterPlace(space, roster.epoch));
+  const place = rosterPlace(space, roster.epoch);
+  if (cogm) {
+    const grants = Object.fromEntries(members.filter((m) => m.cogm && cogm.grants[m.user]).map((m) => [m.user, cogm.grants[m.user]!]));
+    const sig = await signAs(signer, 'table-roster-cogm', [space, roster.epoch, roster.n, signer.userId], words(members));
+    return sealRecord(new TextEncoder().encode(JSON.stringify({ v: 2, epoch: roster.epoch, n: roster.n, members, by: signer.userId, grants, sig: toBase64(sig) })), keys, place);
+  }
+  const sig = await signAs(signer, 'table-roster', [space, roster.epoch, roster.n], words(members));
+  const grants: Record<string, Grant> = {};
+  for (const m of members) if (m.cogm) grants[m.user] = await signGrant(signer, space, { e: roster.epoch, n: roster.n }, m);
+  return sealRecord(new TextEncoder().encode(JSON.stringify({ v: 1, epoch: roster.epoch, n: roster.n, members, sig: toBase64(sig), ...(Object.keys(grants).length ? { grants } : {}) })), keys, place);
 }
 
 const b64Key = (v: unknown): v is string => typeof v === 'string' && fromBase64(v)?.length === 65;
 
-/** A list as it's kept, opened: sealed with a key of the table's, signed by the holder of `gmSign`, and naming that holder as its one GM. Null: anything else. */
-export async function openRoster(sealed: Uint8Array, keys: SpaceKeys, space: string, gmSign: Uint8Array): Promise<Roster | null> {
+/**
+ * A list as it's kept, opened: sealed with a key of the table's, naming the holder of `gmSign` as its one GM, and
+ * signed by them; or (v 2) signed by a Co-GM it names, who holds the GM's grant, as does everyone else it calls
+ * Co-GM, all from the same list of the GM's, which isn't older than `floor` (the newest of the GM's own this
+ * computer has seen). Null: anything else.
+ */
+export async function openRoster(sealed: Uint8Array, keys: SpaceKeys, space: string, gmSign: Uint8Array, floor?: GmPlace | null): Promise<Roster | null> {
   for (const epoch of [...keys.keys()].sort((a, b) => b - a)) {
     const plain = await openRecord(sealed, keys, rosterPlace(space, epoch));
     if (!plain) continue;
     try {
-      const said = JSON.parse(new TextDecoder().decode(plain)) as { v?: unknown; epoch?: unknown; n?: unknown; members?: unknown; sig?: unknown };
+      const said = JSON.parse(new TextDecoder().decode(plain)) as { v?: unknown; epoch?: unknown; n?: unknown; members?: unknown; sig?: unknown; by?: unknown; grants?: unknown };
       const sig = typeof said.sig === 'string' ? fromBase64(said.sig) : null;
-      if (said.v !== 1 || said.epoch !== epoch || !Number.isSafeInteger(said.n) || !Array.isArray(said.members) || said.members.length > PEOPLE_MOST || !sig) return null;
+      if ((said.v !== 1 && said.v !== 2) || said.epoch !== epoch || !Number.isSafeInteger(said.n) || !Array.isArray(said.members) || said.members.length > PEOPLE_MOST || !sig) return null;
       const members: RosterEntry[] = [];
       for (const m of said.members as Record<string, unknown>[]) {
         if (typeof m !== 'object' || m === null || typeof m.user !== 'string' || m.user.length > 64 || !b64Key(m.key) || !b64Key(m.sign) || typeof m.name !== 'string' || m.name.length > 200) return null;
@@ -58,8 +117,21 @@ export async function openRoster(sealed: Uint8Array, keys: SpaceKeys, space: str
       if (JSON.stringify(sorted(members)) !== JSON.stringify(members) || new Set(members.map((m) => m.user)).size !== members.length) return null;
       const gms = members.filter((m) => m.role === 'gm');
       if (gms.length !== 1 || gms[0]!.sign !== toBase64(gmSign)) return null;
-      if (!(await signedBy(gmSign, sig, 'table-roster', [space, epoch, said.n as number], words(members)))) return null;
-      return { epoch, n: said.n as number, members };
+      const said_ = said.grants && typeof said.grants === 'object' && !Array.isArray(said.grants) ? (said.grants as Record<string, unknown>) : {};
+      // The GM's grants that hold, for the people it calls Co-GM.
+      const grants: Record<string, Grant> = {};
+      for (const m of members) if (m.cogm && (await grantHolds(gmSign, space, m, said_[m.user]))) grants[m.user] = said_[m.user] as Grant;
+      if (said.v === 1) {
+        if (!(await signedBy(gmSign, sig, 'table-roster', [space, epoch, said.n as number], words(members)))) return null;
+        return { epoch, n: said.n as number, members, ...(Object.keys(grants).length ? { grants } : {}), gm: { e: epoch, n: said.n as number } };
+      }
+      // A Co-GM's: one this list names, with the GM's grant; nobody called Co-GM without one, all from one list of the GM's.
+      const by = members.find((m) => m.user === said.by && m.role === 'player' && m.cogm);
+      const mine = by && grants[by.user];
+      if (!by || !mine || !notBefore(mine, floor)) return null;
+      if (members.some((m) => m.cogm && (!grants[m.user] || grants[m.user]!.e !== mine.e || grants[m.user]!.n !== mine.n))) return null;
+      if (!(await signedBy(fromBase64(by.sign)!, sig, 'table-roster-cogm', [space, epoch, said.n as number, by.user], words(members)))) return null;
+      return { epoch, n: said.n as number, members, grants, by: by.user, gm: { e: mine.e, n: mine.n } };
     } catch {
       return null;
     }

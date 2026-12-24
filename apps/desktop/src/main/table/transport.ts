@@ -46,6 +46,11 @@ export interface TableTransport {
   intend?(intent: TableIntent): boolean;
   /** Whether an account is a GM online (their computer isn't this one): what's the player's alone on a sheet isn't mirrored to them (phase 5). */
   online?(accountId: string): boolean;
+  /**
+   * Whether the open account sees a campaign as its GM does though it isn't theirs (a Co-GM at a campaign online: the
+   * GM named them, and their computer has the campaign as the table keeps it).
+   */
+  asGm?(ownerId: string, worldId: string): boolean;
   /** The open account leaves a campaign online (after its intent to leave is sent): off its table. */
   leaveOnline?(ownerId: string, worldId: string): void;
 }

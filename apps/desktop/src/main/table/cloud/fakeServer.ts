@@ -18,10 +18,11 @@ import { RateLimited } from './live';
 import { CloudError, REFEREE_AUDIENCE, type ChannelEvent, type FileAt, type MemberRow, type OwnRow, type RecordRow, type RefereeRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
 
 type Member = { role: TableRole; admitted: boolean; hello: Bytes | null; cogm?: boolean };
-type Space = { owner: string; epoch: number; members: Map<string, Member>; keys: Map<string, Bytes> };
+type Space = { owner: string; epoch: number; cogmRemoves?: boolean; members: Map<string, Member>; keys: Map<string, Bytes> };
 type Invite = { space: string; hash: string; card: Bytes; uses: number; most: number | null; expires: number | null };
 type Row = RecordRow & { tx: number };
-type Listener = { user: string; heard: (m: ChannelEvent) => void };
+/** Somebody listening on a table's channel: who, and which connection of theirs (one for each computer: what one says, their other computers hear). */
+type Listener = { user: string; conn: string; heard: (m: ChannelEvent) => void };
 
 const copy = (b: Bytes): Bytes => new Uint8Array(b);
 /** A file's place, as 0038's Storage rules take it: "<space>/<table or a player's id>/<32 hex>". */
@@ -92,16 +93,18 @@ export class FakeTableCloud {
   /** (For tests: a live message about to be passed on, which can be held back, or passed on later: false.) */
   passing: ((m: { space: string; from: string; event: string; payload: unknown }) => boolean) | null = null;
   private tx = 0;
+  private conns = 0;
 
   /** (For tests: passes a live message on now, as the channel would have, to everyone on it but its sender.) */
   pass(m: { space: string; from: string; event: string; payload: unknown }) {
     this.tell(m.space, m.event, m.from, m.payload as Record<string, unknown>);
   }
 
-  private tell(space: string, event: string, from: string | null = null, payload: Record<string, unknown> = {}) {
+  private tell(space: string, event: string, from: string | null = null, payload: Record<string, unknown> = {}, conn: string | null = null) {
     if (this.down) return;
     for (const l of [...(this.listening.get(space) ?? [])]) {
-      if (l.user === from || this.cut.has(l.user)) continue;
+      // (Never back to the connection that said it, as Realtime's broadcast: the same person's other computer hears it.)
+      if ((conn !== null ? l.conn === conn : l.user === from) || this.cut.has(l.user)) continue;
       const net = this.net;
       if (!net) {
         l.heard({ event, payload: json(payload) });
@@ -154,6 +157,11 @@ export class FakeTableCloud {
     return done.length;
   }
 
+  /** A table's channel as one person's connection (`conn`: what's said on it never comes back to it), for wire.ts. */
+  channelAs(user: string, space: string, conn: string): TableChannel {
+    return (this.as(user) as TableServer & { channel(space: string, conn?: string): TableChannel }).channel(space, conn);
+  }
+
   /** The cloud as one person talks to it. */
   as(user: string): TableServer {
     const roleIn = (id: string): TableRole | null => {
@@ -178,6 +186,12 @@ export class FakeTableCloud {
     const standing = (id: string): Standing => {
       const m = this.spaces.get(id)?.members.get(user);
       return !m ? null : m.admitted ? m.role : 'waiting';
+    };
+    /** The GM, or a Co-GM whose computer runs the table now (0040: they took it last, and `term` is its term). */
+    const runs = (id: string, term?: number): boolean => {
+      if (roleIn(id) === 'gm') return true;
+      const r = this.referees.get(id);
+      return isReferee(id) && r?.user === user && (term === undefined || r.term === term);
     };
     /** Whether a write from the computer with `term` may go (0038: none has taken the table yet, or it's this one's). */
     const referees = (id: string, term: number | undefined) => {
@@ -252,8 +266,10 @@ export class FakeTableCloud {
         this.tell(id, 'people');
       },
       admit: async (id, who, epoch, sealed, term) => {
-        const s = gmOf(id);
+        const s = refereeOf(id);
         if (!referees(id, term)) return 'referee_changed';
+        // (0040: a Co-GM lets people in only from the computer that runs the table.)
+        if (!runs(id, term)) throw new CloudError('denied', 'Only the computer that runs the table lets people in');
         if (s.epoch !== epoch) return 'key_changed';
         const m = s.members.get(who);
         if (!m || m.role !== 'player') throw new CloudError('gone', 'Nobody by that id is at this table');
@@ -264,8 +280,11 @@ export class FakeTableCloud {
       },
       removeMember: async (id, who) => {
         const s = this.spaces.get(id);
-        if (!s || (roleIn(id) !== 'gm' && who !== user)) throw new CloudError('denied', 'Only the table’s GM can take people out');
+        if (!s) throw new CloudError('denied', 'Only the table’s GM can take people out');
         const m = s.members.get(who);
+        // (0040: a Co-GM whose computer runs the table, if the GM allowed it, and never another Co-GM.)
+        const coGm = roleIn(id) !== 'gm' && who !== user && s.cogmRemoves === true && runs(id) && m?.role === 'player' && !m.cogm;
+        if (roleIn(id) !== 'gm' && who !== user && !coGm) throw new CloudError('denied', 'Only the table’s GM can take people out');
         if (!m || m.role !== 'player') return false;
         s.members.delete(who);
         for (const k of [...s.keys.keys()]) if (k.startsWith(`${who} `)) s.keys.delete(k);
@@ -273,9 +292,13 @@ export class FakeTableCloud {
         this.tell(id, 'people');
         return true;
       },
+      setCoGmRemoves: async (id, on) => {
+        gmOf(id).cogmRemoves = on;
+      },
       rotateKey: async (id, from, keys, term) => {
-        const s = gmOf(id);
+        const s = refereeOf(id);
         if (!referees(id, term)) return 'referee_changed';
+        if (!runs(id, term)) throw new CloudError('denied', 'Only the computer that runs the table changes its key');
         if (s.epoch !== from) return 'key_changed';
         const inNow = [...s.members].filter(([, m]) => m.admitted).map(([u]) => u).sort();
         if (inNow.join() !== keys.map((k) => k.user).sort().join()) return 'people_changed';
@@ -302,6 +325,8 @@ export class FakeTableCloud {
           const audienceOk = r.audience === 'table' || r.audience === REFEREE_AUDIENCE || (s.members.get(r.audience)?.role === 'player' && s.members.get(r.audience)!.admitted);
           if (!audienceOk) throw new CloudError('other', 'Not an audience at this table');
           if (!/^[0-9a-f]{32}$/.test(r.id)) throw new CloudError('other', 'Not a record id');
+          // (0038: a record is at most 2 MB, sealed.)
+          if (r.sealed.length > 2 * 1024 * 1024) throw new CloudError('other', 'Not a record');
           const key = `${r.audience}/${r.id}`;
           const now = rows.get(key)?.version ?? 0;
           if (now !== r.base) {
@@ -383,8 +408,9 @@ export class FakeTableCloud {
       putFile: async (id, at, sealed) => {
         const s = this.spaces.get(id);
         const role = roleIn(id);
-        // The GM's, for the table or a player let in; a player's own (phase 6), in their own folder.
-        if (!s || !role || (role === 'player' && at.audience !== user)) throw new CloudError('denied', 'Only the table’s GM can do this');
+        // The GM's or a Co-GM's (0040), for the table or a player let in; a player's own (phase 6), in their own folder.
+        const referee = isReferee(id);
+        if (!s || !role || (!referee && at.audience !== user)) throw new CloudError('denied', 'Only the table’s GM can do this');
         fileAt(id, at);
         const audienceOk = at.audience === 'table' || (s.members.get(at.audience)?.role === 'player' && s.members.get(at.audience)!.admitted);
         if (!audienceOk) throw new CloudError('denied', 'Not an audience at this table');
@@ -392,7 +418,7 @@ export class FakeTableCloud {
         const key = `${id}/${at.audience}/${at.name}`;
         if (this.files.has(key)) return 'exists';
         if (this.fileBytes(id) + sealed.length > this.limits.table || this.ownerBytes(s.owner) + sealed.length > this.limits.gm) return 'full';
-        if (role === 'player' && this.folderBytes(`${id}/${user}/`) + sealed.length > this.limits.player) return 'full';
+        if (!referee && this.folderBytes(`${id}/${user}/`) + sealed.length > this.limits.player) return 'full';
         this.files.set(key, copy(sealed));
         return 'ok';
       },
@@ -409,11 +435,11 @@ export class FakeTableCloud {
         for (const at of list) this.files.delete(`${id}/${fileAt(id, at).audience}/${at.name}`);
       },
       files: async (id) => {
-        gmOf(id);
+        refereeOf(id);
         return [...this.files].filter(([k]) => k.startsWith(`${id}/`)).map(([k, b]) => ({ audience: k.split('/')[1]!, name: k.split('/')[2]!, size: b.length }));
       },
       room: async (id) => {
-        const s = gmOf(id);
+        const s = refereeOf(id);
         return { used: this.fileBytes(id), most: this.limits.table, gmUsed: this.ownerBytes(s.owner), gmMost: this.limits.gm };
       },
       pullRecords: async (id, cursor) => {
@@ -424,20 +450,21 @@ export class FakeTableCloud {
         const rows = [...(this.records.get(id)?.values() ?? [])].filter((r) => r.tx > after && (all || r.audience === 'table' || r.audience === user)).sort((a, b) => a.tx - b.tx);
         return { records: rows.map(({ tx: _tx, ...r }) => ({ ...r, sealed: copy(r.sealed) })), cursor: Math.max(after, ...rows.map((r) => r.tx)) };
       },
-      channel: (id) => {
+      channel: (id: string, conn: string = `${user} ${++this.conns}`) => {
         let me: Listener | null = null;
         const channel: TableChannel = {
           join: (heard, status) => {
             // (Checked as you join, as Realtime does: a newcomer, or somebody not at the table, hears nothing.)
             if (this.down || roleIn(id) === null) return status?.(false);
-            me = { user, heard };
+            me = { user, conn, heard };
             const set = this.listening.get(id) ?? new Set<Listener>();
             set.add(me);
             this.listening.set(id, set);
             status?.(true);
           },
           send: async (event, payload) => {
-            if (!me || this.down || this.cut.has(user)) return;
+            // (wire.ts says for a connection that listens elsewhere: still only somebody at the table.)
+            if ((!me && !(conn.startsWith('say ') && roleIn(id) !== null)) || this.down || this.cut.has(user)) return;
             // (Over Realtime's rate: refused, as Realtime refuses it; the sender tries again later.)
             if (this.rate) {
               const t = Date.now();
@@ -451,7 +478,7 @@ export class FakeTableCloud {
             }
             this.wire.push({ space: id, from: user, event, payload: json(payload) });
             if (this.passing && !this.passing({ space: id, from: user, event, payload: json(payload) })) return;
-            this.tell(id, event, user, payload);
+            this.tell(id, event, user, payload, conn.startsWith('say ') ? conn.slice(4) : conn);
           },
           leave: () => {
             if (me) this.listening.get(id)?.delete(me);

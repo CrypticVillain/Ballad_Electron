@@ -11,6 +11,8 @@
  *   campaignsFor() / invitesFor() / inviteCountsFor()   what an account can play, and is invited to
  *   answered() / leftCampaign() / leftSheet()           an invite answered, a player leaving, a character leaving
  *   onlineView()          what a campaign online shows one audience (the table, or one player): nothing hidden at all
+ *   judgeReferee()        the GM's own changes from a computer that doesn't run the table, and a Co-GM's: the GM's
+ *                         rights at the table (a Co-GM's: all but the campaign's own things, and what only the GM decides)
  *   judgeOnline()         a player's changes online, on the GM's computer: stricter than judge() (only what they can see,
  *                         their own tokens moved, Table Settings as the campaign has them), and attacks' hits worked out
  */
@@ -18,7 +20,7 @@ import os from 'node:os';
 import type { TableCampaign, TableChange, TableInvite } from '../../shared/ipc';
 import { tableMessage, type AnswerIntent, type CampaignView, type ChangesIntent, type CorrectionsView, type LeaveCampaignIntent, type LeaveSheetIntent } from '../../shared/table/protocol';
 import { withHits, ATTACK_ROLL, hitOrMiss, type HitResult } from '../../shared/table/hits';
-import { refereeSettings } from '../../shared/table/settings';
+import { coGmsRemove, COGM_FIXED_SETTINGS, refereeSettings } from '../../shared/table/settings';
 import { inTheWay, playerScene, type TableRecords, type Wall } from '../../shared/walls';
 import { forPlayer, fromPlayer, shownEffects } from '../tableAccess';
 import { applyChanges, type TableAccount, type VaultFile, type WorldFile } from './transport';
@@ -504,4 +506,87 @@ export function judgeOnline(intent: ChangesIntent, stored: VaultFile, worldId: s
   applyChanges(after, taken);
   const truth = playing ? onlineView(after, worldId, me)! : {};
   return { taken, corrections: wrong.map((c) => ({ collection: c.collection, id: c.id, record: truth[c.collection]?.[c.id] ?? null })) };
+}
+
+// -- The GM's rights, from another computer (the shared table: a Co-GM runs the table) ------------------------------
+
+/** What of a campaign's own record (the world) a Co-GM changes: the scene everyone sees, the board frozen or not, and Table Settings (all but COGM_FIXED_SETTINGS). */
+const COGM_WORLD = ['live', 'frozen'] as const;
+const RECORDS = /^[A-Za-z][A-Za-z0-9]{0,40}$/;
+/** Whether two records say the same (whatever order their fields are in). */
+const ordered = (v: unknown): unknown => (Array.isArray(v) ? v.map(ordered) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, ordered((v as Record<string, unknown>)[k])])) : v);
+const alike = (a: unknown, b: unknown) => JSON.stringify(ordered(a ?? null)) === JSON.stringify(ordered(b ?? null));
+/** A world as a window on another computer sent it, without what that computer added for itself (the GM's name). */
+function asSent(world: Rec): Rec {
+  const t = world.tabletop;
+  if (!t || typeof t !== 'object') return world;
+  const { gmName: _name, ...tabletop } = t as Record<string, unknown>;
+  return { ...world, tabletop };
+}
+
+/**
+ * The world as a Co-GM may leave it: as it is, with the scene shown, the board's freeze and Table Settings as they
+ * sent them (never the settings that are the GM's alone); and, if the GM's Table Settings let Co-GMs remove players,
+ * without a player they took out (never a Co-GM, never anybody added: who's at the table is let in, not written in).
+ */
+function coGmWorld(now: Rec, sent: Rec): Rec {
+  const was = (now.tabletop ?? {}) as Record<string, unknown>;
+  const asked = (sent.tabletop && typeof sent.tabletop === 'object' ? sent.tabletop : {}) as Record<string, unknown>;
+  const tabletop: Record<string, unknown> = { ...was };
+  for (const k of COGM_WORLD) {
+    if (k in asked) tabletop[k] = asked[k];
+    else delete tabletop[k];
+  }
+  if (asked.table && typeof asked.table === 'object' && !Array.isArray(asked.table)) {
+    const table: Record<string, unknown> = { ...(asked.table as Record<string, unknown>) };
+    const fixed = (was.table && typeof was.table === 'object' ? was.table : {}) as Record<string, unknown>;
+    for (const k of COGM_FIXED_SETTINGS) {
+      if (k in fixed) table[k] = fixed[k];
+      else delete table[k];
+    }
+    tabletop.table = table;
+  }
+  if (coGmsRemove(was.table) && Array.isArray(was.members) && Array.isArray(asked.members)) {
+    const left = new Set((asked.members as { accountId?: unknown }[]).map((m) => m?.accountId));
+    const coGms = new Set(Array.isArray(sent.$coGms) ? (sent.$coGms as string[]) : []);
+    tabletop.members = (was.members as { accountId: string }[]).filter((m) => left.has(m.accountId) || coGms.has(m.accountId));
+  }
+  return { ...now, tabletop, ...(typeof sent.updatedAt === 'string' ? { updatedAt: sent.updatedAt } : {}) };
+}
+
+/**
+ * Changes to a campaign from somebody with the GM's rights at the table, on the computer that runs it: the GM's own
+ * (`who` 'gm': made on another of their computers, or kept aside when that one lost the table), or a Co-GM's ('cogm').
+ * Anything of this campaign is theirs to change (its scenes, tokens, chat, handouts, sheets, music), as the GM's own
+ * Play window changes it. Never another campaign's record, or anything that isn't a campaign's. A Co-GM, besides,
+ * never the GM's planning (GM_ONLY), and of the campaign's own record only what a session needs (coGmWorld): not its
+ * name, not deleting it, not who's in it beyond taking a player out when the GM allowed that (`coGms`: who the
+ * Co-GMs are, never taken out by one), not the Table Settings that are the GM's alone.
+ *
+ * What's taken, and the truth for each change that wasn't taken as it was sent (the record as the campaign has it).
+ */
+export function judgeReferee(intent: ChangesIntent, stored: VaultFile, worldId: string, who: 'gm' | 'cogm', coGms: string[] = []): { taken: TableChange[]; corrections: TableChange[] } {
+  const records = stored as unknown as Store;
+  const get = (collection: string, id: string): Rec | null => records[collection]?.[id] ?? null;
+  const taken: TableChange[] = [];
+  const corrections: TableChange[] = [];
+  const world = stored.worlds?.[worldId] as (WorldFile & Rec) | undefined;
+  for (const c of intent.changes) {
+    const now = get(c.collection, c.id);
+    const sent = c.record as Rec | null;
+    let record: Rec | null | undefined;
+    if (!world || !RECORDS.test(c.collection) || c.collection === 'meta' || c.collection === 'media') record = undefined;
+    else if (c.collection === 'worlds') {
+      if (c.id !== worldId || !now) record = undefined;
+      else if (who === 'gm') record = sent && sent.id === worldId ? asSent(sent) : undefined;
+      else record = sent && sent.id === worldId ? coGmWorld(now, { ...sent, $coGms: coGms }) : undefined;
+    } else if (who === 'cogm' && GM_ONLY.has(c.collection)) record = undefined;
+    else if ((sent && (sent.worldId !== worldId || sent.id !== c.id)) || (now && now.worldId !== worldId) || (!sent && !now)) record = undefined;
+    else record = sent;
+    // (Not theirs to change: as it is. Theirs in part: what of it is.)
+    const same = record !== undefined && alike(record, c.collection === 'worlds' && sent ? asSent(sent) : sent);
+    if (record !== undefined && !alike(record, now)) taken.push({ collection: c.collection, id: c.id, record });
+    if (!same) corrections.push({ collection: c.collection, id: c.id, record: record === undefined ? now : record });
+  }
+  return { taken, corrections };
 }

@@ -108,6 +108,7 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
       return answer === 'ok' ? 'ok' : answer === 'referee_changed' ? 'referee_changed' : 'key_changed';
     },
     removeMember: async (space, user) => (await call('remove_member', { p_space: space, p_user: user })) === true,
+    setCoGmRemoves: async (space, on) => void (await call('set_cogm_removes', { p_space: space, p_on: on })),
     rotateKey: async (space, from, keys, term) => {
       const answer = await call('rotate_key', { p_space: space, p_from: from, p_keys: keys.map((k) => ({ user: k.user, sealed: toBase64(k.sealed) })), p_term: term ?? null });
       if (answer !== 'ok' && answer !== 'key_changed' && answer !== 'people_changed' && answer !== 'referee_changed') throw wrong();

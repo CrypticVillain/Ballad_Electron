@@ -29,6 +29,8 @@ export type Joined = {
   owed(): TableChange[];
   /** Off the table (guest.ts leave). */
   leave(): void;
+  /** Whether this account is a Co-GM there, with the campaign as the table keeps it (`vault` is then the GM's view). */
+  asGm?(): boolean;
 };
 
 export class CloudTransport implements TableTransport {
@@ -83,6 +85,10 @@ export class CloudTransport implements TableTransport {
     if (intent.type === 'act' || !this.online(intent.ownerId)) return false;
     this.campaignFor(intent)?.intend(intent);
     return true;
+  }
+
+  asGm(ownerId: string, worldId: string): boolean {
+    return this.online(ownerId) && this.of(ownerId).some((j) => j.worldId === worldId && j.state.state === 'in' && (j.asGm?.() ?? false));
   }
 
   leaveOnline(ownerId: string, worldId: string): void {

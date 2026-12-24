@@ -65,7 +65,8 @@ export class TableSide {
 
   /** A campaign's records, as the open account may see them (JSON), or null. */
   load(ownerId: string, worldId: string): string | null {
-    const view = campaignView(this.read(ownerId), ownerId, worldId, this.me());
+    // (A Co-GM at a campaign online sees it as its GM does.)
+    const view = campaignView(this.read(ownerId), ownerId, worldId, this.transport.asGm?.(ownerId, worldId) ? ownerId : this.me());
     return view ? JSON.stringify(view.records) : null;
   }
 

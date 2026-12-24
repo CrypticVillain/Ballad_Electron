@@ -47,3 +47,16 @@ export const takesOverQuiet = (table: unknown): boolean => {
   const v = table && typeof table === 'object' ? (table as Record<string, unknown>).takeOverQuiet : undefined;
   return typeof v === 'boolean' ? v : ONLINE_DEFAULTS.takeOverQuiet;
 };
+
+/**
+ * Co-GMs Can Remove Players (the shared table: a Co-GM runs the table): whether a Co-GM whose computer runs the table
+ * may take a player off it (never another Co-GM, never the GM). Off unless the GM turns it on; the server holds it too
+ * (0040 spaces.cogm_removes, which the GM's computer sets from this).
+ */
+export const COGM_DEFAULTS = { cogmRemoves: false } as const;
+export const coGmsRemove = (table: unknown): boolean => {
+  const v = table && typeof table === 'object' ? (table as Record<string, unknown>).cogmRemoves : undefined;
+  return typeof v === 'boolean' ? v : COGM_DEFAULTS.cogmRemoves;
+};
+/** The Table Settings a Co-GM never changes (Playing Online: they're about the GM's own computers, and what a Co-GM may do). */
+export const COGM_FIXED_SETTINGS = ['takeOverQuiet', 'cogmRemoves'] as const;

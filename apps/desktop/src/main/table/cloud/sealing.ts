@@ -8,6 +8,8 @@
  *                  computers have (Libretto's spaceKeys.ts, sealOwn)
  *   a player's     the table's key comes to a player from the GM (seal.ts: sealFromOwner, a key only the two of them
  *                  can work out), so it can't be one the server made up
+ *   from a Co-GM   a key made or handed on by a Co-GM's computer while it runs the table: sealed from them, with the
+ *                  GM's grant that they're a Co-GM (roster.ts), so it still chains from the GM's signature
  *   their own key  a key for each player, for what's theirs alone (whispers to them, their own rolls): sealed to them
  *                  the same way, and kept as one of their records. Nobody else at the table can open what it seals
  *   an invite      the link's secret is after # (the server keeps a hash of a token worked out from it). Its card
@@ -35,14 +37,65 @@ const ownPlace = (space: string, epoch: number) => ({ space, id: `table-key/${ep
 export const sealOwn = (me: Account, key: Bytes, space: string, epoch: number): Promise<Bytes> => sealRecord(key, accountAsKey(me), ownPlace(space, epoch));
 
 /**
- * A table's keys from your copies: the GM's own (sealed with their account key), or a player's from the GM (`gm`: the
- * GM's public key, as the invite named it). Keys after one that doesn't open are left out.
+ * A table's key from a Co-GM whose computer runs the table (they let somebody in, or gave the table a new key, while
+ * the GM's computer was away): who they are (their id and both public keys), the GM's grant for them (roster.ts: the
+ * GM's signature that they're a Co-GM), and the key sealed from them to whoever it's for. Whoever opens it checks the
+ * grant first (openKeys `cogm`): the key counts only by a chain from the GM's signature. As bytes: a mark, their id,
+ * their two keys, the grant (which of the GM's lists, and the signature), then the sealed key.
  */
-export async function openKeys(me: Account, space: string, rows: KeyRow[], gm: Bytes | null): Promise<Map<number, Bytes>> {
+const COGM_COPY = utf8.encode('BCK1');
+const UUID_BYTES = 36;
+export type CoGmCopy = { user: string; key: string; sign: string; grant: { e: number; n: number; sig: string } };
+export async function sealKeyFromCoGm(cogm: Account, grant: { e: number; n: number; sig: string }, key: Bytes, publicKey: Bytes, space: string, epoch: number, to: string): Promise<Bytes> {
+  const sealed = await sealFromOwner(cogm, key, publicKey, space, epoch, to);
+  const sig = fromBase64(grant.sig);
+  if (cogm.userId.length !== UUID_BYTES || sig?.length !== SIGNATURE_BYTES) throw new Error('Not a Co-GM’s grant.');
+  const out = new Uint8Array(COGM_COPY.length + UUID_BYTES + 65 + 65 + 8 + SIGNATURE_BYTES + sealed.length);
+  let at = 0;
+  const put = (b: Uint8Array) => {
+    out.set(b, at);
+    at += b.length;
+  };
+  put(COGM_COPY);
+  put(utf8.encode(cogm.userId));
+  put(cogm.publicKey);
+  put(cogm.signPublic);
+  const view = new DataView(out.buffer);
+  view.setUint32(at, grant.e);
+  view.setUint32(at + 4, grant.n);
+  at += 8;
+  put(sig);
+  put(sealed);
+  return out;
+}
+/** A key's copy read as a Co-GM's: who made it, the grant they show, and the sealed key; null, it isn't one. */
+export function coGmCopy(bytes: Uint8Array): (CoGmCopy & { sealed: Uint8Array }) | null {
+  const head = COGM_COPY.length + UUID_BYTES + 65 + 65 + 8 + SIGNATURE_BYTES;
+  if (bytes.length <= head || COGM_COPY.some((b, i) => bytes[i] !== b)) return null;
+  let at = COGM_COPY.length;
+  const take = (n: number) => bytes.subarray(at, (at += n));
+  const user = text.decode(take(UUID_BYTES));
+  const key = toBase64(take(65));
+  const sign = toBase64(take(65));
+  const view = new DataView(bytes.buffer, bytes.byteOffset + at, 8);
+  at += 8;
+  const sig = toBase64(take(SIGNATURE_BYTES));
+  if (!/^[0-9a-f-]{36}$/.test(user)) return null;
+  return { user, key, sign, grant: { e: view.getUint32(0), n: view.getUint32(4), sig }, sealed: bytes.subarray(at) };
+}
+
+/**
+ * A table's keys from your copies: the GM's own (sealed with their account key), or a player's from the GM (`gm`: the
+ * GM's public key, as the invite named it), or from a Co-GM whose computer ran the table (`cogm` says whether their
+ * grant is the GM's and still counts; without it, none does). Keys after one that doesn't open are left out.
+ */
+export async function openKeys(me: Account, space: string, rows: KeyRow[], gm: Bytes | null, cogm?: (copy: CoGmCopy) => Promise<boolean>): Promise<Map<number, Bytes>> {
   const keys = new Map<number, Bytes>();
   for (const row of [...rows].sort((a, b) => a.epoch - b.epoch)) {
     let key = await openRecord(row.sealed, accountAsKey(me), ownPlace(space, row.epoch));
-    if (key?.length !== KEY_BYTES) key = gm ? await openFromOwner(me, gm, row.sealed, space, row.epoch) : null;
+    const from = key?.length === KEY_BYTES ? null : coGmCopy(row.sealed);
+    if (from) key = cogm && (await cogm(from)) ? await openFromOwner(me, fromBase64(from.key)!, from.sealed, space, row.epoch) : null;
+    else if (key?.length !== KEY_BYTES) key = gm ? await openFromOwner(me, gm, row.sealed, space, row.epoch) : null;
     if (!key || key.length !== KEY_BYTES) continue;
     keys.set(row.epoch, key);
   }
@@ -52,6 +105,7 @@ export async function openKeys(me: Account, space: string, rows: KeyRow[], gm: B
 /** Where a player's own key is bound (not a table's key: a place of its own). */
 const ownKeySpace = (space: string) => `${space}/player-key`;
 export const newPlayerKey = (): Bytes => randomBytes(KEY_BYTES);
+/** (`gm`: whoever seals it, the GM, or a Co-GM whose computer let the player in; the record says which, guest.ts.) */
 export const sealPlayerKey = (gm: Account, key: Bytes, publicKey: Bytes, space: string, player: string): Promise<Bytes> => sealFromOwner(gm, key, publicKey, ownKeySpace(space), 1, player);
 export const openPlayerKey = (me: Account, gmKey: Bytes, sealed: Uint8Array, space: string): Promise<Bytes | null> => openFromOwner(me, gmKey, sealed, ownKeySpace(space), 1);
 
