@@ -428,7 +428,7 @@ test('a Co-GM no longer one: the referee key made again without them, and the se
 test('nobody running the table: a line said in the open reaches the others at once, and is the table\'s once it\'s back', async () => {
   let clock = Date.now();
   const now = () => clock;
-  const t = await online({ now });
+  const t = await online({ now, playing: true });
   const k = await kit(t, now);
   try {
     t.host.beat();

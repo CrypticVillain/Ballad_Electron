@@ -15,7 +15,8 @@ import { makeAccount, openRecord, type Account } from '../../../shared/cloud/sea
 import type { TableChange } from '../../../shared/ipc';
 import { applyChanges, type VaultFile } from '../transport';
 import { FakeTableCloud } from './fakeServer';
-import { canon, CONFLICT_LABEL, freshOwn, OwnSync, owned, type JoinedTable, type OwnFiles, type OwnState } from './own';
+import { OWN_FULL_NOTE } from '../../../shared/table/online';
+import { canon, CONFLICT_LABEL, freshOwn, OWN_FULL_RETRY, OwnSync, owned, type JoinedTable, type OwnFiles, type OwnState } from './own';
 import type { TableServer } from './server';
 
 const SAM_USER = '22222222-2222-4222-8222-222222222222';
@@ -301,4 +302,57 @@ test('a portrait that wasn\'t on the computer when its character went goes once 
   await laptop.sync.run();
   await desktop.sync.run();
   assert.deepEqual(desktop.files.get(`maps/${portrait}`), laptop.files.get(`maps/${portrait}`));
+});
+
+test('the account’s own records full: said once, tried again only every few minutes (Try Again at once), and syncing again once something’s deleted', async () => {
+  const cloud = new FakeTableCloud();
+  const { account } = await makeAccount(SAM_USER);
+  let clock = Date.parse(at(100));
+  const notes: string[] = [];
+  const vault = laptopVault('sam-laptop');
+  const sync = new OwnSync({ server: cloud.as(account.userId), account, local: 'sam-laptop', vault: async () => copy(vault), take: (c) => void applyChanges(vault, copy(c)), keep: () => {}, note: (t) => notes.push(t), now: () => clock }, freshOwn());
+  const desktop = computer(cloud, account, 'sam-desktop', { version: 6 });
+  await sync.run();
+  assert.deepEqual([sync.ok, sync.recordsFull, notes.length], [true, false, 0]);
+  // The account has room for 2 KB more; Sam writes a long journal page.
+  let used = 0;
+  for (const row of cloud.own.get(SAM_USER)!.values()) used += row.sealed.length;
+  cloud.limits.ownRecords = used + 2000;
+  const page = (text: string, minutes: number) => ((vault.scenes as Record<string, Record<string, unknown>>).e1 = { ...rec(vault, 'scenes', 'e1')!, text, updatedAt: at(minutes) });
+  // (Words that don't pack down: sealing compresses.)
+  page(randomBytes(40_000).toString('base64'), 101);
+  const pushes = () => cloud.calls.filter((c) => c.endsWith(' pushOwn')).length;
+  let before = pushes();
+  await sync.run();
+  assert.deepEqual([sync.ok, sync.recordsFull], [false, true], 'refused: no room');
+  assert.deepEqual(notes, [OWN_FULL_NOTE], 'said, once');
+  assert.equal(pushes(), before + 1);
+  // The every-minute look, and other changes here, for the next few minutes: nothing is sent (nothing changed in the account's room).
+  before = pushes();
+  const asks = cloud.calls.length;
+  for (let i = 0; i < 4; i++) {
+    clock += 60_000;
+    await sync.run();
+  }
+  assert.equal(cloud.calls.length, asks, 'not tried again every minute');
+  // After OWN_FULL_RETRY: tried, still full, and not said a second time.
+  clock += OWN_FULL_RETRY;
+  await sync.run();
+  assert.equal(pushes(), before + 1);
+  assert.deepEqual([sync.recordsFull, notes.length], [true, 1]);
+  // Try Again (Account Settings) goes at once, whatever the clock says.
+  await sync.run(true);
+  assert.equal(pushes(), before + 2);
+  assert.equal(sync.recordsFull, true);
+  // Sam cuts the page down: Try Again, and it syncs; the other computer has the page.
+  page('We set out at dawn, and came back.', 110);
+  await sync.run(true);
+  assert.deepEqual([sync.ok, sync.recordsFull], [true, false]);
+  await desktop.sync.run();
+  assert.equal(rec(desktop.vault, 'scenes', 'e1')!.text, 'We set out at dawn, and came back.');
+  // Full again another day: said again.
+  page(randomBytes(40_000).toString('base64'), 120);
+  clock += 60_000;
+  await sync.run();
+  assert.deepEqual([sync.recordsFull, notes.length], [true, 2]);
 });

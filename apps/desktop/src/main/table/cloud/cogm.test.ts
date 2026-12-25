@@ -32,12 +32,12 @@ import { test } from 'node:test';
 import { fromBase64, latestEpoch, makeAccount, type Account } from '../../../shared/cloud/seal';
 import type { TableChange } from '../../../shared/ipc';
 import { ASIDE_BIG_NOTE, REFUSED_NOTE } from '../../../shared/table/online';
-import { TABLE_FILES_MOST } from '../../../shared/table/media';
+import { TABLE_FILES_MOST, UNUSED_FOR } from '../../../shared/table/media';
 import { tableMessage } from '../../../shared/table/protocol';
 import { applyChanges, type VaultFile } from '../transport';
 import { cloudTable, memoryStore } from './fakeTable';
 import { seeded } from './fakeServer';
-import { TableGuest, type GuestDeps } from './guest';
+import { peekInvite, TableGuest, type GuestDeps } from './guest';
 import { TableHost, type HostDeps, type HostState } from './host';
 import { playState, readLedger } from './ledger';
 import { GRANT_FOR, openRoster, sealRoster, type Roster } from './roster';
@@ -128,10 +128,10 @@ async function second(t: Table, o: { server?: TableServer } = {}) {
 }
 
 /** Another player at the table, let in with the GM's link by the GM's computer (`files`: where their computer keeps the table's). */
-async function joins(t: Table, user: string, name: string, o: { link?: string; files?: Map<string, Uint8Array>; letIn?: boolean; now?: () => number } = {}) {
+async function joins(t: Table, user: string, name: string, o: { link?: string; files?: Map<string, Uint8Array>; letIn?: boolean; now?: () => number; /** Their own pictures, beside their vault. */ own?: Map<string, Uint8Array> } = {}) {
   const { account } = await makeAccount(user);
   const shown: TableChange[] = [];
-  const g = await TableGuest.join({ server: t.cloud.as(user), account, name, local: `${name.toLowerCase()}-local`, keep: () => {}, show: (c) => shown.push(...copy(c)), ...(o.files ? { store: memoryStore(o.files) } : {}), ...(o.now ? { now: o.now } : {}) }, o.link ?? (await t.host.invite('The Sunken Lantern')));
+  const g = await TableGuest.join({ server: t.cloud.as(user), account, name, local: `${name.toLowerCase()}-local`, keep: () => {}, show: (c) => shown.push(...copy(c)), ...(o.files ? { store: memoryStore(o.files) } : {}), ...(o.own ? { ownMedia: { read: async (_kind: string, n: string) => o.own!.get(n) ?? null } } : {}), ...(o.now ? { now: o.now } : {}) }, o.link ?? (await t.host.invite('The Sunken Lantern')));
   if (o.letIn !== false) {
     await t.host.upkeep();
     await g.check();
@@ -1145,6 +1145,433 @@ test('a Co-GM\'s grant runs out a month after the GM\'s computer last signed: th
     assert.equal(lee.g.state.state, 'in');
   } finally {
     lee?.g.close();
+    kit.g.close();
+    co.host.close();
+    t.close();
+  }
+});
+
+// -- Phase 11: a Co-GM's own map on a scene nobody was shown ----------------------------------------
+
+test('a Co-GM’s own map on a scene nobody was shown, put there while their computer runs the table: the other Co-GM and the GM, back, see the map, not its placeholder; no player is sent it', async () => {
+  const cellar = `${randomUUID()}.png`;
+  const own = new Map<string, Uint8Array>([[cellar, png(3000)]]);
+  const media = { gm: new Map<string, Uint8Array>(), player: new Map<string, Uint8Array>(), own };
+  const gmVault = vault();
+  (gmVault.playScenes as Record<string, unknown>).s2 = { id: 's2', worldId: 'w1', name: 'The Cellar' };
+  const t = await online({ media, gmVault });
+  const kitFiles = new Map<string, Uint8Array>();
+  const kit = await joins(t, KIT_USER, 'Kit', { files: kitFiles });
+  const lee = await joins(t, LEE_USER, 'Lee');
+  const co = await coGm(t, { own, kept: media.player });
+  let kitHost: TableHost | null = null;
+  try {
+    await t.host.setCoGm(KIT_USER, true);
+    await t.settle();
+    await kit.g.pull();
+    assert.equal(kit.g.cogm, true);
+    // The GM's computer closes; Sam's runs the table. Sam puts a picture of their own on the cellar, which nobody is shown.
+    t.gmAway();
+    await co.host.takeOver();
+    await samDoes(t, [change('playScenes', 's2', { ...rec(co.box.vault, 'playScenes', 's2'), image: cellar })]);
+    for (let i = 0; i < 50 && folder(t, SAM_USER).length < 1; i++) {
+      await co.host.settle();
+      await sleep(20);
+    }
+    await co.host.settle();
+    // Sealed, in Sam's own folder (Sam's, the GM's and the Co-GMs' to read), never where a player reads.
+    assert.equal(folder(t, SAM_USER).length, 1);
+    assert.equal(folder(t, 'table').length, 0, 'nothing for the players: no view shows it');
+    await assert.rejects(t.cloud.as(LEE_USER).getFile(t.host.space, { audience: SAM_USER, name: folder(t, SAM_USER)[0]! }), CloudError);
+    assert.equal(t.cloud.reachable(LEE_USER).files.some((f) => f.audience === SAM_USER), false, 'nothing of it reaches a player, sealed or not');
+    // Kit's computer (the other Co-GM's, waiting): the GM's view shows the cellar's map, fetched from Sam's folder and checked.
+    kitHost = await TableHost.resume(
+      {
+        server: t.cloud.as(KIT_USER),
+        account: kit.account,
+        name: kit.g.gm.name,
+        local: kit.g.gm.user,
+        gm: kit.g.gm,
+        vault: () => ({ version: 1 }),
+        mine: () => {},
+        keep: () => {},
+        takeOverQuiet: () => false,
+        media: {
+          read: async (kind: string, name: string) => kitFiles.get(`${kind}/${name}`) ?? null,
+          library: async () => new Map<string, string>(),
+          has: async (kind: string, name: string) => kitFiles.has(`${kind}/${name}`),
+          write: async (kind: string, name: string, bytes: Uint8Array) => void kitFiles.set(`${kind}/${name}`, new Uint8Array(bytes)),
+        },
+      },
+      { space: t.host.space, worldId: 'w1', invites: {}, people: {} },
+    );
+    assert.equal(kitHost.referee, false);
+    assert.deepEqual(await kitHost.refereeFile(cellar), { where: 'table', kind: 'maps' });
+    assert.deepEqual(kitFiles.get(`maps/${cellar}`), own.get(cellar), 'Kit’s computer has Sam’s map');
+    // The GM's computer, back: it fetches the map for the GM's own windows, and puts nothing at the table twice.
+    await t.gmBack();
+    await t.host.takeOver();
+    for (let i = 0; i < 100 && !media.gm.has(cellar); i++) {
+      await t.settle();
+      await sleep(20);
+    }
+    assert.deepEqual(media.gm.get(cellar), own.get(cellar), 'beside the GM’s vault now');
+    await t.settle();
+    await t.host.tidyNow();
+    assert.equal(folder(t, SAM_USER).length + folder(t, KIT_USER).length, 1, 'still the one sealed copy');
+    assert.equal(folder(t, 'table').length, 0);
+    assert.equal(lee.shown.some((c) => JSON.stringify(c).includes(cellar)), false, 'and a player never heard of it');
+  } finally {
+    kitHost?.close();
+    lee.g.close();
+    kit.g.close();
+    co.host.close();
+    t.close();
+  }
+});
+
+// -- Phase 11: a Co-GM's computer that runs the table deletes what the GM's would (0046) ----------------------------
+
+for (const pushed of [true, false]) {
+  test(`a Co-GM’s computer running the table ${pushed ? 'tidies the table’s files and deletes a player’s portrait once taken (0046)' : 'deletes nothing while the database hasn’t 0046, and nothing breaks'}`, async () => {
+    let clock = Date.now();
+    const now = () => clock;
+    const [cellar, attic, face] = [`${randomUUID()}.png`, `${randomUUID()}.png`, `${randomUUID()}.png`];
+    const own = new Map<string, Uint8Array>([[cellar, png()], [attic, png(3000)]]);
+    const media = { gm: new Map<string, Uint8Array>(), player: new Map<string, Uint8Array>(), own };
+    const gmVault = vault();
+    (gmVault.pcs as Record<string, unknown>).kip = { id: 'kip', worldId: 'w1', ownerAccountId: KIT_USER, name: 'Kip', hp: { current: 9, max: 9, temp: 0 }, updatedAt: '2026-12-20T00:00:00.000Z' };
+    const t = await online({ media, gmVault, now });
+    t.cloud.coGmDeletes = pushed;
+    const kitOwn = new Map<string, Uint8Array>([[face, png(800)]]);
+    const kit = await joins(t, KIT_USER, 'Kit', { now, own: kitOwn });
+    const co = await coGm(t, { own, kept: media.player, now });
+    const scene = (image: string) => change('playScenes', 's1', { ...rec(co.box.vault, 'playScenes', 's1'), image });
+    const settled = async () => {
+      for (let i = 0; i < 5; i++) {
+        await co.host.settle();
+        await sleep(20);
+      }
+    };
+    try {
+      t.gmAway();
+      await co.host.takeOver();
+      assert.equal(await t.cloud.as(SAM_USER).deletesFiles(t.host.space).catch(() => false), pushed);
+      // Kit gives Kip a portrait of their own: it comes sealed to Sam's computer, which takes it in.
+      kit.g.intend(tableMessage({ type: 'changes', from: 'kit-local', ownerId: GM_USER, changes: [change('pcs', 'kip', { ...rec(co.box.vault, 'pcs', 'kip'), ownerAccountId: 'kit-local', portrait: face, updatedAt: '2026-12-21T00:00:00.000Z' })] }));
+      for (let i = 0; i < 100 && !media.player.has(`maps/${face}`); i++) {
+        await kit.g.settle();
+        await settled();
+      }
+      assert.deepEqual(media.player.get(`maps/${face}`), kitOwn.get(face), 'taken in by the computer that runs the table');
+      assert.equal(rec(co.box.vault, 'pcs', 'kip')?.portrait, face);
+      // Taken: Kit's sealed copy at the table goes (0046), or waits for the GM's computer (without).
+      assert.equal(folder(t, KIT_USER).length, pushed ? 0 : 1);
+      // Sam shows the cellar, then the attic in its place: the cellar's map is at the table for nothing.
+      await samDoes(t, [scene(cellar)]);
+      await settled();
+      await samDoes(t, [scene(attic)]);
+      await settled();
+      const maps = folder(t, 'table').length;
+      assert.ok(maps >= 2, 'both maps went to the table');
+      await co.host.tidyNow();
+      assert.equal(folder(t, 'table').length, maps, 'unused, but not for long enough');
+      clock += UNUSED_FOR + 1000;
+      await co.host.tidyNow();
+      assert.equal(folder(t, 'table').length, pushed ? maps - 1 : maps, pushed ? 'a week unused: deleted by the Co-GM’s computer' : 'it waits for the GM’s computer');
+      // What players see is as it was either way: the attic's map, fetchable.
+      assert.equal(rec(kit.g.vault(), 'playScenes', 's1')?.image ?? (await kit.g.pull().then(() => rec(kit.g.vault(), 'playScenes', 's1')?.image)), attic);
+      // The GM's computer takes the table back: Sam's deletes nothing any more (the server refuses), whatever it asks.
+      await t.gmBack();
+      await t.host.takeOver();
+      await t.settle();
+      assert.equal(await t.cloud.as(SAM_USER).deletesFiles(t.host.space).catch(() => false), false);
+      await assert.rejects(t.cloud.as(SAM_USER).deleteFiles(t.host.space, [{ audience: 'table', name: folder(t, 'table')[0]! }]), CloudError);
+      // And the GM's own tidies what was left (the portrait's sealed copy, a player's no view shows: after a week).
+      clock += UNUSED_FOR + 1000;
+      await t.host.tidyNow();
+      clock += UNUSED_FOR + 1000;
+      await t.host.tidyNow();
+      assert.equal(folder(t, KIT_USER).length, 0);
+    } finally {
+      kit.g.close();
+      co.host.close();
+      t.close();
+    }
+  });
+}
+
+test('a Co-GM named no longer deletes nothing at the table, though their computer ran it a moment ago', async () => {
+  const cellar = `${randomUUID()}.png`;
+  const own = new Map<string, Uint8Array>([[cellar, png()]]);
+  const media = { gm: new Map<string, Uint8Array>(), player: new Map<string, Uint8Array>(), own };
+  const t = await online({ media });
+  const co = await coGm(t, { own, kept: media.player });
+  try {
+    await co.host.takeOver();
+    await samDoes(t, [change('playScenes', 's1', { ...rec(co.box.vault, 'playScenes', 's1'), image: cellar })]);
+    for (let i = 0; i < 50 && folder(t, 'table').length < 1; i++) {
+      await co.host.settle();
+      await sleep(20);
+    }
+    assert.equal(folder(t, 'table').length, 1);
+    assert.equal(await t.cloud.as(SAM_USER).deletesFiles(t.host.space), true, 'while a Co-GM whose computer runs the table');
+    // The GM names Sam Co-GM no longer (from their computer, which takes the table back to do it).
+    await t.host.takeOver();
+    await t.host.setCoGm(SAM_USER, false);
+    await t.settle();
+    assert.equal(await t.cloud.as(SAM_USER).deletesFiles(t.host.space), false);
+    await assert.rejects(t.cloud.as(SAM_USER).deleteFiles(t.host.space, [{ audience: 'table', name: folder(t, 'table')[0]! }]), CloudError);
+    assert.equal(folder(t, 'table').length, 1, 'still there');
+  } finally {
+    co.host.close();
+    t.close();
+  }
+});
+
+// -- Phase 11: Replace Invite Links, offered after a Co-GM is named no longer ------------------------------------
+
+test('a Co-GM named no longer: the GM is offered Replace Invite Links, never made to; replaced, the old links let nobody in from any computer, and the new one names the GM’s newest list', async () => {
+  const t = await online();
+  const co = await coGm(t);
+  const peek = (link: string) => peekInvite(t.cloud.as(LEE_USER), link);
+  try {
+    const old = await t.host.invite('The Sunken Lantern');
+    assert.equal(t.host.status().oldLinks, undefined, 'nothing offered while nothing changed');
+    await t.host.setCoGm(SAM_USER, false);
+    await t.settle();
+    assert.equal(t.host.status().oldLinks, true, 'offered');
+    // Offered, not done: every link still works until the GM says.
+    assert.equal((await peek(old)).offer.gm, 'Gwen');
+    const before = (await t.cloud.as(GM_USER).invites(t.host.space)).length;
+    assert.ok(before >= 2);
+    // Keep Them: the offer is put away, the links work on.
+    t.host.keepInvites();
+    assert.equal(t.host.status().oldLinks, undefined);
+    assert.equal((await t.cloud.as(GM_USER).invites(t.host.space)).length, before);
+    assert.equal((await peek(old)).offer.campaign, 'The Sunken Lantern');
+    // Sam a Co-GM again, and no longer again: offered again. This time the GM replaces them.
+    await t.host.setCoGm(SAM_USER, true);
+    assert.equal(t.host.status().oldLinks, undefined, 'naming a Co-GM offers nothing');
+    await t.host.setCoGm(SAM_USER, false);
+    await t.settle();
+    assert.equal(t.host.status().oldLinks, true);
+    const listed = (await rosterRow(t, await tableKeys(t, GM_USER, t.gmAccount))).roster;
+    const fresh = await t.host.replaceInvites('The Sunken Lantern');
+    await t.settle();
+    assert.notEqual(fresh, old);
+    assert.equal(t.host.status().oldLinks, undefined, 'done: not offered any more');
+    assert.deepEqual([(await t.cloud.as(GM_USER).invites(t.host.space)).length, t.host.status().invites], [1, 1], 'one link, the new one');
+    await assert.rejects(peek(old), CloudError, 'the old link has stopped working');
+    // The new one names the newest of the GM's lists: whoever joins with it takes no older one (phase 9).
+    const offered = await peek(fresh);
+    assert.deepEqual(offered.card.floor, { e: listed.epoch, n: listed.n }, 'its floor is the list signed after Sam was named no longer');
+    assert.equal(listed.members.some((m) => m.cogm), false);
+    // Nobody at the table was touched: Sam still plays.
+    assert.equal(t.guest.state.state, 'in');
+    await t.guest.check();
+    assert.equal(t.guest.state.state, 'in');
+    // Somebody new joins with the new link, and is let in.
+    const lee = await joins(t, LEE_USER, 'Lee', { link: fresh });
+    assert.equal(lee.g.state.state, 'in');
+    lee.g.close();
+    // The GM's other computer has only the new link too, though it kept the old ones: it lets nobody in by them.
+    const lap = await second(t);
+    try {
+      assert.equal(Object.keys(lap.host.state.invites).length, 1);
+      assert.deepEqual(Object.keys(lap.host.state.invites), Object.keys(t.host.state.invites));
+    } finally {
+      lap.host.close();
+    }
+  } finally {
+    co.host.close();
+    t.close();
+  }
+});
+
+// -- Phase 11: Co-GMs Can Remove Players, more thoroughly ------------------------------------------------------
+
+/** Table Settings' Co-GMs Can Remove Players, set by the GM in their own window. */
+const setRemoves = async (t: Table, on: boolean) => {
+  const c = change('worlds', 'w1', { ...world(t.gm.vault), tabletop: { ...world(t.gm.vault).tabletop, table: { cogmRemoves: on } }, updatedAt: new Date().toISOString() });
+  applyChanges(t.gm.vault, [copy(c)]);
+  t.host.changed([c]);
+  await t.host.upkeep();
+  await t.settle();
+};
+const without = (v: VaultFile, user: string) => change('worlds', 'w1', { ...world(v), tabletop: { ...world(v).tabletop, members: world(v).tabletop.members.filter((m) => m.accountId !== user) }, updatedAt: new Date().toISOString() });
+const atTable = (t: Table, user: string) => t.cloud.spaces.get(t.host.space)!.members.has(user);
+const epochOf = (t: Table) => t.cloud.spaces.get(t.host.space)!.epoch;
+
+test('Co-GMs Can Remove Players, on, with the GM’s computer running the table: a Co-GM takes a player off through it (a new key for everyone left), never another Co-GM, never the GM', async () => {
+  const t = await online();
+  const kit = await joins(t, KIT_USER, 'Kit');
+  const lee = await joins(t, LEE_USER, 'Lee');
+  const mae = await joins(t, MAE_USER, 'Mae');
+  const co = await coGm(t);
+  try {
+    await setRemoves(t, true);
+    await t.host.setCoGm(KIT_USER, true);
+    await t.settle();
+    await sleep(1100);
+    await co.host.settle();
+    // Sam (a Co-GM, his computer waiting) takes Lee out: the GM's computer judges it, and does it.
+    await samDoes(t, [without(co.box.vault, LEE_USER)]);
+    await t.settle();
+    await t.host.upkeep();
+    await t.settle();
+    assert.equal(atTable(t, LEE_USER), false, 'Lee is off the table');
+    assert.deepEqual(members(t.gm.vault), [SAM_USER, KIT_USER, MAE_USER].sort(), 'and out of the campaign');
+    assert.equal(epochOf(t), 2, 'the table has a new key');
+    assert.deepEqual(co.box.notes, [], 'nothing refused');
+    // The new key reaches everyone left, signed by the GM (whose computer made it); Lee has none of it.
+    for (const g of [kit.g, mae.g, t.guest]) {
+      await g.check();
+      await g.pull();
+      assert.equal(g.state.roster?.epoch, 2);
+      assert.equal(g.state.roster?.by, undefined, 'the GM’s own list');
+      assert.deepEqual(g.state.roster?.members.map((m) => m.user).sort(), [GM_USER, SAM_USER, KIT_USER, MAE_USER].sort());
+    }
+    await lee.g.check();
+    assert.equal(lee.g.state.state, 'out');
+    assert.equal((await t.cloud.as(LEE_USER).keys(t.host.space).catch(() => [])).length, 0, 'no key of the table’s is Lee’s to fetch');
+    // What's published next is sealed with the new key: the others open it, Lee's computer never has it.
+    t.gm.saved([change('playScenes', 's1', { ...(t.gm.vault.playScenes as Record<string, object>).s1, name: 'The Crypt' })]);
+    await t.settle();
+    for (const g of [kit.g, mae.g]) {
+      await g.pull();
+      assert.equal(rec(g.vault(), 'playScenes', 's1')?.name, 'The Crypt');
+    }
+    await lee.g.pull().catch(() => {});
+    assert.equal(rec(lee.g.vault(), 'playScenes', 's1')?.name, 'The Chapel', 'Lee has the table as it was when they left');
+    // Another Co-GM is never a Co-GM's to take off: refused, said once, and Kit stays.
+    await sleep(1100);
+    await co.host.settle();
+    await samDoes(t, [without(co.box.vault, KIT_USER)]);
+    await t.settle();
+    await t.host.upkeep();
+    await t.settle();
+    assert.equal(atTable(t, KIT_USER), true);
+    assert.deepEqual(members(t.gm.vault), [SAM_USER, KIT_USER, MAE_USER].sort());
+    assert.deepEqual(co.box.notes, [REFUSED_NOTE]);
+    assert.equal(epochOf(t), 2, 'no new key for nothing');
+    // And the server itself refuses a Co-GM's computer that asks, whatever it is: another Co-GM, the GM, or (not running the table) a player.
+    const sam = t.cloud.as(SAM_USER);
+    await assert.rejects(sam.removeMember(t.host.space, KIT_USER), CloudError);
+    await assert.rejects(sam.removeMember(t.host.space, GM_USER), CloudError);
+    await assert.rejects(sam.removeMember(t.host.space, MAE_USER), CloudError, 'his computer doesn’t run the table: the GM’s does it for him, or nobody');
+    assert.deepEqual([atTable(t, KIT_USER), atTable(t, GM_USER), atTable(t, MAE_USER)], [true, true, true]);
+  } finally {
+    for (const g of [kit.g, lee.g, mae.g]) g.close();
+    co.host.close();
+    t.close();
+  }
+});
+
+test('Co-GMs Can Remove Players turned off again: a Co-GM’s computer that runs the table takes nobody off from then, and the server refuses it; turned on, it does, and the GM’s computer, back, agrees', async () => {
+  const t = await online();
+  const kit = await joins(t, KIT_USER, 'Kit');
+  const lee = await joins(t, LEE_USER, 'Lee');
+  const co = await coGm(t);
+  const samRuns = async () => {
+    await sleep(1100);
+    await co.host.settle();
+    t.gmAway();
+    await co.host.takeOver();
+  };
+  const gmBack = async () => {
+    await t.gmBack();
+    await t.host.takeOver();
+    await t.settle();
+  };
+  const samRemoves = async (user: string) => {
+    await samDoes(t, [without(co.box.vault, user)]);
+    await co.host.settle();
+    await co.host.upkeep();
+    await co.host.settle();
+    // (The verdict, handed back to Sam's player's side on the same computer.)
+    await t.guest.settle();
+    await sleep(30);
+    await t.guest.settle();
+  };
+  try {
+    // On, then off again before the GM leaves: the table has it off.
+    await setRemoves(t, true);
+    assert.equal(t.cloud.spaces.get(t.host.space)!.cogmRemoves, true);
+    await setRemoves(t, false);
+    assert.equal(t.cloud.spaces.get(t.host.space)!.cogmRemoves, false, 'the server is told as it’s turned off');
+    await samRuns();
+    await samRemoves(LEE_USER);
+    assert.equal(atTable(t, LEE_USER), true, 'off: Sam’s computer, running the table, takes nobody off');
+    assert.deepEqual(co.box.notes, [REFUSED_NOTE], 'said once');
+    assert.equal(epochOf(t), 1);
+    assert.deepEqual(members(co.box.vault), [SAM_USER, KIT_USER, LEE_USER].sort(), 'and the campaign has Lee still');
+    await assert.rejects(t.cloud.as(SAM_USER).removeMember(t.host.space, LEE_USER), CloudError, 'nor does the server let it, asked directly');
+    // The GM's computer, back, turns it on, and leaves again: now Sam's does.
+    await gmBack();
+    assert.deepEqual(members(t.gm.vault), [SAM_USER, KIT_USER, LEE_USER].sort());
+    await setRemoves(t, true);
+    await samRuns();
+    await samRemoves(LEE_USER);
+    assert.equal(atTable(t, LEE_USER), false, 'on: Lee is off the table');
+    assert.equal(epochOf(t), 2, 'with a new key');
+    await kit.g.check();
+    await kit.g.pull();
+    assert.deepEqual([kit.g.state.roster?.epoch, kit.g.state.roster?.by], [2, SAM_USER], 'which Kit takes from Sam’s computer, by the GM’s grant');
+    await lee.g.check();
+    assert.equal(lee.g.state.state, 'out');
+    // The GM's computer, back: Lee is out of the GM's campaign too, the key stays, and the GM signs the list again.
+    await gmBack();
+    assert.deepEqual(members(t.gm.vault), [SAM_USER, KIT_USER].sort());
+    assert.equal(epochOf(t), 2);
+    await kit.g.pull();
+    assert.deepEqual([kit.g.state.roster?.epoch, kit.g.state.roster?.by], [2, undefined]);
+    // The GM turns it off mid-session, while their computer runs the table: a Co-GM's Remove is refused there too.
+    await setRemoves(t, false);
+    await sleep(1100);
+    await co.host.settle();
+    co.box.notes.length = 0;
+    await samDoes(t, [without(co.box.vault, KIT_USER)]);
+    await t.settle();
+    await t.host.upkeep();
+    await t.settle();
+    assert.equal(atTable(t, KIT_USER), true);
+    assert.deepEqual(co.box.notes, [REFUSED_NOTE]);
+    assert.equal(epochOf(t), 2);
+  } finally {
+    kit.g.close();
+    lee.g.close();
+    co.host.close();
+    t.close();
+  }
+});
+
+test('a Co-GM named no longer takes nobody off, with Co-GMs Can Remove Players on: not through the table’s computer, not from the server', async () => {
+  const t = await online();
+  const kit = await joins(t, KIT_USER, 'Kit');
+  const co = await coGm(t);
+  try {
+    await setRemoves(t, true);
+    await sleep(1100);
+    await co.host.settle();
+    const asCoGm = copy(co.box.vault);
+    await t.host.setCoGm(SAM_USER, false);
+    await t.settle();
+    assert.equal(t.guest.cogm, false);
+    // Sam's computer sends what a Co-GM's would (the campaign without Kit): judged as a player's, it changes nothing.
+    await samDoes(t, [without(asCoGm, KIT_USER)]);
+    await t.settle();
+    await t.host.upkeep();
+    await t.settle();
+    assert.equal(atTable(t, KIT_USER), true);
+    assert.deepEqual(members(t.gm.vault), [SAM_USER, KIT_USER].sort());
+    assert.equal(epochOf(t), 1);
+    await assert.rejects(t.cloud.as(SAM_USER).removeMember(t.host.space, KIT_USER), CloudError);
+    await assert.rejects(t.cloud.as(SAM_USER).takeTable(t.host.space, randomUUID()), CloudError, 'nor takes the table to do it');
+    // Kit still plays.
+    await kit.g.check();
+    assert.equal(kit.g.state.state, 'in');
+  } finally {
     kit.g.close();
     co.host.close();
     t.close();

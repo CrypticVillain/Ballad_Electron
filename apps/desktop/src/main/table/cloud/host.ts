@@ -82,7 +82,7 @@ import { fileKey, fileName, linkKeys, newPlayerKey, newRefereeKey, openFile, ope
 import { BATCH_MOST, CloudError, GM_TOPIC, measureClock, REFEREE_AUDIENCE, type RecordPut, type TableChannel, type TableServer } from './server';
 import { committed, partKey, partsOf, readLedger, type HeldRow, type PartRef, type PartRow, type PlayRow } from './ledger';
 import { campaignRecords } from './own';
-import { CAPS, Counts, fitsLive, FRAME_MOST, framed, FRESH, isLiveFrame, paced, PLAYER_AWAY_AFTER, RECENT_MOST } from './live';
+import { CAPS, Counts, fitsLive, FRAME_MOST, framed, FRESH, IDLE_AWAY_AFTER, IDLE_EVERY, IDLE_GRACE, isLiveFrame, paced, PLAYER_AWAY_AFTER, RECENT_MOST } from './live';
 import { bytesFit, FILE_MOST, manifestHolds, mediaIn, mediaKind, type Manifest, type MediaKind, type TableRoom } from '../../../shared/table/media';
 import { HostFiles, sha, type HostFilesState } from './files';
 import { STALE_AFTER } from './guest';
@@ -131,6 +131,13 @@ export type HostState = {
   stream?: string;
   q?: number;
   outbox?: Aside[];
+  /** Invite links the GM replaced (their ids, the newest REVOKED_MOST): no computer of the GM's, nor a Co-GM's, lets anybody in by one. */
+  revoked?: string[];
+  /**
+   * A Co-GM was named no longer while invite links made before it still work (phase 11): the GM is offered Replace
+   * Invite Links, until they take it or say no (OLD_LINKS_NOTE says why).
+   */
+  oldLinks?: true;
 };
 /**
  * What the computers that may run the table are told of a file of the campaign's that the table's view doesn't show (an
@@ -170,7 +177,7 @@ type Aside = { q: number; changes: TableChange[]; made: number; big?: AsideFile;
 type AsideFile = PlayerFile & { to: string };
 
 /** What of a HostState goes to the GM's other computers with the referee's state (not which computer this is). */
-type Shared = Omit<HostState, 'computer' | 'term' | 'stream' | 'q' | 'outbox'>;
+type Shared = Omit<HostState, 'computer' | 'term' | 'stream' | 'q' | 'outbox' | 'oldLinks'>;
 
 export type HostDeps = {
   server: TableServer;
@@ -248,6 +255,8 @@ const WAITING_MOST = 100;
 /** How many records made by a Co-GM at the table are remembered as theirs to delete (the newest). */
 const MADE_MOST = 2000;
 const VERDICTS_KEPT = 50;
+/** How many replaced invite links are remembered as replaced. */
+const REVOKED_MOST = 500;
 /** How many of one player's computers' streams are remembered at once (each start of Ballad is a new one). */
 const STREAMS_MOST = 8;
 /**
@@ -269,6 +278,14 @@ type Sent = { rid: string; version: number; json: string };
 const ROSTER = '\u0000roster';
 const PLAYER_KEY = '\u0000key';
 export const HERE_EVERY = 10_000;
+/** A computer that just joined an idle table is answered with "here" at most this often. */
+const HI_GAP = 5000;
+/** The look at whether the table's computer is quiet comes every second: not for this long, this computer slept. */
+const SLEPT = 15_000;
+/** One of a player's computers, as it last said it's at the table: when, whether its Play window is on it, and whether it said so as one that says it rarely (`idle`: live.ts IDLE_EVERY). */
+type Seen = { at: number; watching: boolean; idle?: boolean };
+/** How long after it was last heard a player's computer still counts as at the table. */
+const awayAfter = (p: Seen) => (p.idle ? IDLE_AWAY_AFTER : PLAYER_AWAY_AFTER);
 /** How often what's kept aside is sent again until the computer that runs the table answers. */
 const ASIDE_EVERY = 3000;
 
@@ -293,9 +310,13 @@ function mergeShared(mine: HostState, theirs: Partial<Shared>): HostState {
     if (!was || was.q < t.q) taken[stream] = { q: t.q, at: Math.max(t.at, was?.at ?? 0) };
   }
   const files = theirs.files && typeof theirs.files === 'object' ? { known: { ...(theirs.files.known ?? {}), ...(mine.files?.known ?? {}) }, unused: { ...(theirs.files.unused ?? {}), ...(mine.files?.unused ?? {}) } } : mine.files;
+  // (Invite links the GM replaced, on whichever computer: they let nobody in from any of them.)
+  const revoked = [...new Set([...(mine.revoked ?? []), ...(Array.isArray(theirs.revoked) ? theirs.revoked.filter((x) => typeof x === 'string') : [])])].slice(-REVOKED_MOST);
+  const gone = new Set(revoked);
   return {
     ...mine,
-    invites: { ...(typeof theirs.invites === 'object' ? theirs.invites : {}), ...mine.invites },
+    invites: Object.fromEntries(Object.entries({ ...(typeof theirs.invites === 'object' ? theirs.invites : {}), ...mine.invites }).filter(([id]) => !gone.has(id))),
+    ...(revoked.length ? { revoked } : {}),
     // (Who was let in, with their keys, as the last computer to run the table had them: it's the newer.)
     people: { ...mine.people, ...(typeof theirs.people === 'object' ? theirs.people : {}) },
     ...(files ? { files } : {}),
@@ -334,7 +355,7 @@ export class TableHost {
   private readonly counts = new Counts();
   private readonly times = new Map<string, number[]>();
   /** Who's at the table: when each of each player's computers (by its session) last said so (this computer's clock), and whether its Play window is open on it. */
-  private readonly presence = new Map<string, Map<string, { at: number; watching: boolean }>>();
+  private readonly presence = new Map<string, Map<string, Seen>>();
   /** Whether this computer runs the table now (phase 6), or waits while another of the GM's does; its term. */
   private role: 'referee' | 'standby' = 'standby';
   private term = 0;
@@ -490,7 +511,7 @@ export class TableHost {
     await this.upkeep().catch(() => {});
     await this.publish().catch(() => this.later());
     this.beat();
-    this.beating = setInterval(() => this.beat(), HERE_EVERY);
+    this.beating = setInterval(() => this.tick(), HERE_EVERY);
     this.beating.unref?.();
     // (Waiting: if the computer running the table goes quiet, this one may take over by itself.)
     this.heard = this.now();
@@ -506,10 +527,18 @@ export class TableHost {
   private async quiet() {
     // (What's kept aside for the computer that runs the table, not answered yet: again every few seconds.)
     if (!this.closed && this.role !== 'referee' && this.state.outbox?.length && this.now() - this.asideAt >= ASIDE_EVERY) void this.sendAside();
+    // (This computer slept, or was too busy to look for a while: the table's computer wasn't quiet, this one wasn't
+    // listening. Its wait starts again.)
+    const real = Date.now();
+    if (real - this.looked > SLEPT) this.heard = this.now();
+    this.looked = real;
     if (this.closed || this.role === 'referee' || this.taking || !(this.deps.takeOverQuiet?.() ?? false)) return;
     // (A Co-GM's computer whose grant from the GM has run out: nobody would take what it signs. It waits for the GM's.)
     if (this.deps.gm && !this.myGrant()) return;
-    const after = this.deps.quietAfter ?? (this.deps.gm ? CAPS.coGmQuiet : CAPS.quiet);
+    // (Play opened here on an idle table: its computer should answer now, and the usual wait starts.)
+    if (this.refIdle && (this.deps.watching?.() ?? false)) this.woken();
+    // (An idle table's computer says it's here rarely: its silence means nothing until that long has passed too.)
+    const after = (this.deps.quietAfter ?? (this.deps.gm ? CAPS.coGmQuiet : CAPS.quiet)) + (this.refIdle ? IDLE_AWAY_AFTER : 0);
     if (this.now() - this.heard < after) return;
     this.taking = true;
     try {
@@ -523,6 +552,16 @@ export class TableHost {
     }
   }
   private taking = false;
+  /** When this computer last looked whether the table's is quiet (the real clock: a long gap means it slept). */
+  private looked = Date.now();
+  /** Whether the table's computer last said the table is idle (nobody's Play window on it: it beats rarely, phase 11). */
+  private refIdle = false;
+  /** Somebody's Play window is on a table its computer called idle: it should say it's here at once; the usual wait starts now. */
+  private woken() {
+    if (!this.refIdle) return;
+    this.refIdle = false;
+    this.heard = this.now();
+  }
 
   /** (For tests: whether this computer would take over now, and does.) */
   async quietNow(): Promise<void> {
@@ -679,6 +718,11 @@ export class TableHost {
   private become(role: 'referee' | 'standby') {
     if (this.role === role) return;
     this.role = role;
+    // (Whether a Co-GM's computer may delete files is asked again each time it takes the table; and what's at the
+    // table, afresh: another computer ran it meanwhile.)
+    this.deletes = undefined;
+    this.refKnown = false;
+    if (role === 'referee') this.files?.fresh();
     if (role === 'standby') this.owedVerdicts.clear();
     this.deps.told?.();
   }
@@ -910,9 +954,11 @@ export class TableHost {
   private async hearHere(payload: unknown) {
     if (this.closed || !isLiveFrame(payload) || payload.a !== 'table' || payload.f === this.session) return;
     for (const sign of this.signers()) {
-      const data = (await openLiveFrame(payload, this.keys, this.space, 'here', sign).catch(() => undefined)) as { at?: unknown } | undefined;
+      const data = (await openLiveFrame(payload, this.keys, this.space, 'here', sign).catch(() => undefined)) as { at?: unknown; idle?: unknown; left?: unknown } | undefined;
       if (data && typeof data.at === 'number' && Math.abs(this.now() - data.at) <= FRESH) {
         this.heard = this.now();
+        // (Its Ballad quit, and said so: its silence from now on means what it means, the usual wait.)
+        this.refIdle = data.idle === true && data.left !== true;
         // (What's kept aside for the computer that runs the table: again, until it answers.)
         void this.sendAside();
         // (Waiting: what the table's computer wrote since, if anything, taken in: a write that went live isn't told of by the server.)
@@ -1350,7 +1396,8 @@ export class TableHost {
         if (await this.sendLive(written)) untold = false;
         // The campaign changed where no view for the table shows it (a hidden token moved), and a Co-GM is here: their
         // computer shows the GM's view, so it's told at once, on the referees' topic alone, rather than at the next "here".
-        if (quiet && play.length && !written.some((w) => w.audience === 'table' && w.change) && this.coGms().some((u) => this.personNow(u).here)) {
+        // (And while the table is idle: a waiting computer hears "here" only every few minutes then.)
+        if (quiet && play.length && !written.some((w) => w.audience === 'table' && w.change) && (this.idleSaid > 0 || this.coGms().some((u) => this.personNow(u).here))) {
           void this.channel?.send('records', {}, 'wrote', GM_TOPIC).catch(() => {});
         }
       } finally {
@@ -1450,7 +1497,7 @@ export class TableHost {
 
   /** What goes to the GM's other computers with the referee's state: all but which computer this is. */
   private shared(): Shared {
-    const { computer: _c, term: _t, stream: _s, q: _q, outbox: _o, ...rest } = this.state;
+    const { computer: _c, term: _t, stream: _s, q: _q, outbox: _o, oldLinks: _l, ...rest } = this.state;
     return rest;
   }
 
@@ -1468,8 +1515,10 @@ export class TableHost {
 
   /** The table's files no view refers to any more: marked, and deleted after a while (files.ts). */
   private async tidy(now = false) {
-    // (A Co-GM's computer deletes nothing at the table: tidying is the GM's own.)
-    if (!this.files || this.closed || !this.gmsOwn) return;
+    if (!this.files || this.closed) return;
+    // A Co-GM's computer tidies only while it runs the table, knowing what the Co-GMs are told of (so it deletes
+    // nothing of that), and if the server lets it (0046: without it, tidying waits for the GM's own, as before).
+    if (!this.gmsOwn && (this.role !== 'referee' || !this.refKnown || !this.roster || !(await this.mayDelete()))) return;
     // (A file in the folder of somebody who isn't a Co-GM any more: gone at once, not in a week.)
     if (this.refGone.length) {
       const gone = this.refGone.splice(0);
@@ -1488,6 +1537,15 @@ export class TableHost {
 
   /** What the Co-GMs are told of now (by file), and files to delete at once (in the folder of somebody named Co-GM no longer). */
   private refUsed = new Map<string, RefFile>();
+  /** A Co-GM's computer: whether `refUsed` is what the referee's records say now (it tidies only then). */
+  private refKnown = false;
+  /** A Co-GM's computer: whether the server lets it delete the table's files while it runs the table (0046), as last asked. */
+  private deletes: boolean | undefined;
+  private async mayDelete(): Promise<boolean> {
+    if (this.gmsOwn) return true;
+    if (this.role !== 'referee') return false;
+    return (this.deletes ??= await this.deps.server.deletesFiles(this.space).catch(() => false));
+  }
   private readonly refGone: { audience: string; name: string }[] = [];
   private readonly fetching = new Map<string, Promise<Uint8Array | null>>();
 
@@ -1504,7 +1562,8 @@ export class TableHost {
    * Null: not this computer's to say (a Co-GM's: the rows stay as the GM's computer left them).
    */
   private async refereeFiles(shown: Set<string>): Promise<Map<string, RefFile> | null> {
-    if (!this.gmsOwn || !this.records) return null;
+    if (!this.records) return null;
+    if (!this.gmsOwn) return this.coGmFiles(shown);
     const out = new Map<string, RefFile>();
     const cogms = this.coGms().sort();
     const holder = !this.files || !cogms.length ? undefined : cogms.includes(this.state.holder ?? '') ? this.state.holder : cogms[0];
@@ -1516,20 +1575,36 @@ export class TableHost {
     }
     if (holder && this.files) {
       const names = [...mediaIn([...this.campaign().values()].map((c) => c.record))].filter((n) => !shown.has(n));
-      const want = new Set<string>();
+      // (Which folder each goes in, or is in already: the holder's, unless a Co-GM's computer put it in its own.)
+      const wants = new Map<string, Set<string>>([[holder, new Set<string>()]]);
       for (const name of names) {
         // (Only one player's view shows it: it's at the table for them, and the Co-GMs read every folder.)
         const theirs = [...this.manifests].find(([audience, list]) => audience !== 'table' && audience !== holder && (list.get(name) as Manifest | undefined)?.o);
-        if (theirs) out.set(name, { ...(theirs[1].get(name) as Manifest), a: theirs[0] });
-        else want.add(name);
+        if (theirs) {
+          out.set(name, { ...(theirs[1].get(name) as Manifest), a: theirs[0] });
+          continue;
+        }
+        // Told of already, its sealed object in a Co-GM's folder (put there by this computer, another of the GM's, or
+        // a Co-GM's that ran the table: phase 11, a Co-GM's own map on a scene nobody was shown): it stays as it is,
+        // never put there twice; and this computer fetches it if it hasn't the file, for the GM's own windows.
+        const told = this.refFile(name);
+        const at = told && !told.missing && told.o && told.k && told.a && cogms.includes(told.a) ? told.a : holder;
+        if (at === told?.a) {
+          const { a: _a, ...m } = told;
+          await this.files.adopt(at, name, m).catch(() => {});
+          void this.takeRef(name, told);
+        }
+        wants.set(at, (wants.get(at) ?? new Set<string>()).add(name));
       }
-      const made = (await this.files.manifestsFor(new Map([[holder, want]]))).get(holder);
-      for (const name of want) {
-        const m = made?.get(name);
-        // (This computer of the GM's hasn't the file itself, but it's at the table from another: as it was told.)
-        const was = m?.missing === 'gone' ? this.refFile(name) : null;
-        if (was && !was.missing && (!was.a || cogms.includes(was.a))) out.set(name, was);
-        else if (m) out.set(name, m.o ? { ...m, a: holder } : m);
+      const made = await this.files.manifestsFor(wants);
+      for (const [folder, list] of wants) {
+        for (const name of list) {
+          const m = made.get(folder)?.get(name);
+          // (This computer of the GM's hasn't the file itself, but it's at the table from another: as it was told.)
+          const was = m?.missing === 'gone' ? this.refFile(name) : null;
+          if (was && !was.missing && (!was.a || cogms.includes(was.a))) out.set(name, was);
+          else if (m) out.set(name, m.o ? { ...m, a: folder } : m);
+        }
       }
     }
     // What was told before, in the folder of somebody who isn't a Co-GM now, and no view shows: deleted at once.
@@ -1544,6 +1619,52 @@ export class TableHost {
     }
     this.refUsed = out;
     return out;
+  }
+
+  /**
+   * A Co-GM's computer running the table (phase 11): the rows as they are, and, for a file the campaign's records refer
+   * to that no view shows and the rows don't tell of (a map this Co-GM, or another through this computer, put on a
+   * scene nobody was shown yet, while the GM's computer is away), one more: the file sealed in this Co-GM's own folder
+   * at the table (theirs to add to; the GM and the Co-GMs read it, no player), and where it is. So the GM's computer,
+   * back, and another Co-GM's show the map, not its placeholder. Within what one player may put at a table (0038).
+   */
+  private async coGmFiles(shown: Set<string>): Promise<Map<string, RefFile> | null> {
+    const media = this.deps.media;
+    if (!this.files || !media?.has || !this.myGrant()) return null;
+    const played = this.state.played ?? 0;
+    const out = new Map<string, RefFile>();
+    for (const [k, row] of this.rows) {
+      const was = k.startsWith(REF_FILE) ? (committed(row, played) as RefFile | null | undefined) : null;
+      if (was) out.set(k.slice(REF_FILE.length), was);
+    }
+    // (What tidying must leave alone: everything the Co-GMs are told of.)
+    this.refUsed = out;
+    this.refKnown = true;
+    const me = this.deps.account.userId;
+    const want = new Set<string>();
+    for (const name of mediaIn([...this.campaign().values()].map((c) => c.record))) {
+      if (shown.has(name)) continue;
+      const told = this.refFile(name);
+      // (Told of already: as the GM's computer, this one or another Co-GM's left it.)
+      if (told && !told.missing) continue;
+      const kind = mediaKind(name);
+      if (kind && (await media.has(kind, name).catch(() => false))) want.add(name);
+    }
+    if (!want.size) return out;
+    const made = (await this.files.manifestsFor(new Map([[me, want]]))).get(me);
+    for (const name of want) {
+      const m = made?.get(name);
+      if (m && !m.missing) out.set(name, m.o ? { ...m, a: me } : m);
+    }
+    return out;
+  }
+
+  /** The GM's computer: a file a Co-GM's computer put at the table for the referees, which this one hasn't: fetched, for the GM's own windows (and to put there itself if that Co-GM is named no longer). */
+  private async takeRef(name: string, m: RefFile) {
+    const media = this.deps.media;
+    if (!media?.has || !media.write || this.closed) return;
+    if (await media.has(m.kind, name).catch(() => true)) return;
+    if (await this.fetchRef(name).catch(() => null)) this.deps.told?.();
   }
 
   /** What the referee's records say of a file no view shows (a Co-GM's computer asks), or null: nothing, or nothing shaped as it should be. */
@@ -1682,15 +1803,45 @@ export class TableHost {
   beat(): void {
     // (Only the computer that runs the table says the GM is here: the other of theirs is only watching.)
     if (this.closed || !this.channel || this.role !== 'referee') return;
-    this.beaten = sealLiveFrame(this.deps.account, this.keys, this.epoch(), this.space, 'here', 'table', this.session, ++this.count, { at: this.now(), watching: this.deps.watching?.() ?? false })
+    const idle = this.idleNow();
+    // (Gone idle: said twice, a beat apart, so one lost on the way doesn't read as this computer gone.)
+    this.idleSaid = idle ? this.idleSaid + 1 : 0;
+    this.beatAt = this.now();
+    const said = { at: this.now(), watching: this.deps.watching?.() ?? false, ...(idle ? { idle: true } : {}) };
+    this.beaten = sealLiveFrame(this.deps.account, this.keys, this.epoch(), this.space, 'here', 'table', this.session, ++this.count, said)
       .then((frame) => this.channel?.send('here', frame, 'here'))
       .catch(() => {});
-    this.deps.loop?.toGuest('here', 'table', this.session, { at: this.now(), watching: this.deps.watching?.() ?? false });
+    this.deps.loop?.toGuest('here', 'table', this.session, said);
     // (The GM's word for its Co-GMs, signed a day ago or more: signed again while this computer is at the table.)
     const r = this.roster;
     if (this.gmsOwn && r && !r.by && r.members.some((m) => m.cogm) && !(typeof r.t === 'number' && this.now() - r.t < GRANT_RENEW)) void this.upkeep().catch(() => {});
   }
   private beaten: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Whether anybody's Play window is on the table (phase 11): this computer's, or a player's computer that said so
+   * lately. Nobody's, for IDLE_GRACE: the table is idle, and this computer says it's here only every IDLE_EVERY.
+   */
+  private idleNow(): boolean {
+    const now = this.now();
+    let playing = this.deps.watching?.() ?? false;
+    for (const theirs of this.presence.values()) for (const p of theirs.values()) if (p.watching && now - p.at < PLAYER_AWAY_AFTER) playing = true;
+    if (playing) this.playedAt = now;
+    return now - this.playedAt >= IDLE_GRACE;
+  }
+  /** When a Play window was last on the table, when this computer last said it's here, and how many times it has said the table is idle since it went idle. */
+  private playedAt = Number.NEGATIVE_INFINITY;
+  private beatAt = 0;
+  private idleSaid = 0;
+  /** Every HERE_EVERY: "here", unless the table is idle and it was said lately enough. */
+  private tick() {
+    if (this.idleNow() && this.idleSaid >= 2 && this.now() - this.beatAt < IDLE_EVERY) return;
+    this.beat();
+  }
+  /** (For tests: whether this computer takes the table to be idle.) */
+  get idle(): boolean {
+    return this.idleNow();
+  }
 
   // -- A player's computer, live (phase 3) ------------------------------------
 
@@ -1734,12 +1885,20 @@ export class TableHost {
    */
   private saw(user: string, session: string, data: Record<string, unknown>) {
     const before = this.personNow(user);
-    const theirs = this.presence.get(user) ?? new Map<string, { at: number; watching: boolean }>();
+    const theirs = this.presence.get(user) ?? new Map<string, Seen>();
     this.presence.set(user, theirs);
+    const watching = data.watching === true && data.left !== true;
     if (data.left === true) theirs.delete(session);
-    else theirs.set(session, { at: this.now(), watching: data.watching === true });
+    else theirs.set(session, { at: this.now(), watching, idle: data.idle === true && !watching });
     // (Computers not heard from in a long while: forgotten.)
-    for (const [k, v] of theirs) if (this.now() - v.at > 4 * PLAYER_AWAY_AFTER) theirs.delete(k);
+    for (const [k, v] of theirs) if (this.now() - v.at > 4 * awayAfter(v)) theirs.delete(k);
+    // A Play window on a table that was idle: its computer says it's here at once (and every 10 s again), and a
+    // computer waiting starts its usual wait for that. A computer that just joined an idle table is answered too (it
+    // would wait minutes for the next "here").
+    if (this.role === 'referee') {
+      const was = this.idleSaid > 0;
+      if ((watching && was) || (data.hi === true && data.left !== true && was && this.now() - this.beatAt > HI_GAP)) this.beat();
+    } else if (watching) this.woken();
     const after = this.personNow(user);
     if (before.here !== after.here || before.watching !== after.watching || before.computers !== after.computers) this.deps.told?.();
   }
@@ -1747,7 +1906,7 @@ export class TableHost {
   /** Whether a player is here (any computer of theirs said so lately), watching (any one's Play window), on how many computers. */
   private personNow(user: string): { here: boolean; watching: boolean; computers: number } {
     const now = this.now();
-    const fresh = [...(this.presence.get(user)?.values() ?? [])].filter((p) => now - p.at < PLAYER_AWAY_AFTER);
+    const fresh = [...(this.presence.get(user)?.values() ?? [])].filter((p) => now - p.at < awayAfter(p));
     return { here: fresh.length > 0, watching: fresh.some((p) => p.watching), computers: fresh.length };
   }
 
@@ -1861,9 +2020,14 @@ export class TableHost {
         const bytes = sealed && sealed.length <= FILE_MOST + 4096 ? await openFile(fromBase64(f.k)!, sealed, this.space, f.o) : null;
         if (!bytes || bytes.length !== f.n || sha(bytes) !== f.h || !bytesFit(name, bytes)) continue;
         await media.write(kind, name, bytes);
-        // (Taken: the player's copy at the table goes; the table gets the GM's, as any of theirs.)
-        await this.deps.server.deleteFiles(this.space, [{ audience: user, name: f.o }]).catch(() => {});
-        this.files?.forget(user, f.o);
+        // (Taken: the player's copy at the table goes; the table gets the GM's, as any of theirs. A Co-GM's computer
+        // without 0046 can't: it stays until the GM's own tidies.)
+        if (await this.mayDelete()) {
+          await this.deps.server.deleteFiles(this.space, [{ audience: user, name: f.o }]).then(
+            () => this.files?.forget(user, f.o),
+            () => {},
+          );
+        }
       } catch {
         // (Not now: the portrait shows its initials until it comes with another change.)
       }
@@ -2242,6 +2406,8 @@ export class TableHost {
       if (!p) return;
       const { cogm: _was, ...rest } = p;
       this.state = { ...this.state, people: { ...this.state.people, [user]: on ? { ...rest, cogm: true } : rest } };
+      // (Named no longer, with invite links about that were made before: the GM is offered new ones, never made to.)
+      if (!on && p.cogm && Object.keys(this.state.invites).length) this.state = { ...this.state, oldLinks: true };
       this.deps.keep(this.state);
       this.stateDirty = true;
       this.keyCopies();
@@ -2249,6 +2415,42 @@ export class TableHost {
       this.dirtyAfterUpkeep = null;
     });
     await this.publish();
+    this.deps.told?.();
+  }
+
+  /**
+   * Replace Invite Links (offered after a Co-GM is named no longer; the GM's choice): every invite link made so far
+   * stops working (deleted on the server, its secret forgotten here: nobody is let in by one any more), and a new one
+   * is made, which names the newest of the GM's lists (sealing.ts Card.floor), so whoever joins with it takes no
+   * older list and no Co-GM named no longer, whatever the server shows them. People already at the table stay.
+   */
+  async replaceInvites(campaign: string): Promise<string> {
+    if (!this.gmsOwn || this.closed) throw new Error('Only the GM replaces the invite links.');
+    if (this.role !== 'referee') await this.takeOver();
+    // (Anybody a Co-GM's computer let in with an old link is looked at first, while this computer still knows the link.)
+    await this.upkeep();
+    await this.publish();
+    await this.inLine(async () => {
+      const there = await this.deps.server.invites(this.space);
+      const ids = [...new Set([...there.map((i) => i.id), ...Object.keys(this.state.invites)])];
+      for (const id of ids) await this.deps.server.deleteInvite(id);
+      const { oldLinks: _was, ...rest } = this.state;
+      this.state = { ...rest, invites: {}, revoked: [...(this.state.revoked ?? []), ...ids].slice(-REVOKED_MOST) };
+      this.inviteCount = 0;
+      this.deps.keep(this.state);
+      this.stateDirty = true;
+    });
+    const link = await this.invite(campaign);
+    this.deps.told?.();
+    return link;
+  }
+
+  /** The GM keeps the old invite links (the offer above, declined): not offered again until another Co-GM is named no longer. */
+  keepInvites(): void {
+    if (!this.state.oldLinks) return;
+    const { oldLinks: _was, ...rest } = this.state;
+    this.state = rest;
+    this.deps.keep(this.state);
     this.deps.told?.();
   }
 
@@ -2269,10 +2471,10 @@ export class TableHost {
   }
 
   /** What the GM's windows show of the table. */
-  status(): Pick<OnlineCampaign, 'people' | 'invites' | 'standby'> {
+  status(): Pick<OnlineCampaign, 'people' | 'invites' | 'standby' | 'oldLinks'> {
     const at = new Map(this.people().map((p) => [p.user, p]));
     const people: OnlinePerson[] = [...Object.entries(this.state.people).map(([user, p]) => ({ user, name: p.name, state: 'in' as const, here: at.get(user)?.here ?? false, watching: at.get(user)?.watching ?? false, ...(p.cogm ? { cogm: true } : {}) })), ...[...this.waiting].filter(([u]) => !this.state.people[u]).map(([user, name]) => ({ user, name, state: 'waiting' as const }))];
-    return { people, invites: Object.keys(this.state.invites).length || this.inviteCount, standby: this.role !== 'referee' };
+    return { people, invites: Object.keys(this.state.invites).length || this.inviteCount, standby: this.role !== 'referee', ...(this.state.oldLinks && this.gmsOwn ? { oldLinks: true } : {}) };
   }
 
   /** Stops (signed out, the app closing): nothing more is sent. The table stays: players see the last published state. */
@@ -2288,6 +2490,22 @@ export class TableHost {
     this.files?.close();
     this.channel?.leave();
     this.channel = null;
+  }
+
+  /**
+   * Ballad quits here (or the account signs out): the computer that runs the table says it's going (`left`), so nobody
+   * waits out an idle table's long silence to learn it; then as close(). A crash says nothing: the silence tells.
+   */
+  async quit(): Promise<void> {
+    const channel = this.channel;
+    if (!this.closed && channel && this.role === 'referee') {
+      const said = { at: this.now(), watching: false, left: true };
+      this.deps.loop?.toGuest('here', 'table', this.session, said);
+      await sealLiveFrame(this.deps.account, this.keys, this.epoch(), this.space, 'here', 'table', this.session, ++this.count, said)
+        .then((frame) => channel.send('here', frame, 'here'))
+        .catch(() => {});
+    }
+    this.close();
   }
 
   /** Takes the campaign offline: its table goes, with everything published, for everyone. */

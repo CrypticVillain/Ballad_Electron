@@ -7,6 +7,7 @@
 import { RouterProvider } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { toast } from 'sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { createWorld } from '@/lib/actions';
 import { seedStarterContent } from '@/lib/seed';
@@ -43,6 +44,8 @@ if (window.location.hash.startsWith('#/play-window')) {
   // and the file is written on request before Play reads it.
   window.api.table?.onChanges((changes) => useVault.getState().applyRemote(changes as Change[]));
   window.api.table?.onFlush(() => useVault.getState().flush());
+  // Something the table's side says to whoever sits here (the Monospace account has no room left for this account's things).
+  window.api.table?.online.onNote((text) => toast.error(text, { duration: 30_000 }));
   // The accounts that play this account's sheets, labelled with their characters for the account menu.
   void syncPlayers();
 

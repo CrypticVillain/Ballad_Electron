@@ -51,14 +51,14 @@ test('a GM and eight players on a slow, lossy network play a round, the GM drops
   let shift = 0;
   const now = () => Date.now() + shift;
   const first = PLAYERS[0]!;
-  const t = await cloudTable({ gm: GM, player: { id: first.local, name: first.name, email: '' }, gmVault: vault(), playerVault: { version: 12 }, worldId: 'w1', gmUser: GM_USER, playerUser: first.user, now });
+  const t = await cloudTable({ gm: GM, player: { id: first.local, name: first.name, email: '' }, gmVault: vault(), playerVault: { version: 12 }, worldId: 'w1', gmUser: GM_USER, playerUser: first.user, now, playing: true });
   const guests: { p: (typeof PLAYERS)[number]; g: TableGuest }[] = [{ p: first, g: t.guest }];
   try {
     // Seven more join with the GM's link and are let in.
     const link = await t.host.invite('The Goblin Road');
     for (const p of PLAYERS.slice(1)) {
       const { account } = await makeAccount(p.user);
-      const g = await TableGuest.join({ server: t.cloud.as(p.user), account, name: p.name, local: p.local, keep: () => {}, show: () => {}, now }, link);
+      const g = await TableGuest.join({ server: t.cloud.as(p.user), account, name: p.name, local: p.local, keep: () => {}, show: () => {}, now, watching: () => true }, link);
       guests.push({ p, g });
     }
     await t.host.upkeep();

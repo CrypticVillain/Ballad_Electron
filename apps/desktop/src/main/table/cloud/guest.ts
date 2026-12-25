@@ -67,7 +67,7 @@ import { inviteParts, REFUSED_NOTE, STALE_NOTE, type JoinedCampaign, type JoinOf
 import type { TableIntent } from '../../../shared/table/protocol';
 import { renamed } from '../referee';
 import type { VaultFile } from '../transport';
-import { AWAY_AFTER, CAPS, Counts, fitsLive, FRESH, IN_WINDOW, isLiveFrame, PLAYER_AWAY_AFTER, PRESENCE_EVERY, WINDOW, framed, paced } from './live';
+import { AWAY_AFTER, CAPS, Counts, fitsLive, FRESH, IDLE_AWAY_AFTER, IDLE_EVERY, IN_WINDOW, isLiveFrame, PLAYER_AWAY_AFTER, PRESENCE_EVERY, WAKE_WAIT, WINDOW, framed, paced } from './live';
 import { grantFresh, grantHolds, notBefore, openRoster, replaces, type GmPlace, type Roster } from './roster';
 import { fileKey, fileName, linkKeys, openCard, openKeys, openLiveFrame, openPlayerKey, openSigned, sealFile, sealLiveFrame, type Card } from './sealing';
 import { CloudError, GM_TOPIC, measureClock, type TableChannel, type TableServer } from './server';
@@ -207,6 +207,10 @@ export class TableGuest {
   /** The GM's computer's session last heard (a new one: it started again), whether their Play window is on the table. */
   private gmSession: string | null = null;
   private gmWatching = false;
+  /** Whether the table's computer last said the table is idle (nobody's Play window on it, phase 11: it says it's here rarely). */
+  private gmIdle = false;
+  /** The table's computer said its Ballad was quitting, and nothing has been heard from one since. */
+  private gmLeft = false;
   /** What went live to each audience: the last number taken (in the GM's session), and what came early, waiting for what's missing. */
   private readonly expect = new Map<string, { f: string; s: number }>();
   private readonly early = new Map<string, Map<number, { event: string; data: Record<string, unknown> }>>();
@@ -215,7 +219,7 @@ export class TableGuest {
   private readonly sentAt = new Map<number, number>();
   private going: Promise<unknown> = Promise.resolve();
   /** Who else is at the table: when each of each player's computers (by its session) last said so (this computer's clock), and whether it's watching. */
-  private readonly presence = new Map<string, Map<string, { at: number; watching: boolean }>>();
+  private readonly presence = new Map<string, Map<string, { at: number; watching: boolean; idle?: boolean }>>();
   private presenceBeat: ReturnType<typeof setInterval> | null = null;
   /** The table's files on this computer (phase 4), if it keeps them. */
   readonly files: GuestFiles | null;
@@ -309,7 +313,10 @@ export class TableGuest {
       void this.flush();
     }, POLL_EVERY);
     this.poll.unref?.();
-    this.presenceBeat = setInterval(() => this.sayHere(), PRESENCE_EVERY);
+    // (Every 30 s while this computer's Play window is on the table; else only every IDLE_EVERY: nobody's waiting on it.)
+    this.presenceBeat = setInterval(() => {
+      if ((this.deps.watching?.() ?? false) || this.now() - this.saidAt >= IDLE_EVERY) this.sayHere();
+    }, PRESENCE_EVERY);
     this.presenceBeat.unref?.();
   }
 
@@ -576,10 +583,21 @@ export class TableGuest {
     const restarted = this.gmSession !== null && this.gmSession !== session;
     this.gmSession = session;
     this.state.seen = this.now();
+    // (Its Ballad quit, and said so: nobody runs the table from now, without waiting for its silence to say it.)
+    if (event === 'here' && data.left === true) {
+      this.gmLeft = true;
+      this.gmIdle = false;
+      if (!away) this.deps.told?.();
+      return;
+    }
+    this.gmLeft = false;
     if (event === 'here') {
       const watching = data.watching === true;
       if (away || watching !== this.gmWatching) this.deps.told?.();
       this.gmWatching = watching;
+      this.gmIdle = data.idle === true;
+      // (It says nobody's playing, and this computer's Play window is on the table: it didn't hear so. Said again.)
+      if (this.gmIdle && (this.deps.watching?.() ?? false) && this.now() - this.saidAt > HELLO_GAP) this.sayHere();
     } else this.ordered(event, audience, session, data);
     if (away || restarted) {
       if (away && event !== 'here') this.deps.told?.();
@@ -629,7 +647,7 @@ export class TableGuest {
   /** One of another player's computers says it's at the table (or, `left`, gone): by its session (phase 6: one person, counted by computer). */
   private saw(user: string, session: string, data: Record<string, unknown>) {
     const before = this.personNow(user);
-    const theirs = this.presence.get(user) ?? new Map<string, { at: number; watching: boolean }>();
+    const theirs = this.presence.get(user) ?? new Map<string, { at: number; watching: boolean; idle?: boolean }>();
     this.presence.set(user, theirs);
     // A computer that just joined (`hi`) hasn't heard who's here: answered, so it needn't wait for this one's next beat
     // (so many a minute at most, whatever is said).
@@ -642,8 +660,8 @@ export class TableGuest {
       }
     }
     if (data.left === true) theirs.delete(session);
-    else theirs.set(session, { at: now, watching: data.watching === true });
-    for (const [k, v] of theirs) if (now - v.at > 4 * PLAYER_AWAY_AFTER) theirs.delete(k);
+    else theirs.set(session, { at: now, watching: data.watching === true, idle: data.idle === true && data.watching !== true });
+    for (const [k, v] of theirs) if (now - v.at > 4 * (v.idle ? IDLE_AWAY_AFTER : PLAYER_AWAY_AFTER)) theirs.delete(k);
     const after = this.personNow(user);
     if (before.here !== after.here || before.watching !== after.watching || before.computers !== after.computers) this.deps.told?.();
   }
@@ -651,7 +669,7 @@ export class TableGuest {
   /** Whether another player is here (any computer of theirs said so lately), watching, on how many computers. */
   private personNow(user: string): { here: boolean; watching: boolean; computers: number } {
     const now = this.now();
-    const fresh = [...(this.presence.get(user)?.values() ?? [])].filter((p) => now - p.at < PLAYER_AWAY_AFTER);
+    const fresh = [...(this.presence.get(user)?.values() ?? [])].filter((p) => now - p.at < (p.idle ? IDLE_AWAY_AFTER : PLAYER_AWAY_AFTER));
     return { here: fresh.length > 0, watching: fresh.some((p) => p.watching), computers: fresh.length };
   }
 
@@ -943,11 +961,31 @@ export class TableGuest {
     const epoch = latestEpoch(this.keys);
     const channel = this.channel;
     this.saidAt = this.now();
+    const watching = !left && (this.deps.watching?.() ?? false);
+    // This computer's Play window is on a table its computer called idle: that one should say it's here at once (it
+    // beats every 10 s while anybody plays). Not heard within WAKE_WAIT, nobody runs the table.
+    if (watching && this.gmIdle) {
+      this.gmIdle = false;
+      if (this.state.seen !== null) this.state.seen = Math.min(this.state.seen, this.now() - AWAY_AFTER + WAKE_WAIT);
+      this.wake();
+    }
     this.going = this.going.then(async () => {
-      const frame = await sealLiveFrame(this.deps.account, this.keys, epoch, this.space, 'presence', me, this.session, ++this.count, { at: this.now(), watching: !left && (this.deps.watching?.() ?? false), ...(left ? { left: true } : {}), ...(hi && !left ? { hi: true } : {}) });
+      // (`idle`: Play's window isn't on the table here, so this is said only every IDLE_EVERY: here for that much longer.)
+      const frame = await sealLiveFrame(this.deps.account, this.keys, epoch, this.space, 'presence', me, this.session, ++this.count, { at: this.now(), watching, ...(left ? { left: true } : {}), ...(hi && !left ? { hi: true } : {}), ...(!watching && !left ? { idle: true } : {}) });
       await channel.send('presence', frame, 'presence');
     }).catch(() => {});
   }
+
+  /** The table's computer was asked to wake (above): the windows are told when its answer is due, come or not. */
+  private wake() {
+    if (this.waking) clearTimeout(this.waking);
+    this.waking = setTimeout(() => {
+      this.waking = null;
+      if (!this.closed) this.deps.told?.();
+    }, WAKE_WAIT + 100);
+    this.waking.unref?.();
+  }
+  private waking: ReturnType<typeof setTimeout> | null = null;
 
   /** When this computer last said it's here, and when it answered a computer that just joined (HELLOS_A_MINUTE). */
   private helloAgain: ReturnType<typeof setTimeout> | null = null;
@@ -970,7 +1008,8 @@ export class TableGuest {
 
   /** Whether the GM's Ballad is running now (heard from lately). */
   gmHere(): boolean {
-    return this.state.seen !== null && this.now() - this.state.seen < AWAY_AFTER;
+    // (An idle table's computer says it's here only every IDLE_EVERY.)
+    return !this.gmLeft && this.state.seen !== null && this.now() - this.state.seen < (this.gmIdle ? IDLE_AWAY_AFTER : AWAY_AFTER);
   }
 
   /** The campaign as this computer has it, as a vault (what Play's window loads), as this account here sees it. */
@@ -1013,10 +1052,20 @@ export class TableGuest {
     this.deps.keep(null);
   }
 
+  /** Ballad quits here (or the account signs out): this computer says it's gone (so it isn't shown here for minutes more), then as close(). */
+  async quit(): Promise<void> {
+    if (!this.closed) {
+      this.sayHere(true);
+      await this.going;
+    }
+    this.close();
+  }
+
   close(): void {
     this.closed = true;
     if (this.flushTimer) clearTimeout(this.flushTimer);
     if (this.helloAgain) clearTimeout(this.helloAgain);
+    if (this.waking) clearTimeout(this.waking);
     if (this.poll) clearInterval(this.poll);
     if (this.presenceBeat) clearInterval(this.presenceBeat);
     for (const gap of this.gaps.values()) clearTimeout(gap);

@@ -141,4 +141,15 @@ describe('the GM on two computers: one runs the table, the other takes it over',
   test('no window took the focus', async () => {
     for (const t of [laptop, desktop, player]) assert.deepEqual(await focusedWindows(t.app), []);
   });
+
+  test('the player quits Ballad: it says so as it goes, and the GM’s bar shows them away at once (not after 75 s of silence)', async () => {
+    const bar = laptopPlay.getByRole('status', { name: 'Playing Online' });
+    await bar.locator('li[data-here="yes"]').nth(1).waitFor({ timeout: 45_000 });
+    assert.equal(await bar.locator('li[data-here="no"]').count(), 0, 'the GM and the player, both here');
+    // (A real quit, as closing Ballad is: not the test's usual hard exit, which says nothing, like a crash.)
+    const gone = new Promise<void>((resolve) => player.app.process().once('exit', () => resolve()));
+    await player.app.evaluate(({ app }) => app.quit()).catch(() => {});
+    await bar.locator('li[data-here="no"]').waitFor({ timeout: 10_000 });
+    await gone;
+  });
 });

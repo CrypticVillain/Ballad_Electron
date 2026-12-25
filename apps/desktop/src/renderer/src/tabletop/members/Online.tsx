@@ -1,10 +1,10 @@
-import { CopyIcon, CrownIcon, GlobeIcon, HourglassIcon, Link2Icon, WifiOffIcon } from 'lucide-react';
+import { CopyIcon, CrownIcon, GlobeIcon, HourglassIcon, Link2Icon, RefreshCwIcon, WifiOffIcon } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
-import { COGM_NOTE, type OnlineCampaign } from '../../../../shared/table/online';
+import { COGM_NOTE, OLD_LINKS_NOTE, type OnlineCampaign } from '../../../../shared/table/online';
 import type { TableRoom } from '../../../../shared/table/media';
 
 /** Bytes in words: 820 KB, 12.4 MB, 2 GB. */
@@ -142,6 +142,33 @@ export function OnlineField({ worldId }: { worldId: string }) {
                 </li>
               ))}
             </ul>
+          )}
+          {state.oldLinks && !state.standby && (
+            <div role="alert" aria-label="Old Invite Links" className="flex flex-col gap-2 rounded-lg bg-muted/50 px-3 py-2 text-[12.5px] text-muted-foreground">
+              <span>{OLD_LINKS_NOTE}</span>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(
+                      () => window.api.table.online.replaceInvites(worldId),
+                      (made) => {
+                        setLink(made);
+                        toast('Invite Links Replaced', { description: 'The old links no longer work. The new one is ready to copy.' });
+                      },
+                    )
+                  }
+                >
+                  <RefreshCwIcon /> Replace Invite Links
+                </Button>
+                <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void window.api.table.online.keepInvites(worldId).then(refresh)}>
+                  Keep Them
+                </Button>
+              </div>
+            </div>
           )}
           {link ? (
             <div className="flex gap-2">

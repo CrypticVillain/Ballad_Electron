@@ -61,7 +61,7 @@ import { access, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promise
 import path from 'node:path';
 import { fromBase64, heldAccount, makeAccount, type Account } from '../../shared/cloud/seal';
 import { IPC, type OnlineAnswer } from '../../shared/ipc';
-import type { JoinedCampaign, OnlineCampaign, OnlineHere } from '../../shared/table/online';
+import type { JoinedCampaign, OnlineCampaign, OnlineHere, OwnSyncHere } from '../../shared/table/online';
 import { activeAccountId, accountDir, getRegistry } from '../accounts';
 import { catalogOf, fetchCatalog, libraryByHash, libraryFile, setOnlineMedia } from '../media';
 import { mediaKind, type MediaKind } from '../../shared/table/media';
@@ -69,7 +69,7 @@ import type { FileStore } from './cloud/files';
 import { onAccount, readyAccount } from '../cloud/account';
 import { CloudError } from '../cloud/failure';
 import { Secret } from '../cloud/project';
-import { bringOnline, flushed, fromAccount, intoMine, isOnline, mirrorOnline, noteOnline, playing, setOnline, showMine, showOnline } from '../table';
+import { bringOnline, flushed, fromAccount, intoMine, isOnline, mirrorOnline, noteMain, noteOnline, playing, setOnline, showMine, showOnline } from '../table';
 import { freshOwn, OwnSync, type JoinedTable, type OwnFiles, type OwnState } from './cloud/own';
 import { TableGuest, peekInvite, type GuestState } from './cloud/guest';
 import { TableHost, type HostState } from './cloud/host';
@@ -109,6 +109,8 @@ const TEST_QUIET = !app.isPackaged && Number(process.env.BALLAD_TEST_QUIET_MS) >
 const quietSetting = (vault: () => VaultFile | null, worldId: string) => () => takesOverQuiet((vault()?.worlds?.[worldId] as { tabletop?: { table?: unknown } } | undefined)?.tabletop?.table);
 /** How often the account is looked at for what another computer changed (besides a moment after anything changes here). */
 const OWN_EVERY = 60_000;
+/** How long quitting waits for "this computer is going" to reach the tables it's at. */
+const GOODBYE_MOST = 600;
 const local = new LocalTransport();
 
 const nameOf = (id: string) => {
@@ -489,9 +491,18 @@ async function startOwn(c: Context) {
       joinTable: (t) => joinTable(c, t),
       leaveTable,
       keep: (s) => void ownKept(c.local).write(s),
+      // (No room left in the account for this account's own things: said once in the main window; Account Settings shows it.)
+      note: noteMain,
+      told: () => {
+        const full = Boolean(own?.recordsFull);
+        if (full === ownFull) return;
+        ownFull = full;
+        tell();
+      },
     },
     state,
   );
+  ownFull = false;
   void own.run().then(() => findHosted(c));
   ownEvery = setInterval(() => void own?.run().then(() => findHosted(c)), OWN_EVERY);
   ownEvery.unref?.();
@@ -503,6 +514,8 @@ async function startOwn(c: Context) {
  * (it comes through the account). It waits here, read-only, while the other runs it; Play opened here takes it over.
  */
 let finding = false;
+/** Whether the open account's own records were full at the last sync (the windows are told when that changes). */
+let ownFull = false;
 async function findHosted(c: Context) {
   if (host || finding || context !== c) return;
   finding = true;
@@ -612,7 +625,19 @@ export function startOnline(): void {
   setOnlineMedia(fileFor);
   onAccount(() => void restartOnline());
   void restartOnline();
-  app.on('before-quit', () => stopAll());
+  // Quitting: each table hears that this computer is going (an idle table says "here" only every few minutes, so its
+  // silence would take that long to tell), given a moment to get out; then everything stops.
+  let leaving = false;
+  app.on('before-quit', (event) => {
+    if (leaving || (!host?.referee && ![...coGms.values()].some((x) => x.host.referee) && ![...guests.values()].some((g) => g.connected))) return stopAll();
+    leaving = true;
+    event.preventDefault();
+    const byes = [host?.quit(), ...[...coGms.values()].map((x) => x.host.quit()), ...[...guests.values()].map((g) => g.quit())];
+    void Promise.race([Promise.allSettled(byes), new Promise((r) => setTimeout(r, GOODBYE_MOST))]).then(() => {
+      stopAll();
+      app.quit();
+    });
+  });
 }
 
 const why = (e: unknown): string => {
@@ -720,6 +745,17 @@ export async function onlineCall(call: unknown, a: unknown, b: unknown): Promise
         tell();
         return link;
       });
+    case 'replaceInvites':
+      return answer(async () => {
+        if (!host || host.worldId !== worldId) throw new Error('Put the campaign online first.');
+        const name = String(local.read(needed().local)?.worlds?.[worldId]?.name ?? '') || 'Untitled Campaign';
+        const link = await host.replaceInvites(name);
+        tell();
+        return link;
+      });
+    case 'keepInvites':
+      if (host && host.worldId === worldId) host.keepInvites();
+      return null;
     case 'peek':
       return answer(async () => (await peekInvite(needed().server, a)).offer);
     case 'join':
@@ -752,6 +788,14 @@ export async function onlineCall(call: unknown, a: unknown, b: unknown): Promise
       const here: OnlineHere = { online: typeof a === 'string' && isOnline(a), gmHere: false, state: null };
       return here;
     }
+    case 'own':
+      return { full: Boolean(own?.recordsFull) } satisfies OwnSyncHere;
+    case 'syncOwn':
+      return answer(async (): Promise<OwnSyncHere> => {
+        needed();
+        await own?.run(true);
+        return { full: Boolean(own?.recordsFull) };
+      });
     default:
       return null;
   }

@@ -52,7 +52,9 @@ function vault(): VaultFile {
 test('what a table of seven costs in Realtime messages, counted as Supabase counts them', async () => {
   mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() });
   const first = PLAYERS[0]!;
-  const t = await cloudTable({ gm: GM, player: { id: first.local, name: first.name, email: '' }, gmVault: vault(), playerVault: { version: 12 }, worldId: 'w1', gmUser: GM_USER, playerUser: first.user });
+  // (Whether everybody's Play window is on the table: it's being played. Closed for the idle minutes at the end.)
+  let playing = true;
+  const t = await cloudTable({ gm: GM, player: { id: first.local, name: first.name, email: '' }, gmVault: vault(), playerVault: { version: 12 }, worldId: 'w1', gmUser: GM_USER, playerUser: first.user, playing: () => playing });
   const guests: { p: (typeof PLAYERS)[number]; g: TableGuest }[] = [{ p: first, g: t.guest }];
   /** Everything set going has happened: nothing more is said or asked for a few moments of real time. */
   const still = async () => {
@@ -92,7 +94,7 @@ test('what a table of seven costs in Realtime messages, counted as Supabase coun
     const link = await t.host.invite('The Goblin Road');
     for (const p of PLAYERS.slice(1)) {
       const { account } = await makeAccount(p.user);
-      guests.push({ p, g: await TableGuest.join({ server: t.cloud.as(p.user), account, name: p.name, local: p.local, keep: () => {}, show: () => {} }, link) });
+      guests.push({ p, g: await TableGuest.join({ server: t.cloud.as(p.user), account, name: p.name, local: p.local, keep: () => {}, show: () => {}, watching: () => playing }, link) });
     }
     await t.host.upkeep();
     for (const { g } of guests) await g.connect();
@@ -144,12 +146,12 @@ test('what a table of seven costs in Realtime messages, counted as Supabase coun
     assert.ok(same(), 'the last position arrives');
     assert.ok(quickGm.sent <= 3, `and the GM’s as two or three views (${quickGm.sent})`);
 
-    // A minute of nobody doing anything: "the table's computer is here", and each player's "I'm here".
-    const idleFrom = t.cloud.counted.length;
+    // A minute of nobody doing anything, every Play window on the table: "the table's computer is here", and each player's "I'm here".
+    const quietFrom = t.cloud.counted.length;
     await pass(60_000, 250);
-    out['A minute of an idle table'] = since(idleFrom);
+    out['A minute of a table in play, nobody doing anything'] = since(quietFrom);
     // (The table's computer every 10 s, to seven; each of six players every 30 s, to seven.)
-    assert.deepEqual(out['A minute of an idle table'].by, { here: 42, presence: 84 });
+    assert.deepEqual(out['A minute of a table in play, nobody doing anything'].by, { here: 42, presence: 84 });
 
     // The round: each player in turn (2 s apart) moves, attacks the wolf, speaks and moves again; then the GM knocks the wolf prone and speaks.
     const roundFrom = t.cloud.counted.length;
@@ -171,6 +173,33 @@ test('what a table of seven costs in Realtime messages, counted as Supabase coun
     const log = t.gm.vault.tableLog as Record<string, { card?: { targets: { hits?: string[] }[] } }>;
     assert.equal(Object.keys(log).filter((k) => /^(roll|chat)\d$/.test(k)).length, 12, 'every roll and line, once each');
     assert.ok(log.roll5!.card!.targets[0]!.hits, 'hits worked out on the GM’s computer');
+
+    // Everybody closes Play and leaves Ballad open (phase 11): each computer says so at once, the table's goes idle half
+    // a minute later (said twice), and from then each of the seven says it's here every five minutes.
+    const closeFrom = t.cloud.counted.length;
+    playing = false;
+    for (const { g } of guests) g.sayHere();
+    t.host.beat();
+    await pass(60_000, 250);
+    out['Everybody closes Play (the minute after)'] = since(closeFrom);
+    assert.equal(t.host.idle, true, 'nobody’s Play window is on the table: idle');
+    const idleFrom = t.cloud.counted.length;
+    await pass(30 * 60_000, 1000);
+    const idle = (out['Half an hour of an idle table (Ballad open, nobody in Play)'] = since(idleFrom));
+    // (Seven computers, one "I'm here" each every five minutes, each heard by seven: 49 every five minutes.)
+    assert.deepEqual(idle.by, { here: 42, presence: 252 });
+    assert.ok(idle.all / 30 < 15, `an idle table costs under 15 messages a minute (${idle.all / 30})`);
+    assert.ok(guests.every(({ g }) => g.gmHere()), 'and everyone still sees the GM here');
+    assert.ok(t.host.people().filter((p) => p.role === 'player').every((p) => p.here && !p.watching), 'and the GM, every player (here, not watching)');
+    // A player opens Play: said at once; the table's computer answers at once, and beats every 10 s again.
+    const wakeFrom = t.cloud.counted.length;
+    playing = true;
+    guests[2]!.g.sayHere();
+    await pass(1000, 50);
+    assert.deepEqual(since(wakeFrom).by, { presence: 7, here: 7 }, 'one "I’m here" from the player, one from the table’s computer');
+    assert.equal(t.host.idle, false);
+    await pass(30_000, 250);
+    assert.equal(since(wakeFrom).by.here, 7 * 4, 'every 10 s again');
 
     if (process.env.COUNTS_PRINT) {
       for (const [name, c] of Object.entries(out)) console.log(`${name}: ${BEATS.has(Object.keys(c.by)[0] ?? '') && c.acts === 0 ? c.all : c.acts}${c.acts !== c.all && c.acts ? ` (${c.all} with "I'm here")` : ''}  ${JSON.stringify(c.by)}  sent: ${c.sent}`);

@@ -122,10 +122,14 @@ const api: BalladBridge = {
       coGm: (worldId, user, on) => ipcRenderer.invoke(IPC.tableOnline, 'coGm', worldId, [user, on]),
       remove: (ownerId, worldId, user) => ipcRenderer.invoke(IPC.tableOnline, 'remove', ownerId, [worldId, user]),
       invite: (worldId) => ipcRenderer.invoke(IPC.tableOnline, 'invite', worldId),
+      replaceInvites: (worldId) => ipcRenderer.invoke(IPC.tableOnline, 'replaceInvites', worldId),
+      keepInvites: (worldId) => ipcRenderer.invoke(IPC.tableOnline, 'keepInvites', worldId),
       peek: (link) => ipcRenderer.invoke(IPC.tableOnline, 'peek', link),
       join: (link, bring) => ipcRenderer.invoke(IPC.tableOnline, 'join', link, bring ?? null),
       joined: () => ipcRenderer.invoke(IPC.tableOnline, 'joined'),
       here: (ownerId, worldId) => ipcRenderer.invoke(IPC.tableOnline, 'here', ownerId, worldId),
+      own: () => ipcRenderer.invoke(IPC.tableOnline, 'own'),
+      syncOwn: () => ipcRenderer.invoke(IPC.tableOnline, 'syncOwn'),
       onChanged: (listener) => {
         const handler = () => listener();
         ipcRenderer.on(IPC.tableOnlineChanged, handler);

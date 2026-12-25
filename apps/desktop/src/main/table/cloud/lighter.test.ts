@@ -50,7 +50,7 @@ const vault = (): VaultFile => ({
   playScenes: { s1: { id: 's1', worldId: 'w1', name: 'The Chapel', grid: { size: 50, distance: 5, unit: 'ft' } } },
   tableLog: {},
 });
-const online = (o: Partial<Parameters<typeof cloudTable>[0]> = {}) => cloudTable({ gm: GM, player: SAM, gmVault: vault(), playerVault: { version: 12 }, worldId: 'w1', gmUser: GM_USER, playerUser: SAM_USER, ...o });
+const online = (o: Partial<Parameters<typeof cloudTable>[0]> = {}) => cloudTable({ gm: GM, player: SAM, gmVault: vault(), playerVault: { version: 12 }, worldId: 'w1', gmUser: GM_USER, playerUser: SAM_USER, playing: true, ...o });
 type Table = Awaited<ReturnType<typeof online>>;
 const tokenAt = (v: VaultFile, id: string, x: number) => change('tokens', id, { ...(v.tokens as Record<string, object>)[id], x });
 const xOf = (v: VaultFile, id: string) => (v.tokens as Record<string, { x: number } | undefined>)[id]?.x;
