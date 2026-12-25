@@ -4,7 +4,11 @@
  * live channel. It keeps 0038's rules where the table can tell: only a GM
  * writes records, a newcomer waits (reads and hears nothing) until let in, a
  * player reads the table's records and their own, a channel is heard only by
- * the people let in (checked as they join, as Realtime does). It can be taken
+ * the people let in (checked as they join, as Realtime does). Phase 10: the
+ * channel's topics as the suite's 0043 has them (the table's, one person's,
+ * the referees': who hears each and who speaks on it), every message counted
+ * as Supabase counts it (`counted`), and a write that tells nobody (`quiet`).
+ * It can be taken
  * offline (`down`) to see what a computer does without it. Phase 5: each
  * person's own records and files (what syncs between their computers), theirs
  * alone, each record written only over the version it was made from.
@@ -13,16 +17,23 @@
  * one is tested by the suite's supabase/tests/ballad_security.test.sql.
  */
 import { tokenHash, type Bytes } from '../../../shared/cloud/seal';
-import { GM_FILES_MOST, OWN_FILES_MOST, PLAYER_FILES_MOST, TABLE_FILES_MOST } from '../../../shared/table/media';
+import { GM_FILES_MOST, OWN_FILES_MOST, OWN_RECORDS_MOST, PLAYER_FILES_MOST, TABLE_FILES_MOST, TABLE_RECORDS_MOST } from '../../../shared/table/media';
 import { RateLimited } from './live';
-import { CloudError, REFEREE_AUDIENCE, type ChannelEvent, type FileAt, type MemberRow, type OwnRow, type RecordRow, type RefereeRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
+import { CloudError, GM_TOPIC, REFEREE_AUDIENCE, type ChannelEvent, type Hears, type FileAt, type MemberRow, type OwnRow, type RecordRow, type RefereeRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
 
 type Member = { role: TableRole; admitted: boolean; hello: Bytes | null; cogm?: boolean };
 type Space = { owner: string; epoch: number; cogmRemoves?: boolean; members: Map<string, Member>; keys: Map<string, Bytes> };
 type Invite = { space: string; hash: string; card: Bytes; uses: number; most: number | null; expires: number | null };
 type Row = RecordRow & { tx: number };
-/** Somebody listening on a table's channel: who, and which connection of theirs (one for each computer: what one says, their other computers hear). */
-type Listener = { user: string; conn: string; heard: (m: ChannelEvent) => void };
+/**
+ * Somebody listening on a table's channel: who, which connection of theirs (one for each computer: what one says, their
+ * other computers hear), and on which topics ('table', their own id, GM_TOPIC).
+ */
+type Listener = { user: string; conn: string; topics: Set<string>; heard: (m: ChannelEvent) => void };
+/** The table's own topic (everyone let in). */
+const TABLE_TOPIC = 'table';
+/** A live message as it went: on which topic of which table, from whom. */
+export type Wired = { space: string; topic: string; from: string; event: string; payload: unknown };
 
 const copy = (b: Bytes): Bytes => new Uint8Array(b);
 /** A file's place, as 0038's Storage rules take it: "<space>/<table or a player's id>/<32 hex>". */
@@ -63,14 +74,17 @@ export class FakeTableCloud {
   readonly ownFiles = new Map<string, Map<string, Bytes>>();
   /** Tables deleted with files still there (0038's ballad.deleted_spaces): space → its GM. The nightly function empties them (`nightly`). */
   readonly deletedSpaces = new Map<string, string>();
-  /** 0038's room: the most a file may be (the bucket's limit), a table's files, and all of one GM's tables' together. */
-  limits = { file: 50 * 1024 * 1024, table: TABLE_FILES_MOST, gm: GM_FILES_MOST, own: OWN_FILES_MOST, player: PLAYER_FILES_MOST };
+  /**
+   * The room (0038's, as 0043 lowered it): the most a file may be (the bucket's limit), a table's files, all of one GM's
+   * tables' together, a person's own, a player's at a table; and the sealed records a table and a person may keep.
+   */
+  limits = { file: 50 * 1024 * 1024, table: TABLE_FILES_MOST, gm: GM_FILES_MOST, own: OWN_FILES_MOST, player: PLAYER_FILES_MOST, records: TABLE_RECORDS_MOST, ownRecords: OWN_RECORDS_MOST };
   /** Who's on each table's channel. */
   readonly listening = new Map<string, Set<Listener>>();
   /** Every call, as `<user> <call>`. */
   readonly calls: string[] = [];
-  /** Every live message sent, as it went (what a network carries: what the server could see). */
-  readonly wire: { space: string; from: string; event: string; payload: unknown }[] = [];
+  /** Every live message sent, as it went (what a network carries: what the server could see), and on which topic. */
+  readonly wire: Wired[] = [];
   /** Taken offline: every call fails, and nothing's passed on. */
   down = false;
   /** People whose computers can't reach it just now (their connection dropped): their calls fail, and nothing reaches them or comes from them. */
@@ -91,7 +105,7 @@ export class FakeTableCloud {
   /** Live messages on their way (the network's delay): passed on when the tests wait for them (`delivered`). */
   private inFlight = new Set<Promise<void>>();
   /** (For tests: a live message about to be passed on, which can be held back, or passed on later: false.) */
-  passing: ((m: { space: string; from: string; event: string; payload: unknown }) => boolean) | null = null;
+  passing: ((m: Wired) => boolean) | null = null;
   /**
    * Every message as Supabase counts it (phase 10): one for whoever sent it (a computer's; the server's own notices have
    * no sender to count) and one for each computer that hears it on its topic. What a test adds up to see what a table costs.
@@ -100,16 +114,23 @@ export class FakeTableCloud {
   private tx = 0;
   private conns = 0;
 
-  /** (For tests: passes a live message on now, as the channel would have, to everyone on it but its sender.) */
-  pass(m: { space: string; from: string; event: string; payload: unknown }) {
-    this.tell(m.space, m.event, m.from, m.payload as Record<string, unknown>);
+  /** (For tests: passes a live message on now, as the channel would have, to everyone on its topic but its sender.) */
+  pass(m: Omit<Wired, 'topic'> & { topic?: string }) {
+    this.tell(m.space, m.event, m.from, m.payload as Record<string, unknown>, null, m.topic ?? TABLE_TOPIC);
   }
 
-  private tell(space: string, event: string, from: string | null = null, payload: Record<string, unknown> = {}, conn: string | null = null) {
+  /** (For tests: what was said since `from` (an index into `counted`), added up by event as Supabase counts it.) */
+  tally(from = 0): Record<string, number> {
+    const by: Record<string, number> = {};
+    for (const c of this.counted.slice(from)) by[c.event] = (by[c.event] ?? 0) + c.n;
+    return by;
+  }
+
+  private tell(space: string, event: string, from: string | null = null, payload: Record<string, unknown> = {}, conn: string | null = null, topic: string = TABLE_TOPIC) {
     if (this.down) return;
-    // (Never back to the connection that said it, as Realtime's broadcast: the same person's other computer hears it.)
-    const hearing = [...(this.listening.get(space) ?? [])].filter((l) => !((conn !== null ? l.conn === conn : l.user === from) || this.cut.has(l.user)));
-    this.counted.push({ space, topic: 'table', event, from, n: (from === null ? 0 : 1) + hearing.length });
+    // (Only those listening on that topic. Never back to the connection that said it, as Realtime's broadcast: the same person's other computer hears it.)
+    const hearing = [...(this.listening.get(space) ?? [])].filter((l) => l.topics.has(topic) && !((conn !== null ? l.conn === conn : l.user === from) || this.cut.has(l.user)));
+    this.counted.push({ space, topic, event, from, n: (from === null ? 0 : 1) + hearing.length });
     for (const l of hearing) {
       const net = this.net;
       if (!net) {
@@ -164,8 +185,8 @@ export class FakeTableCloud {
   }
 
   /** A table's channel as one person's connection (`conn`: what's said on it never comes back to it), for wire.ts. */
-  channelAs(user: string, space: string, conn: string): TableChannel {
-    return (this.as(user) as TableServer & { channel(space: string, conn?: string): TableChannel }).channel(space, conn);
+  channelAs(user: string, space: string, conn: string, hears: Hears = {}): TableChannel {
+    return (this.as(user) as TableServer & { channel(space: string, hears?: Hears, conn?: string): TableChannel }).channel(space, hears, conn);
   }
 
   /** The cloud as one person talks to it. */
@@ -313,7 +334,7 @@ export class FakeTableCloud {
         this.tell(id, 'people');
         return 'ok';
       },
-      putRecords: async (id, epoch, list, term, state) => {
+      putRecords: async (id, epoch, list, term, state, quiet) => {
         const s = refereeOf(id);
         // (A Co-GM writes only once they've taken the table: 0038.)
         if (roleIn(id) !== 'gm' && !this.referees.has(id)) throw new CloudError('denied', 'Take the table first');
@@ -326,6 +347,11 @@ export class FakeTableCloud {
         this.records.set(id, rows);
         const written: Record<string, number> = {};
         const refused: string[] = [];
+        // (0038 max_bytes: a write that would take the table's records past their room is refused whole.)
+        let bytes = 0;
+        for (const row of rows.values()) bytes += row.sealed.length;
+        for (const r of list) if ((rows.get(`${r.audience}/${r.id}`)?.version ?? 0) === r.base) bytes += r.sealed.length - (rows.get(`${r.audience}/${r.id}`)?.sealed.length ?? 0);
+        if (bytes > this.limits.records) throw new CloudError('other', 'This table is full');
         this.tx++;
         for (const r of list) {
           const audienceOk = r.audience === 'table' || r.audience === REFEREE_AUDIENCE || (s.members.get(r.audience)?.role === 'player' && s.members.get(r.audience)!.admitted);
@@ -343,7 +369,8 @@ export class FakeTableCloud {
           written[key] = now + 1;
         }
         if (state) this.referees.get(id)!.state = copy(state);
-        if (Object.keys(written).length) this.tell(id, 'records');
+        // (0043: a quiet write tells nobody; the computer that wrote it says it live.)
+        if (Object.keys(written).length && !quiet) this.tell(id, 'records');
         return { written, refused };
       },
       referee: async (id) => {
@@ -375,6 +402,11 @@ export class FakeTableCloud {
         this.own.set(user, rows);
         const written: Record<string, number> = {};
         const refused: string[] = [];
+        // (0038 max_own_bytes.)
+        let bytes = 0;
+        for (const row of rows.values()) bytes += row.sealed.length;
+        for (const r of list) if ((rows.get(r.id)?.version ?? 0) === r.base) bytes += r.sealed.length - (rows.get(r.id)?.sealed.length ?? 0);
+        if (bytes > this.limits.ownRecords) throw new CloudError('other', 'Your account is full');
         this.tx++;
         for (const r of list) {
           if (!/^[0-9a-f]{32}$/.test(r.id) || !(r.sealed.length >= 29)) throw new CloudError('other', 'Not a record');
@@ -456,21 +488,27 @@ export class FakeTableCloud {
         const rows = [...(this.records.get(id)?.values() ?? [])].filter((r) => r.tx > after && (all || r.audience === 'table' || r.audience === user)).sort((a, b) => a.tx - b.tx);
         return { records: rows.map(({ tx: _tx, ...r }) => ({ ...r, sealed: copy(r.sealed) })), cursor: Math.max(after, ...rows.map((r) => r.tx)) };
       },
-      channel: (id: string, conn: string = `${user} ${++this.conns}`) => {
+      channel: (id: string, hears: Hears = {}, conn: string = `${user} ${++this.conns}`) => {
         let me: Listener | null = null;
         const channel: TableChannel = {
           join: (heard, status) => {
             // (Checked as you join, as Realtime does: a newcomer, or somebody not at the table, hears nothing.)
             if (this.down || roleIn(id) === null) return status?.(false);
-            me = { user, conn, heard };
+            // (0043: your own topic is yours to hear; the referees', only the GM's and the Co-GMs'.)
+            const topics = new Set([TABLE_TOPIC, ...(hears.mine ? [user] : []), ...(hears.gm && isReferee(id) ? [GM_TOPIC] : [])]);
+            me = { user, conn, topics, heard };
             const set = this.listening.get(id) ?? new Set<Listener>();
             set.add(me);
             this.listening.set(id, set);
             status?.(true);
           },
-          send: async (event, payload) => {
+          send: async (event, payload, _key, to) => {
+            const topic = to ?? TABLE_TOPIC;
             // (wire.ts says for a connection that listens elsewhere: still only somebody at the table.)
             if ((!me && !(conn.startsWith('say ') && roleIn(id) !== null)) || this.down || this.cut.has(user)) return;
+            // (0043, who speaks where: on the referees' topic, anyone let in; on one person's, they, the GM and the Co-GMs.
+            // Realtime refuses the rest; nobody hears it.)
+            if (topic !== TABLE_TOPIC && (roleIn(id) === null || !(topic === GM_TOPIC || topic === user || isReferee(id)))) return;
             // (Over Realtime's rate: refused, as Realtime refuses it; the sender tries again later.)
             if (this.rate) {
               const t = Date.now();
@@ -482,9 +520,9 @@ export class FakeTableCloud {
               }
               times.push(t);
             }
-            this.wire.push({ space: id, from: user, event, payload: json(payload) });
-            if (this.passing && !this.passing({ space: id, from: user, event, payload: json(payload) })) return;
-            this.tell(id, event, user, payload, conn.startsWith('say ') ? conn.slice(4) : conn);
+            this.wire.push({ space: id, topic, from: user, event, payload: json(payload) });
+            if (this.passing && !this.passing({ space: id, topic, from: user, event, payload: json(payload) })) return;
+            this.tell(id, event, user, payload, conn.startsWith('say ') ? conn.slice(4) : conn, topic);
           },
           leave: () => {
             if (me) this.listening.get(id)?.delete(me);
@@ -515,7 +553,11 @@ export class FakeTableCloud {
     });
   }
 
-  /** Everything a person could ever have been sent: every record they may pull, every live message on their tables' channels, and every file they may read (for "nothing hidden" tests). */
+  /**
+   * Everything a person could ever have been sent: every record they may pull, every live message on the topics of
+   * their tables that they may hear (the table's, their own, and the referees' if they're one), and every file they may
+   * read (for "nothing hidden" tests).
+   */
   reachable(user: string): { records: RecordRow[]; live: unknown[]; files: { space: string; audience: string; name: string; sealed: Bytes }[] } {
     const files: { space: string; audience: string; name: string; sealed: Bytes }[] = [];
     for (const [k, sealed] of this.files) {
@@ -529,6 +571,10 @@ export class FakeTableCloud {
       if (!m?.admitted) continue;
       for (const r of rows.values()) if (m.role === 'gm' || m.cogm || r.audience === 'table' || r.audience === user) records.push(r);
     }
-    return { records, files, live: this.wire.filter((w) => this.spaces.get(w.space)?.members.get(user)?.admitted && w.from !== user).map((w) => w.payload) };
+    const hears = (w: Wired) => {
+      const m = this.spaces.get(w.space)?.members.get(user);
+      return Boolean(m?.admitted) && (w.topic === TABLE_TOPIC || w.topic === user || (w.topic === GM_TOPIC && (m!.role === 'gm' || m!.cogm === true)));
+    };
+    return { records, files, live: this.wire.filter((w) => hears(w) && w.from !== user).map((w) => w.payload) };
   }
 }

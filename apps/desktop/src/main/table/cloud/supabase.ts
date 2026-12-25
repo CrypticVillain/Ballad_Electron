@@ -1,7 +1,8 @@
 /**
  * supabase.ts — the table's server over Supabase's API (the suite's
- * migration 0038, `ballad` schema) and Realtime's private channel
- * `ballad-table:<space>`. No Electron in it. What comes back is checked for
+ * migrations 0038, 0040 and 0043, `ballad` schema) and Realtime's private
+ * channels `ballad-table:<space>`, `ballad-table:<space>:<person>` and
+ * `ballad-table:<space>:gm` (server.ts). No Electron in it. What comes back is checked for
  * its shape: a wrong answer is an error, never something half-read.
  *
  * Patterned on Libretto's main/cloud/supabase.ts (December 2026).
@@ -10,7 +11,19 @@ import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { fromBase64, fromBytea, toBase64, toBytea, type Bytes } from '../../../shared/cloud/seal';
 import { failure } from '../../cloud/failure';
 import { LIVE_EVENTS, RateLimited } from './live';
-import { CloudError, type FileAt, type FileRoom, type MemberRow, type OwnRow, type RecordRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
+import { CloudError, GM_TOPIC, type FileAt, type FileRoom, type MemberRow, type OwnRow, type RecordRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
+
+/** A table's topic on Realtime (server.ts): the table's own, or one person's or the referees' (`to`). */
+const topicOf = (space: string, to?: string) => (to ? `ballad-table:${space}:${to}` : `ballad-table:${space}`);
+/** A topic this client is subscribed to, and the sides of this computer that listen on it (the table's host and guest share one). */
+type Topic = { channel: RealtimeChannel; listeners: Set<Listening>; live: boolean };
+type Listening = { topic: Topic; heard: (m: { event: string; payload: Record<string, unknown> }) => void; told: () => void };
+const subscribed = new WeakMap<SupabaseClient, Map<string, Topic>>();
+const shared = (client: SupabaseClient): Map<string, Topic> => {
+  let all = subscribed.get(client);
+  if (!all) subscribed.set(client, (all = new Map()));
+  return all;
+};
 
 /** Storage's bucket for the table's sealed files (0038), and where one is in it. */
 const BUCKET = 'ballad';
@@ -114,8 +127,8 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
       if (answer !== 'ok' && answer !== 'key_changed' && answer !== 'people_changed' && answer !== 'referee_changed') throw wrong();
       return answer;
     },
-    putRecords: async (space, epoch, list, term, state) => {
-      const o = obj(await call('put_records', { p_space: space, p_epoch: epoch, p_records: list.map((r) => ({ audience: r.audience, id: r.id, sealed: toBase64(r.sealed), base: r.base })), p_term: term ?? null, p_state: state ? toBytea(state) : null }));
+    putRecords: async (space, epoch, list, term, state, quiet) => {
+      const o = obj(await call('put_records', { p_space: space, p_epoch: epoch, p_records: list.map((r) => ({ audience: r.audience, id: r.id, sealed: toBase64(r.sealed), base: r.base })), p_term: term ?? null, p_state: state ? toBytea(state) : null, p_quiet: quiet === true }));
       if (o.referee_changed !== undefined) return { refereeChanged: whole(o.referee_changed) };
       if (o.key_changed !== undefined) return { keyChanged: whole(o.key_changed) };
       const written = obj(o.written);
@@ -223,27 +236,94 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
       if (!Number.isFinite(ms)) throw wrong();
       return ms;
     },
-    channel: (space) => {
-      let channel: RealtimeChannel | null = null;
+    channel: (space, hears = {}) => {
+      // The topics this computer listens on: the table's, and (0043) its person's own and the referees'.
+      const topics = [topicOf(space), ...(hears.mine ? [topicOf(space, me)] : []), ...(hears.gm ? [topicOf(space, GM_TOPIC)] : [])];
+      const all = shared(client);
+      const mine = new Map<string, Listening>();
+      /** Channels made only to say something on a topic this computer doesn't listen on (said over Realtime's HTTP API). */
+      const saying = new Map<string, RealtimeChannel>();
+      let live = false;
+      /** (Which join this is: one left before it got as far as listening doesn't listen after all.) */
+      let joining = 0;
       const out: TableChannel = {
         join(heard, status) {
+          const mineNow = ++joining;
           void (async () => {
             await client.realtime.setAuth().catch(() => {});
-            channel = client.channel(`ballad-table:${space}`, { config: { private: true, broadcast: { self: false } } });
-            for (const event of LIVE_EVENTS) channel.on('broadcast', { event }, (m: { payload?: unknown }) => heard({ event, payload: (m.payload && typeof m.payload === 'object' ? m.payload : {}) as Record<string, unknown> }));
-            channel.subscribe((s) => status?.(s === 'SUBSCRIBED'));
+            if (mineNow !== joining) return;
+            const told = () => {
+              // (Listening once every topic is; not any more as soon as one isn't: left and joined again, as one.)
+              const now = topics.every((t) => mine.get(t)?.topic.live);
+              if (now !== live) status?.((live = now));
+            };
+            for (const name of topics) {
+              // (One subscription a topic for this client, however many of the table's sides listen: a Co-GM's
+              // computer has two, and Realtime takes one join a topic.)
+              let topic = all.get(name);
+              if (!topic) {
+                const made: Topic = { channel: client.channel(name, { config: { private: true, broadcast: { self: false } } }), listeners: new Set(), live: false };
+                topic = made;
+                all.set(name, made);
+                for (const event of LIVE_EVENTS) made.channel.on('broadcast', { event }, (m: { payload?: unknown }) => made.listeners.forEach((l) => l.heard({ event, payload: (m.payload && typeof m.payload === 'object' ? m.payload : {}) as Record<string, unknown> })));
+                made.channel.subscribe((s) => {
+                  made.live = s === 'SUBSCRIBED';
+                  made.listeners.forEach((l) => l.told());
+                });
+              }
+              const listening: Listening = { topic, heard, told };
+              topic.listeners.add(listening);
+              mine.set(name, listening);
+            }
+            told();
           })();
         },
-        async send(event, payload) {
-          if (!channel) return;
+        async send(event, payload, _key, to) {
+          const name = topicOf(space, to);
+          const joined = all.get(name);
           // (Realtime answers 'ok', or that it didn't take it: over the project's rate, or timed out. Either way the
           // sender (live.ts paced) waits and sends it again, never dropping it.)
-          const said = await channel.send({ type: 'broadcast', event, payload });
-          if (said !== 'ok') throw new RateLimited(String(said));
+          if (joined) {
+            if (!to && !mine.has(name)) return;
+            const said = await joined.channel.send({ type: 'broadcast', event, payload });
+            if (said !== 'ok') throw new RateLimited(String(said));
+            return;
+          }
+          // (The table's own topic is only spoken on once it's joined, as before.)
+          if (!to || !mine.size) return;
+          // A topic this computer may speak on but not hear (a player to the referees, the table's computer to one
+          // person): Realtime lets nobody join a topic they can't hear, so it's said over its HTTP API, which checks
+          // 0043's rule for speaking with this account's token.
+          let channel = saying.get(name);
+          if (!channel) saying.set(name, (channel = client.channel(name, { config: { private: true } })));
+          try {
+            await channel.httpSend(event, payload);
+          } catch (e) {
+            const why = String((e as Error)?.message ?? e);
+            // (Over the rate, or no answer: again later. Refused for good, as for somebody taken off the table: as if
+            // it were lost on the way, which the table makes up for.)
+            if (/v2\.97|404/.test(why)) {
+              // (A Realtime server from before that call: its older one, which an unjoined channel's send() uses.)
+              const said = await channel.send({ type: 'broadcast', event, payload });
+              if (said !== 'ok') throw new RateLimited(String(said));
+              return;
+            }
+            if (!/permission|unauthori[sz]ed|forbidden|not allowed|payload/i.test(why)) throw new RateLimited(why);
+          }
         },
         leave() {
-          if (channel) void client.removeChannel(channel);
-          channel = null;
+          joining++;
+          for (const [name, l] of mine) {
+            l.topic.listeners.delete(l);
+            if (l.topic.listeners.size || all.get(name) !== l.topic) continue;
+            all.delete(name);
+            void client.removeChannel(l.topic.channel);
+          }
+          mine.clear();
+          // (A channel made only to speak: removed, unless a side of this computer listens on that topic by now.)
+          for (const [name, channel] of saying) if (all.get(name)?.channel !== channel) void client.removeChannel(channel);
+          saying.clear();
+          live = false;
         },
       };
       return out;

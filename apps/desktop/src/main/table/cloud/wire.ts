@@ -4,7 +4,8 @@
  * player's, talk through a small server the test starts (serveFakeCloud),
  * speaking only what the table needs: its calls (POST /call: its files, and each
  * person's own records and files, phase 5, too), and its
- * channel (GET /listen, as server-sent events; POST /say). A copy of Ballad
+ * channel (GET /listen, as server-sent events, on the topics it names; POST
+ * /say, on the topic it names). A copy of Ballad
  * uses it only when it isn't a release build and BALLAD_TABLE_SERVER names
  * it (main/table/online.ts); nothing on it is real, and nothing leaves the
  * computer.
@@ -41,7 +42,8 @@ export function serveFakeCloud(cloud: FakeTableCloud): Promise<{ url: string; cl
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
       res.write(': listening\n\n');
       // (Each copy of Ballad's channel is a connection of its own: what it says reaches the same person's other computer, never itself.)
-      const channel = cloud.channelAs(user, url.searchParams.get('space') ?? '', url.searchParams.get('conn') || `${user} http`);
+      const hears = (url.searchParams.get('hears') ?? '').split(',');
+      const channel = cloud.channelAs(user, url.searchParams.get('space') ?? '', url.searchParams.get('conn') || `${user} http`, { mine: hears.includes('mine'), gm: hears.includes('gm') });
       channel.join((m) => res.write(`data: ${JSON.stringify(m)}\n\n`), (live) => res.write(`data: ${JSON.stringify({ event: '$status', payload: { live } })}\n\n`));
       open.add(res);
       req.on('close', () => {
@@ -55,11 +57,11 @@ export function serveFakeCloud(cloud: FakeTableCloud): Promise<{ url: string; cl
     req.on('end', () => {
       void (async () => {
         try {
-          const said = JSON.parse(body || '{}') as { call?: string; args?: unknown[]; space?: string; event?: string; payload?: Record<string, unknown> };
+          const said = JSON.parse(body || '{}') as { call?: string; args?: unknown[]; space?: string; event?: string; payload?: Record<string, unknown>; to?: string };
           if (url.pathname === '/say') {
             // (What's said goes to the others on the channel, as the cloud's channel would pass it.)
             const ch = cloud.channelAs(user, said.space ?? '', `say ${url.searchParams.get('conn') || `${user} http`}`);
-            const limited = await ch.send(said.event ?? '', said.payload ?? {}).then(
+            const limited = await ch.send(said.event ?? '', said.payload ?? {}, undefined, typeof said.to === 'string' ? said.to : undefined).then(
               () => false,
               (e: unknown) => e instanceof RateLimited,
             );
@@ -109,7 +111,7 @@ export function httpTableServer(base: string, me: string): TableServer {
   return {
     ...server,
     me,
-    channel: (space) => {
+    channel: (space, hears = {}) => {
       let stop: AbortController | null = null;
       const conn = encodeURIComponent(`${me} ${Math.random().toString(36).slice(2)}`);
       const channel: TableChannel = {
@@ -118,7 +120,7 @@ export function httpTableServer(base: string, me: string): TableServer {
           const signal = stop.signal;
           void (async () => {
             try {
-              const res = await fetch(`${base}/listen?user=${encodeURIComponent(me)}&space=${encodeURIComponent(space)}&conn=${conn}`, { signal });
+              const res = await fetch(`${base}/listen?user=${encodeURIComponent(me)}&space=${encodeURIComponent(space)}&conn=${conn}&hears=${[hears.mine ? 'mine' : '', hears.gm ? 'gm' : ''].filter(Boolean).join(',')}`, { signal });
               const reader = res.body!.getReader();
               const text = new TextDecoder();
               let buffer = '';
@@ -142,8 +144,8 @@ export function httpTableServer(base: string, me: string): TableServer {
             status?.(false);
           })();
         },
-        async send(event, payload) {
-          const said = await fetch(`${base}/say?user=${encodeURIComponent(me)}&conn=${conn}`, { method: 'POST', body: JSON.stringify({ space, event, payload }) })
+        async send(event, payload, _key, to) {
+          const said = await fetch(`${base}/say?user=${encodeURIComponent(me)}&conn=${conn}`, { method: 'POST', body: JSON.stringify({ space, event, payload, ...(to ? { to } : {}) }) })
             .then((r) => r.json() as Promise<{ ok?: boolean; why?: string }>)
             .catch(() => null);
           if (said && !said.ok && said.why === 'rate') throw new RateLimited();

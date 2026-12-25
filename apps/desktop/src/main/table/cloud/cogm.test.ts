@@ -32,6 +32,7 @@ import { test } from 'node:test';
 import { fromBase64, latestEpoch, makeAccount, type Account } from '../../../shared/cloud/seal';
 import type { TableChange } from '../../../shared/ipc';
 import { ASIDE_BIG_NOTE, REFUSED_NOTE } from '../../../shared/table/online';
+import { TABLE_FILES_MOST } from '../../../shared/table/media';
 import { tableMessage } from '../../../shared/table/protocol';
 import { applyChanges, type VaultFile } from '../transport';
 import { cloudTable, memoryStore } from './fakeTable';
@@ -491,7 +492,7 @@ test('a Co-GM\'s files: put at the table from their computer when it runs it, in
     assert.equal(tableFiles().length, 1, 'nothing more at the table');
     await kit.g.pull();
     assert.equal((await kit.g.file(attic, 0)).where, 'none');
-    t.cloud.limits = { ...t.cloud.limits, table: 2 * 1024 * 1024 * 1024 };
+    t.cloud.limits = { ...t.cloud.limits, table: TABLE_FILES_MOST };
     // The GM's computer runs the table again: it takes in the map Sam's put there, so the GM sees it too.
     await samDoes(t, [scene(co.box.vault, cellar)]);
     await co.host.settle();

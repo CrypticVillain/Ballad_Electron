@@ -47,6 +47,13 @@
  * go from this computer when it's off the table, and when no view has shown
  * them for a month.
  *
+ * A lighter table (phase 10): what this computer says to the table's computer
+ * (an intent, an ask, a want) goes on the referees' topic, which only the
+ * computers that may run the table hear; what's for this player alone comes on
+ * their own topic (server.ts). "I'm here" goes every 30 s (and at once when
+ * this computer joins, when Play's window opens or closes, when the table's
+ * computer starts again, and in answer to a computer that just joined).
+ *
  * Phase 9: a Co-GM counts as one only while the GM's grant for them hasn't
  * run out (roster.ts GRANT_FOR, by this computer's clock), and nothing older
  * than the list the invite named is taken (sealing.ts Card.floor), whatever
@@ -60,10 +67,10 @@ import { inviteParts, REFUSED_NOTE, STALE_NOTE, type JoinedCampaign, type JoinOf
 import type { TableIntent } from '../../../shared/table/protocol';
 import { renamed } from '../referee';
 import type { VaultFile } from '../transport';
-import { AWAY_AFTER, CAPS, Counts, fitsLive, FRESH, IN_WINDOW, isLiveFrame, PRESENCE_EVERY, WINDOW, framed, paced } from './live';
+import { AWAY_AFTER, CAPS, Counts, fitsLive, FRESH, IN_WINDOW, isLiveFrame, PLAYER_AWAY_AFTER, PRESENCE_EVERY, WINDOW, framed, paced } from './live';
 import { grantFresh, grantHolds, notBefore, openRoster, replaces, type GmPlace, type Roster } from './roster';
 import { fileKey, fileName, linkKeys, openCard, openKeys, openLiveFrame, openPlayerKey, openSigned, sealFile, sealLiveFrame, type Card } from './sealing';
-import { CloudError, measureClock, type TableChannel, type TableServer } from './server';
+import { CloudError, GM_TOPIC, measureClock, type TableChannel, type TableServer } from './server';
 import { FILE_WAIT, GuestFiles, sha, type FileStore, type FileWhere } from './files';
 import { bytesFit, mediaIn, mediaKind, type MediaKind } from '../../../shared/table/media';
 
@@ -157,6 +164,11 @@ const COALESCED = new Set(['tokens', 'marks', 'templates']);
 const OPEN_KINDS = new Set(['chat', 'roll', 'emote']);
 
 const POLL_EVERY = 4000;
+/** "I'm here" isn't said again for the table's computer starting if it was said this lately; and so many answers a minute to computers that just joined. */
+const HELLO_GAP = 5000;
+/** A computer that just joined says so a second time this long after. */
+const HELLO_AGAIN = 6000;
+const HELLOS_A_MINUTE = 12;
 /** An intent not answered for this long is sent again (the GM's computer takes each once); one older than STALE_AFTER isn't sent at all. */
 const RESEND_AFTER = 5000;
 export const STALE_AFTER = 10 * 60_000;
@@ -339,7 +351,12 @@ export class TableGuest {
     await this.pull();
     if (back && this.connected) {
       this.deps.told?.();
-      this.sayHere();
+      // (Just joined: the others answer with their own, so who's here shows at once. Once more a little later, for
+      // whoever hadn't yet the list that names this player when the first came: they couldn't tell whose it was.)
+      this.sayHere(false, true);
+      if (this.helloAgain) clearTimeout(this.helloAgain);
+      this.helloAgain = setTimeout(() => this.sayHere(false, true), HELLO_AGAIN);
+      this.helloAgain.unref?.();
       void this.flush(true);
       this.files?.again();
     }
@@ -347,7 +364,8 @@ export class TableGuest {
   }
 
   private listen() {
-    const channel = framed(paced(this.deps.server.channel(this.space)), () => this.now());
+    // (The table's topic, and this player's own: what's for them alone. One pace for both, and for what's said to the referees.)
+    const channel = framed(paced(this.deps.server.channel(this.space, { mine: true })), () => this.now());
     this.channel = channel;
     channel.join(
       (m) => {
@@ -565,6 +583,8 @@ export class TableGuest {
     } else this.ordered(event, audience, session, data);
     if (away || restarted) {
       if (away && event !== 'here') this.deps.told?.();
+      // (A computer that just began running the table hasn't heard who's here: said again, not in half a minute.)
+      if (this.now() - this.saidAt > HELLO_GAP) this.sayHere();
       // (What was said in the open meanwhile is the table's now, as its computer publishes it.)
       this.opened.clear();
       void this.flush(true);
@@ -611,9 +631,19 @@ export class TableGuest {
     const before = this.personNow(user);
     const theirs = this.presence.get(user) ?? new Map<string, { at: number; watching: boolean }>();
     this.presence.set(user, theirs);
+    // A computer that just joined (`hi`) hasn't heard who's here: answered, so it needn't wait for this one's next beat
+    // (so many a minute at most, whatever is said).
+    const now = this.now();
+    if (data.hi === true && data.left !== true && !theirs.has(session)) {
+      this.answered = this.answered.filter((t) => now - t < 60_000);
+      if (this.answered.length < HELLOS_A_MINUTE) {
+        this.answered.push(now);
+        this.sayHere();
+      }
+    }
     if (data.left === true) theirs.delete(session);
-    else theirs.set(session, { at: this.now(), watching: data.watching === true });
-    for (const [k, v] of theirs) if (this.now() - v.at > 10 * AWAY_AFTER) theirs.delete(k);
+    else theirs.set(session, { at: now, watching: data.watching === true });
+    for (const [k, v] of theirs) if (now - v.at > 4 * PLAYER_AWAY_AFTER) theirs.delete(k);
     const after = this.personNow(user);
     if (before.here !== after.here || before.watching !== after.watching || before.computers !== after.computers) this.deps.told?.();
   }
@@ -621,7 +651,7 @@ export class TableGuest {
   /** Whether another player is here (any computer of theirs said so lately), watching, on how many computers. */
   private personNow(user: string): { here: boolean; watching: boolean; computers: number } {
     const now = this.now();
-    const fresh = [...(this.presence.get(user)?.values() ?? [])].filter((p) => now - p.at < AWAY_AFTER);
+    const fresh = [...(this.presence.get(user)?.values() ?? [])].filter((p) => now - p.at < PLAYER_AWAY_AFTER);
     return { here: fresh.length > 0, watching: fresh.some((p) => p.watching), computers: fresh.length };
   }
 
@@ -727,7 +757,7 @@ export class TableGuest {
     const own = this.ownKeys();
     if (!own || !this.channel) return;
     const frame = await sealLiveFrame(this.deps.account, own, 1, this.space, 'want', this.deps.account.userId, this.session, ++this.count, { name, at: this.now() });
-    await this.channel?.send('want', frame).catch(() => {});
+    await this.channel?.send('want', frame, undefined, GM_TOPIC).catch(() => {});
   }
 
   /** Asks the GM's computer for what went live to an audience that didn't come (numbers `from` to `to`). */
@@ -736,7 +766,7 @@ export class TableGuest {
     if (!own || !this.channel || to < from) return;
     const me = this.deps.account.userId;
     const frame = await sealLiveFrame(this.deps.account, own, 1, this.space, 'ask', me, this.session, ++this.count, { a: audience, from, to: Math.min(to, from + 199), f: session, at: this.now() });
-    await this.channel?.send('ask', frame).catch(() => {});
+    await this.channel?.send('ask', frame, undefined, GM_TOPIC).catch(() => {});
   }
 
   // -- Playing: this player's intents, to the GM's computer --------------------
@@ -836,7 +866,8 @@ export class TableGuest {
       }
       const frame = await sealLiveFrame(this.deps.account, own, 1, this.space, 'intent', me, this.session, ++this.count, body);
       if (!this.channel) return;
-      await this.channel.send('intent', frame).catch(() => {});
+      // (On the referees' topic: only the computers that may run the table hear it.)
+      await this.channel.send('intent', frame, undefined, GM_TOPIC).catch(() => {});
       this.sentAt.set(o.q, now);
     }
   }
@@ -901,18 +932,27 @@ export class TableGuest {
 
   // -- Who's at the table --------------------------------------------------------
 
-  /** Says this player is at the table (and whether Play's window is open on it), signed, for everyone at it. */
-  sayHere(left = false): void {
+  /**
+   * Says this player is at the table (and whether Play's window is open on it), signed, for everyone at it. `hi`: this
+   * computer just joined, and would like to hear who else is here (they answer with their own).
+   */
+  sayHere(left = false, hi = false): void {
     if (this.closed && !left) return;
     if (!this.channel || !this.keys.size || this.state.state !== 'in') return;
     const me = this.deps.account.userId;
     const epoch = latestEpoch(this.keys);
     const channel = this.channel;
+    this.saidAt = this.now();
     this.going = this.going.then(async () => {
-      const frame = await sealLiveFrame(this.deps.account, this.keys, epoch, this.space, 'presence', me, this.session, ++this.count, { at: this.now(), watching: !left && (this.deps.watching?.() ?? false), ...(left ? { left: true } : {}) });
+      const frame = await sealLiveFrame(this.deps.account, this.keys, epoch, this.space, 'presence', me, this.session, ++this.count, { at: this.now(), watching: !left && (this.deps.watching?.() ?? false), ...(left ? { left: true } : {}), ...(hi && !left ? { hi: true } : {}) });
       await channel.send('presence', frame, 'presence');
     }).catch(() => {});
   }
+
+  /** When this computer last said it's here, and when it answered a computer that just joined (HELLOS_A_MINUTE). */
+  private helloAgain: ReturnType<typeof setTimeout> | null = null;
+  private saidAt = 0;
+  private answered: number[] = [];
 
   /** Who's at the table, as this computer hears it: the GM and the players (the GM's roster), whether each is here and watching. */
   people(): TablePerson[] {
@@ -976,6 +1016,7 @@ export class TableGuest {
   close(): void {
     this.closed = true;
     if (this.flushTimer) clearTimeout(this.flushTimer);
+    if (this.helloAgain) clearTimeout(this.helloAgain);
     if (this.poll) clearInterval(this.poll);
     if (this.presenceBeat) clearInterval(this.presenceBeat);
     for (const gap of this.gaps.values()) clearTimeout(gap);

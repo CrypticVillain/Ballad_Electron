@@ -17,7 +17,13 @@
  *   open       a player's: a line or a roll to everyone, said while nobody runs the table (it needs no ruling), shown
  *              at once by the others until the table's computer publishes it (its intent waits for that as ever)
  *   records, people, referee   the server's: something was written, somebody came or went, another of the GM's
- *              computers runs the table now (nothing about what)
+ *              computers runs the table now (nothing about what). `records` only for a write that didn't all go live
+ *              (phase 10), and then the table's computer may say it itself
+ *
+ * Phase 10: which topic each goes on (server.ts: the table's, one person's, the referees'). A view for the table,
+ * here, presence, open and the server's own go to everyone; a verdict and a view for one person, to that person's
+ * computers alone; an intent, an ask and a want, to the computers that may run the table. A message nobody else can
+ * open is no longer heard, and counted, by everyone.
  *
  * Phase 6: Realtime takes a message of so many bytes at most (the project's plan says how many: 256 KB on the free
  * plan), so a frame bigger than one message goes in pieces (`framed`), each a message of its own, and is put together
@@ -44,20 +50,29 @@ import type { ChannelEvent, TableChannel } from './server';
  *   pieces     the most pieces one frame may come in (message / piece, rounded up).
  *   unfinished frames from one sender whose pieces are still coming (more are dropped), and from everyone together.
  *   pieceWait  a frame not finished this long after its first piece is dropped.
- *   window, inWindow   what one sender's computer may send (frames; pieces count one each) in a while: 120 a second,
- *              above what a computer sends at its fastest (perSecond, with a burst), and far above a player's busiest (in the crowd test, crowd.test.ts: a round's moves, rolls and chat, with
- *              presence every 10 s and intents sent again) and a GM's (a view for each audience at each change).
+ *   window, inWindow   what one computer takes from one sender in a while (frames; pieces count one each): 300 in
+ *              5 s, above what a sender's computer sends at its fastest (burst + perSecond x 5 s = 140), so nothing a
+ *              paced computer sends is ever dropped for being too much, and far above a player's busiest (in the crowd
+ *              test, crowd.test.ts: a round's moves, rolls and chat, presence every 30 s and intents sent again) and
+ *              a GM's (a view for each audience at each change).
  *   fresh      a frame sent longer ago than this (by the sender's clock) isn't taken: room for clocks a few minutes apart.
  *
- * What a computer sends (paced: Realtime has a rate for the whole project, which depends on its plan; measure it with
- * scripts/measure-realtime.mjs after going live, and put what it prints here):
+ * What a computer sends (paced: Realtime has a rate for the whole project, which depends on its plan. The suite's
+ * project is on the Free plan: 100 messages a second for the whole project, shared with the suite's other apps, and
+ * 2,000,000 a month, each counted once for its sender and once for each computer that hears it. So the table sends
+ * little (phase 10), and no computer may send fast for long):
  *
  *   perSecond, burst   one computer sends at most this many messages a second, sustained, and this many at once after
- *              a quiet while (a token bucket). A table of seven at its busiest (crowd.test.ts) sends about 10 a second
- *              from the GM's computer and 2 from a player's. Measured on the suite's project (2026-12-25): 160 a second
- *              sustained, the fastest tried, with none refused; perSecond is half of that.
- *   coalesce   a player's token moves (and their marks and templates) are sent at most this often: one dragged across
- *              the map goes as where it is now, not every step on the way (guest.ts: latest wins, per thing).
+ *              a quiet while (a token bucket, one for all of a computer's topics). 20 a second is a fifth of what the
+ *              Free plan allows the whole project; a round of six players' turns and the GM's is 37 messages
+ *              sent in 15 s by seven computers together (counts.test.ts), so only a frame in many pieces ever meets it: a
+ *              whole 1 MB frame is 32 pieces, which go at once after a quiet while (the burst) and in a second and a
+ *              half at worst. (Measured on the suite's project, 2026-12-25, scripts/measure-realtime.mjs: 160 a second
+ *              from one computer with none refused. The plan's number is the one that binds, not that one.)
+ *   coalesce   a player's token moves (and their marks and templates) are sent at most this often: one moved again
+ *              and again goes as where it is now, not every step on the way (guest.ts: latest wins, per thing); and
+ *              the table's computer publishes positions that changed this long after (host.ts soon()), so several go
+ *              as one view.
  *   backoff, backoffMost   when Realtime says it's over its rate (or doesn't answer), the computer waits this long
  *              before sending again, twice as long each time it's refused again, up to backoffMost; nothing is dropped.
  *   quiet      the table's computer not heard from for this long, another that may run it (the GM's other computer,
@@ -72,11 +87,11 @@ export const CAPS = {
   unfinishedAll: 64,
   pieceWait: 30_000,
   window: 5000,
-  inWindow: 600,
+  inWindow: 300,
   fresh: 4 * 60_000,
-  perSecond: 80,
-  burst: 160,
-  coalesce: 100,
+  perSecond: 20,
+  burst: 40,
+  coalesce: 250,
   backoff: 250,
   backoffMost: 8000,
   quiet: 20_000,
@@ -100,7 +115,7 @@ export class RateLimited extends Error {
 export function paced(channel: TableChannel, clock: { now?: () => number; wait?: (ms: number) => Promise<void> } = {}): TableChannel & { waiting(): number } {
   const now = clock.now ?? Date.now;
   const wait = clock.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref?.()));
-  type Item = { event: string; payload: Record<string, unknown>; key?: string; done: () => void; promise: Promise<void> };
+  type Item = { event: string; payload: Record<string, unknown>; key?: string; to?: string; done: () => void; promise: Promise<void> };
   const queue: Item[] = [];
   let tokens: number = CAPS.burst;
   let last = now();
@@ -121,7 +136,7 @@ export function paced(channel: TableChannel, clock: { now?: () => number; wait?:
         }
         const item = queue[0]!;
         try {
-          await channel.send(item.event, item.payload);
+          await channel.send(item.event, item.payload, undefined, item.to);
           tokens -= 1;
           backoff = 0;
         } catch (e) {
@@ -147,9 +162,9 @@ export function paced(channel: TableChannel, clock: { now?: () => number; wait?:
       left = false;
       channel.join(heard, status);
     },
-    send(event, payload, key) {
+    send(event, payload, key, to) {
       if (key) {
-        const was = queue.find((x, i) => x.key === key && (i > 0 || !running));
+        const was = queue.find((x, i) => x.key === key && x.to === to && (i > 0 || !running));
         if (was) {
           was.event = event;
           was.payload = payload;
@@ -158,7 +173,7 @@ export function paced(channel: TableChannel, clock: { now?: () => number; wait?:
       }
       let done = () => {};
       const promise = new Promise<void>((r) => (done = r));
-      queue.push({ event, payload, ...(key ? { key } : {}), done, promise });
+      queue.push({ event, payload, ...(key ? { key } : {}), ...(to ? { to } : {}), done, promise });
       void run();
       return promise;
     },
@@ -176,9 +191,15 @@ export const FRAME_MOST = CAPS.message;
 export const WINDOW = CAPS.window;
 export const IN_WINDOW = CAPS.inWindow;
 export const FRESH = CAPS.fresh;
-/** The GM's Ballad says it's running every 10 s, and so does a player's: not heard from for this long, they aren't. */
+/** The table's computer says it's running every 10 s (host.ts HERE_EVERY): not heard from for this long, it isn't. */
 export const AWAY_AFTER = 25_000;
-export const PRESENCE_EVERY = 10_000;
+/**
+ * A player's computer says it's at the table every 30 s (and at once when it joins, leaves, or its Play window opens
+ * or closes): not heard from for this long (two beats and a half), it isn't. Slower than the table's computer's, whose
+ * silence starts a take-over: who's watching is only shown, and every beat is a message to every computer at the table.
+ */
+export const PRESENCE_EVERY = 30_000;
+export const PLAYER_AWAY_AFTER = 75_000;
 /** How many of what went live to one audience the GM's computer keeps, to send again to somebody who missed it. */
 export const RECENT_MOST = 200;
 /** Every event the channel carries. */
@@ -272,13 +293,13 @@ export function framed(channel: TableChannel, now: () => number = Date.now): Tab
         if (whole) heard(whole);
       }, status);
     },
-    async send(event, payload, key) {
+    async send(event, payload, key, to) {
       const d = payload.d;
-      if (typeof d !== 'string' || d.length <= CAPS.piece) return channel.send(event, payload, key);
+      if (typeof d !== 'string' || d.length <= CAPS.piece) return channel.send(event, payload, key, to);
       const n = Math.ceil(d.length / CAPS.piece);
       if (n > CAPS.pieces) return;
       const id = randomInt(2 ** 31);
-      for (let i = 0; i < n; i++) await channel.send(event, { ...payload, d: d.slice(i * CAPS.piece, (i + 1) * CAPS.piece), c: [id, i, n] });
+      for (let i = 0; i < n; i++) await channel.send(event, { ...payload, d: d.slice(i * CAPS.piece, (i + 1) * CAPS.piece), c: [id, i, n] }, undefined, to);
     },
     leave: () => channel.leave(),
   };

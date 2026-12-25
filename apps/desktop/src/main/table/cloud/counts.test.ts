@@ -73,11 +73,12 @@ test('what a table of seven costs in Realtime messages, counted as Supabase coun
   };
   /** What was sent since `from`, by event, as Supabase counts it; `all`: every message, `acts`: without "I'm here". */
   const since = (from: number) => {
-    const by: Record<string, number> = {};
-    for (const c of t.cloud.counted.slice(from)) by[c.event] = (by[c.event] ?? 0) + c.n;
+    const by = t.cloud.tally(from);
     const all = Object.values(by).reduce((a, b) => a + b, 0);
     const acts = Object.entries(by).reduce((a, [e, n]) => a + (BEATS.has(e) ? 0 : n), 0);
-    return { by, all, acts };
+    // (And how many messages the computers sent, whoever heard them.)
+    const sent = t.cloud.counted.slice(from).filter((c) => c.from !== null && !BEATS.has(c.event)).length;
+    return { by, all, acts, sent };
   };
   const out: Record<string, ReturnType<typeof since>> = {};
   const measured = async (name: string, act: () => void | Promise<void>, ms = 3000) => {
@@ -110,16 +111,22 @@ test('what a table of seven costs in Realtime messages, counted as Supabase coun
         return !g.owed().length && COMPARED.every((c) => canon(view[c] ?? {}) === canon(has[c] ?? {}));
       });
 
-    await measured('One player’s token move', () => intend(1, [token('t1', 300)]));
+    // A move: the intent to the table's computer alone (2: sent, and heard by one), the view to everyone (7), the
+    // verdict to the player alone (2). No notice from the server: what was written went live.
+    const move = await measured('One player’s token move', () => intend(1, [token('t1', 300)]));
     assert.equal((t.gm.vault.tokens as Record<string, { x: number }>).t1!.x, 300);
     assert.ok(same(), 'everyone has the move');
-    await measured('One chat line', () => intend(2, [change('tableLog', 'hello', { id: 'hello', worldId: 'w1', accountId: PLAYERS[2]!.local, kind: 'chat', text: 'Hello!' })]));
+    assert.deepEqual(move.by, { intent: 2, view: 7, verdict: 2 });
+    const line = await measured('One chat line', () => intend(2, [change('tableLog', 'hello', { id: 'hello', worldId: 'w1', accountId: PLAYERS[2]!.local, kind: 'chat', text: 'Hello!' })]));
     assert.ok(same(), 'everyone has the line');
-    await measured('One GM change (a token the players see)', () => t.gm.saved([token('wolfT', 450)]));
+    assert.deepEqual(line.by, { intent: 2, view: 7, verdict: 2 });
+    const gmSeen = await measured('One GM change (a token the players see)', () => t.gm.saved([token('wolfT', 450)]));
     assert.ok(same(), 'everyone has the wolf where the GM put it');
-    await measured('One GM change (a hidden token)', () => t.gm.saved([token('goblin', 650)]));
+    assert.equal(gmSeen.acts, 7, 'one view, to everyone');
+    const gmHidden = await measured('One GM change (a hidden token)', () => t.gm.saved([token('goblin', 650)]));
     assert.ok(guests.every(({ g }) => (g.vault().tokens as Record<string, unknown>).goblin === undefined), 'nobody has the goblin');
-    await measured('Ten quick moves of one token by a player (50 ms apart)', async () => {
+    assert.equal(gmHidden.acts, 0, 'what no player sees costs nothing');
+    const quick = await measured('Ten quick moves of one token by a player (50 ms apart)', async () => {
       for (let n = 1; n <= 10; n++) {
         intend(3, [token('t3', 300 + n * 10)]);
         await pass(50);
@@ -127,18 +134,22 @@ test('what a table of seven costs in Realtime messages, counted as Supabase coun
     });
     assert.equal((t.gm.vault.tokens as Record<string, { x: number }>).t3!.x, 400, 'the last position arrives');
     assert.ok(same());
-    await measured('Ten quick moves of one token by the GM (50 ms apart)', async () => {
+    assert.ok(quick.sent <= 9, `ten moves in half a second go as a few messages (${quick.sent})`);
+    const quickGm = await measured('Ten quick moves of one token by the GM (50 ms apart)', async () => {
       for (let n = 1; n <= 10; n++) {
         t.gm.saved([token('wolfT', 450 + n * 10)]);
         await pass(50);
       }
     });
     assert.ok(same(), 'the last position arrives');
+    assert.ok(quickGm.sent <= 3, `and the GM’s as two or three views (${quickGm.sent})`);
 
     // A minute of nobody doing anything: "the table's computer is here", and each player's "I'm here".
     const idleFrom = t.cloud.counted.length;
     await pass(60_000, 250);
     out['A minute of an idle table'] = since(idleFrom);
+    // (The table's computer every 10 s, to seven; each of six players every 30 s, to seven.)
+    assert.deepEqual(out['A minute of an idle table'].by, { here: 42, presence: 84 });
 
     // The round: each player in turn (2 s apart) moves, attacks the wolf, speaks and moves again; then the GM knocks the wolf prone and speaks.
     const roundFrom = t.cloud.counted.length;
@@ -153,14 +164,16 @@ test('what a table of seven costs in Realtime messages, counted as Supabase coun
     const wolf = (t.gm.vault.tokens as Record<string, object>).wolfT;
     t.gm.saved([change('tokens', 'wolfT', { ...wolf, conditions: ['prone'], hp: { current: 25, max: 37, temp: 0 } }), change('tableLog', 'gm1', { id: 'gm1', worldId: 'w1', accountId: GM.id, kind: 'chat', text: 'The wolf goes down!' })]);
     await pass(3000);
-    out['The scripted round (15 s)'] = since(roundFrom);
+    const round = (out['The scripted round (15 s)'] = since(roundFrom));
+    assert.equal(round.by.records, undefined, 'the server tells of nothing that went live');
+    assert.ok(round.acts <= 120, `a round of six turns and the GM’s: about a third of what it was, 308 (${round.acts})`);
     assert.ok(same(), 'after the round every player has the table as their view says');
     const log = t.gm.vault.tableLog as Record<string, { card?: { targets: { hits?: string[] }[] } }>;
     assert.equal(Object.keys(log).filter((k) => /^(roll|chat)\d$/.test(k)).length, 12, 'every roll and line, once each');
     assert.ok(log.roll5!.card!.targets[0]!.hits, 'hits worked out on the GM’s computer');
 
     if (process.env.COUNTS_PRINT) {
-      for (const [name, c] of Object.entries(out)) console.log(`${name}: ${BEATS.has(Object.keys(c.by)[0] ?? '') && c.acts === 0 ? c.all : c.acts}${c.acts !== c.all && c.acts ? ` (${c.all} with "I'm here")` : ''}  ${JSON.stringify(c.by)}`);
+      for (const [name, c] of Object.entries(out)) console.log(`${name}: ${BEATS.has(Object.keys(c.by)[0] ?? '') && c.acts === 0 ? c.all : c.acts}${c.acts !== c.all && c.acts ? ` (${c.all} with "I'm here")` : ''}  ${JSON.stringify(c.by)}  sent: ${c.sent}`);
     }
   } finally {
     for (const { g } of guests.slice(1)) g.close();

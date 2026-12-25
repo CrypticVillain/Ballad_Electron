@@ -4,6 +4,7 @@
  * computer (host.ts) and a player's (guest.ts) know only this:
  *
  *   supabase.ts     the real one, over Supabase's API and Realtime
+ *                   (0040: a Co-GM runs the table; 0043: the directed topics, a quiet write, less room)
  *   fakeServer.ts   one in memory, for the tests (it keeps 0038's rules)
  *   wire.ts         the in-memory one over HTTP, for the end-to-end tests (two copies of Ballad)
  *
@@ -58,9 +59,25 @@ export type OwnPut = { id: string; sealed: Bytes; base: number };
 export type ChannelEvent = { event: string; payload: Record<string, unknown> };
 
 /**
- * A table's live channel (`ballad-table:<space>`): only the people let in hear it or speak on it. Whether you may is
- * checked as you join (as Realtime's private channels are): somebody taken out later still hears what's sent with
- * the key they have, which is why the table gets a new one.
+ * A table's topics (phase 10: a lighter table). Supabase counts a message once for whoever sends it and once for each
+ * computer that hears it, so what only one computer can open isn't said to all of them:
+ *
+ *   ballad-table:<space>             the table's: everyone let in hears it and speaks on it
+ *   ballad-table:<space>:<person>    one person's (their id): only their computers hear it; they, the GM and the
+ *                                    Co-GMs speak on it (a verdict, a view for them alone)
+ *   ballad-table:<space>:gm          the referees': only the GM's and the Co-GMs' computers hear it; anyone let in
+ *                                    speaks on it (an intent, an ask, a want)
+ *
+ * Whose rules those are: the suite's migration 0043 (and fakeServer.ts, for the tests).
+ */
+export const GM_TOPIC = 'gm';
+/** Which topics a computer listens on besides the table's own: its person's (`mine`), and the referees' (`gm`: a computer that may run the table). */
+export type Hears = { mine?: boolean; gm?: boolean };
+
+/**
+ * A table's live channel (`ballad-table:<space>` and the topics above, as one): only the people let in hear it or
+ * speak on it. Whether you may is checked as you join (as Realtime's private channels are): somebody taken out later
+ * still hears what's sent with the key they have, which is why the table gets a new one.
  */
 export interface TableChannel {
   /** Joins: what comes is handed to `heard`; `status` says whether it's listening. */
@@ -68,9 +85,9 @@ export interface TableChannel {
   /**
    * Says something to the others (never back to you). The server may refuse it for going over its rate (live.ts
    * RateLimited: sent again later, never dropped). `key` (live.ts paced): what's still waiting to go with the same key
-   * is replaced by this (latest wins).
+   * is replaced by this (latest wins). `to`: the topic it's said on, if not the table's (one person's id, or GM_TOPIC).
    */
-  send(event: string, payload: Record<string, unknown>, key?: string): Promise<void>;
+  send(event: string, payload: Record<string, unknown>, key?: string, to?: string): Promise<void>;
   leave(): void;
 }
 
@@ -103,9 +120,11 @@ export interface TableServer {
   rotateKey(space: string, from: number, keys: { user: string; sealed: Bytes }[], term?: number): Promise<'ok' | 'key_changed' | 'people_changed' | 'referee_changed'>;
   /**
    * What the GM's computer publishes, with (phase 6) the referee's term and what it keeps (`state`, sealed), written
-   * together: a computer that isn't the referee any more writes nothing (`refereeChanged`: the term now).
+   * together: a computer that isn't the referee any more writes nothing (`refereeChanged`: the term now). `quiet`
+   * (phase 10): the server tells nobody that something was written (its `records` notice), because everything in it
+   * also goes live from the computer that wrote it.
    */
-  putRecords(space: string, epoch: number, records: RecordPut[], term?: number, state?: Bytes): Promise<{ written: Record<string, number>; refused: string[] } | { keyChanged: number } | { refereeChanged: number }>;
+  putRecords(space: string, epoch: number, records: RecordPut[], term?: number, state?: Bytes, quiet?: boolean): Promise<{ written: Record<string, number>; refused: string[] } | { keyChanged: number } | { refereeChanged: number }>;
   /** Which computer runs the table (the GM's and Co-GMs' to ask), or null: none has yet. */
   referee(space: string): Promise<RefereeRow | null>;
   /** This computer (the GM's, or a Co-GM's) runs the table from now on (the other becomes read-only): its term. */
@@ -145,7 +164,8 @@ export interface TableServer {
   ownFiles(): Promise<{ name: string; size: number }[]>;
   /** The server's clock now (ms since 1970): everyone's music starts by it (0038 server_time). */
   time(): Promise<number>;
-  channel(space: string): TableChannel;
+  /** A table's channel, as this computer listens to it (`hears`: which topics besides the table's own). */
+  channel(space: string, hears?: Hears): TableChannel;
 }
 
 /**
