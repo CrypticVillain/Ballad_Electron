@@ -192,12 +192,12 @@ export const TABLE_RULE_INFO: { group: string; rules: { key: keyof TableRules; l
       {
         key: 'takeOverQuiet',
         label: 'Take Over When The Table’s Computer Drops',
-        note: 'Your other computer (or a Co-GM’s), open on the campaign, runs the table by itself once the one running it has been silent for 20 seconds; yours takes it back from a Co-GM’s when you’re here again. Off: only Take Over, by hand.',
+        note: 'Your other computer (or a Co-GM’s), open on the campaign, runs the table by itself once the one running it has been silent for 20 seconds while somebody has Play open (with nobody playing, after about 13 minutes); yours takes it back from a Co-GM’s when you’re here again. Off: only Take Over, by hand.',
       },
       {
         key: 'cogmRemoves',
         label: 'Co-GMs Can Remove Players',
-        note: 'A Co-GM whose computer is running the table can take a player off it (never another Co-GM, never you). Off: only you remove players. Either way a Co-GM running the table lets in whoever comes with one of your invite links.',
+        note: 'A Co-GM can take a player off the table (never another Co-GM, never you): the computer running it does it, yours or theirs. Off: only you remove players. Either way a Co-GM running the table lets in whoever comes with one of your invite links.',
       },
     ],
   },
