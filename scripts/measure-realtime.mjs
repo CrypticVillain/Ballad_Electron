@@ -313,12 +313,12 @@ async function main() {
       console.log('\nNot enough passed to suggest caps: try smaller --rates or --sizes.');
       return 1;
     }
-    const current = 64 * 1024;
+    const current = 32 * 1024;
     console.log('');
     console.log(
       caps.piece >= current
-        ? `piece: the current 64 KB fits (at most a third of the largest heard is ${kb(caps.piece)}${caps.piece > current ? '; it could go up to that' : ''}).`
-        : `piece: the current 64 KB is too big for this project; use ${kb(caps.piece)}.`,
+        ? `piece: the current ${kb(current)} fits (at most a third of the largest heard is ${kb(caps.piece)}${caps.piece > current ? '; it could go up to that' : ''}).`
+        : `piece: the current ${kb(current)} is too big for this project; use ${kb(caps.piece)}.`,
     );
     console.log('\nFor CAPS in apps/desktop/src/main/table/cloud/live.ts (coalesce stays as it is):\n');
     console.log(`  piece: ${caps.piece / 1024} * 1024,`);

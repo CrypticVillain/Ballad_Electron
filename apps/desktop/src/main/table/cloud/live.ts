@@ -36,16 +36,16 @@ import type { ChannelEvent, TableChannel } from './server';
  * The channel's caps (measured: live.test.ts; docs/shared-table.md, phase 6).
  *
  *   piece      one message on the channel: a frame's sealed bytes (base64) up to this, in one message; a bigger one in
- *              pieces of this. Realtime's own limit is 256 KB a message on the free plan (3 MB on Pro): a piece with
- *              its fields is under a third of that.
+ *              pieces of this. Measured on the suite's project (2026-12-25): messages up to 128 KB are heard, 256 KB
+ *              refused; a piece is a quarter of the largest heard.
  *   message    a whole frame put together (base64). Measured (live.test.ts): a token's move 0.4 KB, a level 5 cleric's
  *              whole sheet 15 KB, a cave with 300 walls 32 KB, a round's chat 7 KB; so nearly everything goes in one
  *              piece, and 1 MB leaves room for a sheet with a long journal in its notes. Bigger: not live.
  *   pieces     the most pieces one frame may come in (message / piece, rounded up).
  *   unfinished frames from one sender whose pieces are still coming (more are dropped), and from everyone together.
  *   pieceWait  a frame not finished this long after its first piece is dropped.
- *   window, inWindow   what one sender's computer may send (frames; pieces count one each) in a while: 40 a second,
- *              far above a player's busiest (in the crowd test, crowd.test.ts: a round's moves, rolls and chat, with
+ *   window, inWindow   what one sender's computer may send (frames; pieces count one each) in a while: 120 a second,
+ *              above what a computer sends at its fastest (perSecond, with a burst), and far above a player's busiest (in the crowd test, crowd.test.ts: a round's moves, rolls and chat, with
  *              presence every 10 s and intents sent again) and a GM's (a view for each audience at each change).
  *   fresh      a frame sent longer ago than this (by the sender's clock) isn't taken: room for clocks a few minutes apart.
  *
@@ -54,7 +54,8 @@ import type { ChannelEvent, TableChannel } from './server';
  *
  *   perSecond, burst   one computer sends at most this many messages a second, sustained, and this many at once after
  *              a quiet while (a token bucket). A table of seven at its busiest (crowd.test.ts) sends about 10 a second
- *              from the GM's computer and 2 from a player's; Realtime's free plan takes 100 a second for the project.
+ *              from the GM's computer and 2 from a player's. Measured on the suite's project (2026-12-25): 160 a second
+ *              sustained, the fastest tried, with none refused; perSecond is half of that.
  *   coalesce   a player's token moves (and their marks and templates) are sent at most this often: one dragged across
  *              the map goes as where it is now, not every step on the way (guest.ts: latest wins, per thing).
  *   backoff, backoffMost   when Realtime says it's over its rate (or doesn't answer), the computer waits this long
@@ -64,17 +65,17 @@ import type { ChannelEvent, TableChannel } from './server';
  *              coGmQuiet, so the GM's own goes first.
  */
 export const CAPS = {
-  piece: 64 * 1024,
+  piece: 32 * 1024,
   message: 1024 * 1024,
-  pieces: 16,
+  pieces: 32,
   unfinished: 2,
   unfinishedAll: 64,
   pieceWait: 30_000,
   window: 5000,
-  inWindow: 200,
+  inWindow: 600,
   fresh: 4 * 60_000,
-  perSecond: 20,
-  burst: 40,
+  perSecond: 80,
+  burst: 160,
   coalesce: 100,
   backoff: 250,
   backoffMost: 8000,
