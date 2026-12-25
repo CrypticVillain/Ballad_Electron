@@ -16,16 +16,48 @@
  * player's line, the newcomer among its players and the goblin where the
  * Co-GM put it, all of which came through the table. Every window stays
  * behind yours (app.ts).
+ *
+ * Phase 9: before closing, the GM prepares a scene on a picture of their own
+ * and shows it to nobody (it's put at the table for the Co-GM alone). With
+ * the GM's Ballad closed, the Co-GM takes a creature off the map (Delete, as
+ * the GM does) and shows that scene: their computer fetches the map nobody
+ * was shown, puts it at the table for the players, and the newcomer's board
+ * shows it. The GM's Ballad, back, has the scene shown and the creature gone.
  */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 import type { Page } from 'playwright-core';
 import { makeAccount, toBase64 } from '../src/shared/cloud/seal';
 import { FakeTableCloud } from '../src/main/table/cloud/fakeServer';
 import { serveFakeCloud } from '../src/main/table/cloud/wire';
-import { focusedWindows, launch, live, newWindow, section, type Launched } from './app';
+import { focusedWindows, launch, live, newWindow, section, userDataDir, type Launched } from './app';
 import { demoGame } from './demo-game';
+
+/** A map of the GM's own (one of the Library's with more after its end: a PNG still, and not the Library's). */
+const LIBRARY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/renderer/public/library');
+const OWN = path.join(os.tmpdir(), `ballad-e2e-cogm-${process.pid}`);
+function ownMap(): string {
+  mkdirSync(OWN, { recursive: true });
+  const map = path.join(OWN, 'The Old Mill.png');
+  writeFileSync(map, Buffer.concat([readFileSync(path.join(LIBRARY, 'maps/5-room-river.png')), Buffer.from(`the GM's own map ${process.pid}`)]));
+  return map;
+}
+/** Every file under a folder whose name is `name`. */
+const findFile = (dir: string, name: string): string[] => {
+  try {
+    return readdirSync(dir).flatMap((f) => {
+      const p = path.join(dir, f);
+      return statSync(p).isDirectory() ? findFile(p, name) : f === name ? [p] : [];
+    });
+  } catch {
+    return [];
+  }
+};
 
 describe('a Co-GM runs the table when the GM\'s computer closes, and the GM takes it back', () => {
   let served: Awaited<ReturnType<typeof serveFakeCloud>>;
@@ -38,6 +70,11 @@ describe('a Co-GM runs the table when the GM\'s computer closes, and the GM take
   let env: Record<string, string> = {};
   let goblinsWere: { id: string; x: number }[] = [];
   let goblinWas: { id: string; x: number } = { id: '', x: 0 };
+  /** The scene the GM prepared and showed nobody (its map a picture of their own), that picture's file, and the creature the Co-GM took off the map. */
+  let mill: { id: string; image: string } = { id: '', image: '' };
+  let millFile = '';
+  let removed = '';
+  const coGmUser = () => [...table().members].find(([, m]) => m.cogm)![0];
   /** The creatures on the scene the table shows (no player's to move), as the GM's vault has them (on disk). */
   const goblins = () => game.of('tokens').filter((x) => x.kind !== 'pc' && !(x.assignees ?? []).length && x.sceneId === game.demo().tabletop.live?.sceneId);
   const table = () => [...cloud.spaces.values()][0]!;
@@ -110,6 +147,37 @@ describe('a Co-GM runs the table when the GM\'s computer closes, and the GM take
     await gm.win.keyboard.press('Escape');
   });
 
+  test('the GM prepares a scene on a picture of their own and shows it to nobody: it\'s put at the table for the Co-GM alone', async () => {
+    millFile = ownMap();
+    await gm.app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+    }, millFile);
+    const before = new Set(cloud.files.keys());
+    await gm.win.getByRole('button', { name: 'Open Play: Demo: The Goblin Road' }).click();
+    const gmPlay = await newWindow(gm);
+    gmPlay.setDefaultTimeout(15_000);
+    await gmPlay.getByRole('application').waitFor();
+    await gmPlay.getByRole('complementary', { name: 'Scenes' }).getByRole('button', { name: 'New Scene' }).first().click();
+    const dialog = gmPlay.getByRole('dialog', { name: 'New Scene' });
+    await dialog.getByRole('tab', { name: 'Your Picture' }).click();
+    await dialog.getByRole('button', { name: 'Choose A Picture…' }).click();
+    await dialog.locator('img').first().waitFor();
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('The Old Mill');
+    await dialog.getByRole('button', { name: 'Create Scene' }).click();
+    await dialog.waitFor({ state: 'detached' });
+    await gm.saved();
+    const made = game.of('playScenes').find((x) => x.name === 'The Old Mill');
+    assert.ok(made?.image, 'a scene on the GM\'s own picture');
+    mill = { id: made.id, image: made.image };
+    assert.notEqual(game.demo().tabletop.live?.sceneId, mill.id, 'shown to nobody');
+    // The file goes to the table sealed, in the Co-GM's own folder there: never where a player reads.
+    const added = () => [...cloud.files.keys()].filter((k) => !before.has(k));
+    await slowly('the map at the table for the Co-GM', () => added().some((k) => k.split('/')[1] === coGmUser()));
+    assert.equal(added().some((k) => k.split('/')[1] === 'table'), false, 'nothing where a player reads');
+    // (And where it is, with the table's records: written a moment after.)
+    await gm.win.waitForTimeout(2000);
+  });
+
   test('the player\'s Play window says they\'re a Co-GM', async () => {
     await player.win.getByRole('region', { name: 'You’re A Player In' }).getByRole('button', { name: /^Open Play: Demo: The Goblin Road/ }).click();
     playerPlay = await newWindow(player);
@@ -180,6 +248,53 @@ describe('a Co-GM runs the table when the GM\'s computer closes, and the GM take
     await bar().getByLabel('Waiting For The GM\'s Computer').waitFor({ state: 'detached', timeout: 30_000 });
   });
 
+  test('the Co-GM takes a creature off the map, as the GM does: their computer, running the table, takes it', async () => {
+    const others = goblinsWere.filter((g) => g.id !== goblinWas.id).map((g) => g.id);
+    let victim: string | null = null;
+    for (let i = 0; i < 50 && !victim; i++) {
+      await playerPlay.waitForTimeout(100);
+      victim = await playerPlay.evaluate((ids) => {
+        for (const id of ids) {
+          const el = document.querySelector(`[data-token="${id}"]`);
+          const r = el?.getBoundingClientRect();
+          if (el && r && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) return id;
+        }
+        return null;
+      }, others);
+    }
+    assert.ok(victim, `another creature the Co-GM can reach, of ${others.length}`);
+    removed = victim;
+    const token = playerPlay.locator(`[data-token="${removed}"]`);
+    await token.click();
+    await playerPlay.keyboard.press('Delete');
+    await playerPlay.getByText('Token Removed').first().waitFor();
+    await token.waitFor({ state: 'detached' });
+    // Taken, and it stays gone: nothing puts it back.
+    await playerPlay.waitForTimeout(2500);
+    assert.equal(await token.count(), 0);
+    await bar().getByLabel('Waiting For The GM\'s Computer').waitFor({ state: 'detached', timeout: 30_000 });
+  });
+
+  test('the Co-GM shows the scene nobody was shown: their computer fetches its map, puts it at the table, and the newcomer sees it', async () => {
+    const before = new Set(cloud.files.keys());
+    const toggle = playerPlay.getByRole('button', { name: 'Show The Scenes' });
+    if ((await toggle.count()) && (await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+    await playerPlay.getByRole('button', { name: 'Show The Old Mill', exact: true }).click();
+    // The Co-GM's computer puts the map at the table for the players (the GM's is closed: it's the only one that can).
+    await slowly('the map at the table for the players', () => [...cloud.files.keys()].some((k) => !before.has(k) && k.split('/')[1] === 'table'));
+    assert.notEqual(referee()?.user, gmUser);
+    // The newcomer's board shows it, and their computer keeps it: the GM's picture, byte for byte.
+    await late!.win.getByRole('region', { name: 'You’re A Player In' }).getByRole('button', { name: /^Open Play: Demo: The Goblin Road/ }).click();
+    const latePlay = await newWindow(late!);
+    latePlay.setDefaultTimeout(30_000);
+    await latePlay.waitForFunction((f) => [...document.querySelectorAll('[role="application"] img')].some((i) => (i as HTMLImageElement).src.includes(f) && (i as HTMLImageElement).complete && (i as HTMLImageElement).naturalWidth > 100), mill.image, { timeout: 60_000 });
+    const kept = findFile(userDataDir('cogm-late'), mill.image);
+    assert.equal(kept.length, 1);
+    assert.match(kept[0]!, /tables[\\/][0-9a-f-]{36}[\\/]maps/);
+    assert.deepEqual(readFileSync(kept[0]!), readFileSync(millFile));
+    assert.equal(await latePlay.getByRole('status', { name: /Couldn’t Load/ }).count(), 0);
+  });
+
   test('the GM\'s Ballad starts again: it takes the same table back by itself, with what the Co-GM\'s computer did', async () => {
     gm = await launch(undefined, true, { env: gmEnv });
     await slowly('the GM runs the table again', () => referee()?.user === gmUser);
@@ -189,6 +304,11 @@ describe('a Co-GM runs the table when the GM\'s computer closes, and the GM take
     await slowly('the newcomer in the GM’s campaign', () => (game.demo().tabletop.members ?? []).filter((m: { online?: boolean }) => m.online).length === 2);
     assert.ok(goblinWas.id, 'the Co-GM moved a goblin');
     await slowly('the goblin where the Co-GM put it', () => game.of('tokens').find((x) => x.id === goblinWas.id).x < goblinWas.x);
+    // The scene the Co-GM showed is the one the table sees, and the creature they took off the map is off it.
+    await slowly('the scene the Co-GM showed', () => game.demo().tabletop.live?.sceneId === mill.id);
+    assert.ok(removed, 'the Co-GM took a creature off the map');
+    await slowly('the creature off the map', () => !game.of('tokens').some((x) => x.id === removed));
+    assert.ok(game.of('tokens').some((x) => x.id === goblinWas.id), 'and only that one');
     assert.equal(cloud.spaces.size, 1, 'one table, the same');
     assert.equal(table().epoch, 1, 'with the key it had');
     assert.equal([...table().members.values()].filter((m) => m.role === 'player' && m.admitted).length, 2);

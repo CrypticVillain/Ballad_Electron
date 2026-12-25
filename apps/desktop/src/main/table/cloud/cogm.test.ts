@@ -13,13 +13,25 @@
  *   - a Co-GM's changes as intents, judged with the GM's rights at the table, except what's the GM's alone
  *   - the GM's own change kept aside when their computer loses the table, taken once by the one that runs it now
  *   - a big record kept in parts: whole after a take-over, and as it was when a write of it never finished
+ *
+ * Phase 9 (the Co-GM's remaining gaps):
+ *
+ *   - what a Co-GM deletes (what a session puts on the table, and what a Co-GM made there; with the GM's Undo) and
+ *     what they never do (the GM's prep, a player's character), on the GM's computer and their own
+ *   - the GM's files no player's view shows: put at the table for the Co-GMs (never where a player reads), fetched by
+ *     a Co-GM's computer, revealed while it runs the table, the players then seeing them; a Co-GM named no longer
+ *     reads nothing put there after
+ *   - a kept-aside change too big to go live: as a sealed file, to the GM's other computer or a Co-GM's; one that
+ *     can't go at all, said once
+ *   - a newcomer whose invite names the GM's newest list refuses an older one, whatever the server shows; a grant
+ *     that's run out counts for nobody until the GM's computer signs again
  */
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { fromBase64, latestEpoch, makeAccount, type Account } from '../../../shared/cloud/seal';
 import type { TableChange } from '../../../shared/ipc';
-import { REFUSED_NOTE } from '../../../shared/table/online';
+import { ASIDE_BIG_NOTE, REFUSED_NOTE } from '../../../shared/table/online';
 import { tableMessage } from '../../../shared/table/protocol';
 import { applyChanges, type VaultFile } from '../transport';
 import { cloudTable, memoryStore } from './fakeTable';
@@ -27,8 +39,8 @@ import { seeded } from './fakeServer';
 import { TableGuest, type GuestDeps } from './guest';
 import { TableHost, type HostDeps, type HostState } from './host';
 import { playState, readLedger } from './ledger';
-import { openRoster, sealRoster, type Roster } from './roster';
-import { openKeys, sealKeyFromCoGm } from './sealing';
+import { GRANT_FOR, openRoster, sealRoster, type Roster } from './roster';
+import { openFile, openKeys, openRefereeRow, refereeKeyCopy, sealKeyFromCoGm } from './sealing';
 import { CloudError, type TableServer } from './server';
 
 const GM = { id: 'gwen-local', name: 'Gwen', email: '' };
@@ -37,6 +49,8 @@ const GM_USER = '11111111-1111-4111-8111-111111111111';
 const SAM_USER = '22222222-2222-4222-8222-222222222222';
 const KIT_USER = '33333333-3333-4333-8333-333333333333';
 const LEE_USER = '44444444-4444-4444-8444-444444444444';
+const MAE_USER = '55555555-5555-4555-8555-555555555555';
+const NIA_USER = '66666666-6666-4666-8666-666666666666';
 const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const change = (collection: string, id: string, record: unknown): TableChange => ({ collection, id, record });
@@ -113,10 +127,10 @@ async function second(t: Table, o: { server?: TableServer } = {}) {
 }
 
 /** Another player at the table, let in with the GM's link by the GM's computer (`files`: where their computer keeps the table's). */
-async function joins(t: Table, user: string, name: string, o: { link?: string; files?: Map<string, Uint8Array>; letIn?: boolean } = {}) {
+async function joins(t: Table, user: string, name: string, o: { link?: string; files?: Map<string, Uint8Array>; letIn?: boolean; now?: () => number } = {}) {
   const { account } = await makeAccount(user);
   const shown: TableChange[] = [];
-  const g = await TableGuest.join({ server: t.cloud.as(user), account, name, local: `${name.toLowerCase()}-local`, keep: () => {}, show: (c) => shown.push(...copy(c)), ...(o.files ? { store: memoryStore(o.files) } : {}) }, o.link ?? (await t.host.invite('The Sunken Lantern')));
+  const g = await TableGuest.join({ server: t.cloud.as(user), account, name, local: `${name.toLowerCase()}-local`, keep: () => {}, show: (c) => shown.push(...copy(c)), ...(o.files ? { store: memoryStore(o.files) } : {}), ...(o.now ? { now: o.now } : {}) }, o.link ?? (await t.host.invite('The Sunken Lantern')));
   if (o.letIn !== false) {
     await t.host.upkeep();
     await g.check();
@@ -131,7 +145,7 @@ async function joins(t: Table, user: string, name: string, o: { link?: string; f
  * table has it; what each sends the other is handed over on the computer (the channel never echoes), as
  * main/table/online.ts does. `own`: Sam's own pictures; the table's files kept on Sam's computer are `kept`.
  */
-async function coGm(t: Table, o: { own?: Map<string, Uint8Array>; kept?: Map<string, Uint8Array> } = {}) {
+async function coGm(t: Table, o: { own?: Map<string, Uint8Array>; kept?: Map<string, Uint8Array>; now?: () => number } = {}) {
   await t.host.setCoGm(SAM_USER, true);
   await t.settle();
   assert.equal(t.guest.cogm, true, 'the GM\'s list says so');
@@ -151,6 +165,7 @@ async function coGm(t: Table, o: { own?: Map<string, Uint8Array>; kept?: Map<str
       keep: () => {},
       takeOverQuiet: () => false,
       loop: { toGuest: (event, audience, session, data) => t.guest.fromHere(event, audience, session, data) },
+      ...(o.now ? { now: o.now } : {}),
       ...(o.own
         ? {
             media: {
@@ -706,6 +721,431 @@ test('a big record is kept with the table in parts, each within a record\'s size
     assert.equal(t.cloud.reachable(SAM_USER).records.some((r) => r.audience === 'referee'), false);
   } finally {
     lap.host.close();
+    t.close();
+  }
+});
+
+// -- Phase 9. 1: what a Co-GM deletes ------------------------------------------------------------------
+
+const rec = (v: VaultFile, collection: string, id: string) => (v[collection] as Record<string, Record<string, unknown>> | undefined)?.[id];
+
+test('a Co-GM deletes what a session puts on the table and what a Co-GM made there, with the GM\'s Undo; never the GM\'s prep or a player\'s character', async () => {
+  const t = await online();
+  const kit = await joins(t, KIT_USER, 'Kit');
+  // The GM's prep (a handout, a creature), and a line of Kit's in the chat.
+  const prep = [change('handouts', 'h1', { id: 'h1', worldId: 'w1', sceneId: 's1', name: 'The Letter' }), change('monsters', 'g', { id: 'g', worldId: 'w1', name: 'Ghoul' }), change('tableLog', 'k1', { id: 'k1', worldId: 'w1', accountId: KIT_USER, who: 'Kit', kind: 'chat', text: 'Rude words.' })];
+  applyChanges(t.gm.vault, copy(prep));
+  t.host.changed(prep);
+  await t.settle();
+  const co = await coGm(t);
+  const at = '2026-12-24T12:00:00.000Z';
+  try {
+    const ghoul = copy(rec(co.box.vault, 'tokens', 'ghoul')!);
+    // A token to the Trash, and Undo (out of the Trash again), as the GM's window does it.
+    await samDoes(t, [change('tokens', 'ghoul', { ...ghoul, deletedAt: at })]);
+    await t.settle();
+    assert.equal(rec(t.gm.vault, 'tokens', 'ghoul')!.deletedAt, at);
+    await samDoes(t, [change('tokens', 'ghoul', { ...ghoul, deletedAt: null })]);
+    await t.settle();
+    assert.equal(rec(t.gm.vault, 'tokens', 'ghoul')!.deletedAt, null);
+    // For good, and Undo (the record sent again).
+    await samDoes(t, [change('tokens', 'ghoul', null)]);
+    await t.settle();
+    assert.equal(rec(t.gm.vault, 'tokens', 'ghoul'), undefined);
+    await samDoes(t, [change('tokens', 'ghoul', ghoul)]);
+    await t.settle();
+    assert.equal(rec(t.gm.vault, 'tokens', 'ghoul')!.x, 500);
+    // A line of the chat, moderated: gone for everyone.
+    await kit.g.pull();
+    assert.ok(rec(kit.g.vault(), 'tableLog', 'k1'));
+    await samDoes(t, [change('tableLog', 'k1', null)]);
+    await t.settle();
+    await kit.g.pull();
+    assert.equal(rec(t.gm.vault, 'tableLog', 'k1'), undefined);
+    assert.equal(rec(kit.g.vault(), 'tableLog', 'k1'), undefined);
+    // A creature Sam adds during the session, with its token and a mark: Sam's to delete again.
+    const wolf = { id: 'wolf', worldId: 'w1', name: 'Wolf' };
+    await samDoes(t, [change('monsters', 'wolf', wolf), change('tokens', 'wolfT', { id: 'wolfT', worldId: 'w1', sceneId: 's1', kind: 'monster', refId: 'wolf', x: 1, y: 1, size: 'medium' }), change('marks', 'm1', { id: 'm1', worldId: 'w1', sceneId: 's1', onId: 's1', accountId: SAM_USER })]);
+    await t.settle();
+    assert.ok(rec(t.gm.vault, 'monsters', 'wolf'));
+    await samDoes(t, [change('monsters', 'wolf', { ...wolf, deletedAt: at }), change('marks', 'm1', null)]);
+    await t.settle();
+    assert.equal(rec(t.gm.vault, 'monsters', 'wolf')!.deletedAt, at);
+    assert.equal(rec(t.gm.vault, 'marks', 'm1'), undefined);
+    assert.deepEqual(co.box.notes, [], 'nothing refused so far');
+    // The GM's prep, a scene, a player's character: never, to the Trash or for good.
+    await samDoes(t, [change('handouts', 'h1', { ...rec(co.box.vault, 'handouts', 'h1'), deletedAt: at }), change('monsters', 'g', null), change('playScenes', 's1', { ...rec(co.box.vault, 'playScenes', 's1'), deletedAt: at }), change('pcs', 'brin', { ...rec(co.box.vault, 'pcs', 'brin'), deletedAt: at })]);
+    await t.settle();
+    await t.guest.settle();
+    assert.equal(rec(t.gm.vault, 'handouts', 'h1')!.deletedAt, undefined);
+    assert.ok(rec(t.gm.vault, 'monsters', 'g'));
+    assert.equal(rec(t.gm.vault, 'playScenes', 's1')!.deletedAt, undefined);
+    assert.equal(rec(t.gm.vault, 'pcs', 'brin')!.deletedAt, undefined);
+    assert.deepEqual(co.box.notes, [REFUSED_NOTE], 'said once');
+    // (Changing the prep is still a GM's tool at the table: only deleting it isn't.)
+    await samDoes(t, [change('handouts', 'h1', { ...rec(co.box.vault, 'handouts', 'h1'), name: 'The Sealed Letter' })]);
+    await t.settle();
+    assert.equal(rec(t.gm.vault, 'handouts', 'h1')!.name, 'The Sealed Letter');
+    // Sam's own computer runs the table: the same line, and it knows what a Co-GM made (it came with the table's state).
+    await sleep(1100);
+    await co.host.settle();
+    t.gmAway();
+    await co.host.takeOver();
+    await samDoes(t, [change('monsters', 'wolf', null), change('tokens', 'wolfT', null)]);
+    await co.host.settle();
+    assert.equal(rec(co.box.vault, 'monsters', 'wolf'), undefined);
+    assert.equal(rec(co.box.vault, 'tokens', 'wolfT'), undefined);
+    await samDoes(t, [change('handouts', 'h1', null)]);
+    await co.host.settle();
+    await t.guest.settle();
+    assert.ok(rec(co.box.vault, 'handouts', 'h1'));
+    assert.equal(co.box.notes.length, 2);
+    // The GM's computer, back: the table as the Co-GM left it.
+    await t.gmBack();
+    await t.host.takeOver();
+    await t.settle();
+    assert.equal(rec(t.gm.vault, 'monsters', 'wolf'), undefined);
+    assert.ok(rec(t.gm.vault, 'handouts', 'h1'));
+  } finally {
+    kit.g.close();
+    co.host.close();
+    t.close();
+  }
+});
+
+// -- Phase 9. 2: the GM's files no player's view shows -------------------------------------------------
+
+/** A campaign with a shown scene on a map, another scene nobody's been shown on its own map and with a track of its own, and a hidden token with a picture. */
+function withMaps() {
+  const [chapel, crypt, face, dirge] = [`${randomUUID()}.png`, `${randomUUID()}.png`, `${randomUUID()}.png`, `${randomUUID()}.mp3`];
+  const gm = new Map<string, Uint8Array>([[chapel, png()], [crypt, png(3000)], [face, png(500)], [dirge, new Uint8Array([0x49, 0x44, 0x33, ...randomBytes(900)])]]);
+  const media = { gm, player: new Map<string, Uint8Array>(), own: new Map<string, Uint8Array>() };
+  const v = vault();
+  const scenes = v.playScenes as Record<string, Record<string, unknown>>;
+  scenes.s1!.image = chapel;
+  scenes.s2 = { id: 's2', worldId: 'w1', name: 'The Crypt', image: crypt, music: { tracks: [{ trackId: 'tr1', start: 'manual' }] } };
+  (v.tokens as Record<string, Record<string, unknown>>).ghoul!.image = face;
+  // (A track is the GM's music, no one campaign's: it goes with the table because a scene of the campaign plays it.)
+  (v as Record<string, unknown>).music = { tr1: { id: 'tr1', name: 'Dirge', file: dirge, duration: 0 }, tr2: { id: 'tr2', name: 'Another Campaign’s', file: `${randomUUID()}.mp3`, duration: 0 } };
+  return { chapel, crypt, face, dirge, media, gmVault: v };
+}
+const folder = (t: Table, audience: string) => [...t.cloud.files.keys()].filter((k) => k.startsWith(`${t.host.space}/${audience}/`)).map((k) => k.split('/')[2]!);
+
+test('a Co-GM\'s computer fetches a map no player was ever shown, and reveals it while it runs the table: the players then see it', async () => {
+  const { chapel, crypt, face, dirge, media, gmVault } = withMaps();
+  const t = await online({ media, gmVault });
+  const kitFiles = new Map<string, Uint8Array>();
+  const kit = await joins(t, KIT_USER, 'Kit', { files: kitFiles });
+  try {
+    // Nobody a Co-GM: only what the table's view shows is at the table.
+    assert.equal(folder(t, 'table').length, 1);
+    assert.equal(folder(t, SAM_USER).length, 0);
+    const co = await coGm(t, { own: media.own, kept: media.player });
+    try {
+      await t.settle();
+      // Sam named Co-GM: the unrevealed map, its track and the hidden token's picture are put at the table for the
+      // Co-GMs, in Sam's own folder (never where a player reads); the shown map isn't put there twice.
+      assert.equal(folder(t, 'table').length, 1);
+      assert.equal(folder(t, SAM_USER).length, 3);
+      for (const name of folder(t, SAM_USER)) await assert.rejects(t.cloud.as(KIT_USER).getFile(t.host.space, { audience: SAM_USER, name }), CloudError);
+      assert.equal(t.cloud.reachable(KIT_USER).files.some((f) => f.audience === SAM_USER), false, 'nothing of it reaches a player, sealed or not');
+      assert.equal(t.cloud.reachable(KIT_USER).records.some((r) => r.audience === 'referee'), false);
+      // Sam's computer, waiting: the GM's view shows the crypt's map, fetched from the table and checked.
+      await sleep(1100);
+      await co.host.settle();
+      assert.deepEqual(await co.host.refereeFile(crypt), { where: 'table', kind: 'maps' });
+      assert.deepEqual(media.player.get(`maps/${crypt}`), media.gm.get(crypt));
+      assert.deepEqual(await co.host.refereeFile(face), { where: 'table', kind: 'maps' });
+      assert.equal(await co.host.refereeFile(chapel), null, 'the shown map comes as a player\'s does');
+      // The track the crypt plays, which nobody has heard: Sam's computer has it to play (and no track of another campaign's).
+      assert.equal(rec(co.box.vault, 'music', 'tr1')?.name, 'Dirge');
+      assert.equal(rec(co.box.vault, 'music', 'tr2'), undefined);
+      assert.deepEqual(await co.host.refereeFile(dirge), { where: 'table', kind: 'music' });
+      // The GM's computer closes; Sam's runs the table, and Sam shows the crypt: their computer puts its map at the
+      // table for the players, as the GM's would have.
+      t.gmAway();
+      await co.host.takeOver();
+      const w = world(co.box.vault);
+      await samDoes(t, [change('worlds', 'w1', { ...w, tabletop: { ...w.tabletop, live: { sceneId: 's2' } }, updatedAt: new Date().toISOString() })]);
+      await co.host.settle();
+      assert.equal(folder(t, 'table').length, 3);
+      await kit.g.pull();
+      await kit.g.files!.settle();
+      assert.ok(rec(kit.g.vault(), 'playScenes', 's2'), 'Kit sees the crypt');
+      assert.deepEqual(kitFiles.get(`maps/${crypt}`), media.gm.get(crypt), 'and its map, fetched and checked');
+      assert.equal(rec(kit.g.vault(), 'music', 'tr1')?.name, 'Dirge');
+      assert.deepEqual(kitFiles.get(`music/${dirge}`), media.gm.get(dirge), 'and its track');
+      assert.equal(kitFiles.has(`maps/${face}`), false, 'never the hidden token\'s picture');
+      // The GM's computer, back: nothing is put at the table again.
+      await t.gmBack();
+      await t.host.takeOver();
+      await t.settle();
+      assert.equal(folder(t, 'table').length, 3);
+    } finally {
+      co.host.close();
+    }
+  } finally {
+    kit.g.close();
+    t.close();
+  }
+});
+
+test('a Co-GM named no longer reads nothing put at the table for the Co-GMs afterwards: not the files, not where they are, not their keys', async () => {
+  const { crypt, media, gmVault } = withMaps();
+  const t = await online({ media, gmVault });
+  const kit = await joins(t, KIT_USER, 'Kit');
+  const co = await coGm(t, { own: media.own, kept: media.player });
+  const space = t.host.space;
+  const gmKey = fromBase64(t.guest.gm.key)!;
+  try {
+    await t.host.setCoGm(KIT_USER, true);
+    await t.settle();
+    // (One copy for both Co-GMs, in the folder of one of them: the Co-GMs read every folder.)
+    assert.equal(folder(t, SAM_USER).length, 3);
+    assert.equal(folder(t, KIT_USER).length, 0);
+    const was = (await readLedger(t.cloud.as(SAM_USER), t.playerAccount, space, gmKey))!;
+    assert.ok((playState(was).records.get(`media/${crypt}`) as { k?: string }).k, 'Sam, a Co-GM, is told where the crypt\'s map is, and its key');
+    co.host.close();
+    // Sam is named Co-GM no longer: what was in Sam's folder goes at once, and it's put in Kit's with other keys.
+    await t.host.setCoGm(SAM_USER, false);
+    await t.settle();
+    assert.equal(folder(t, SAM_USER).length, 0);
+    assert.equal(folder(t, KIT_USER).length, 3);
+    // The GM adds a scene on a new map: it goes to the table for the Co-GM left.
+    const vaults = `${randomUUID()}.png`;
+    media.gm.set(vaults, png(4000));
+    const added = change('playScenes', 's3', { id: 's3', worldId: 'w1', name: 'The Vaults', image: vaults });
+    applyChanges(t.gm.vault, [copy(added)]);
+    t.host.changed([added]);
+    await t.settle();
+    assert.equal(folder(t, KIT_USER).length, 4);
+    // Sam: the server refuses the files and the referee's records; and the records' bytes, had Sam got them some
+    // other way, don't open with the referee key Sam had.
+    const sam = t.cloud.as(SAM_USER);
+    for (const name of folder(t, KIT_USER)) await assert.rejects(sam.getFile(space, { audience: KIT_USER, name }), CloudError);
+    await assert.rejects(sam.referee(space), CloudError);
+    assert.equal(t.cloud.reachable(SAM_USER).records.some((r) => r.audience === 'referee'), false);
+    assert.equal(t.cloud.reachable(SAM_USER).files.some((f) => f.audience === KIT_USER), false);
+    let rows = 0;
+    for (const row of t.cloud.records.get(space)!.values()) {
+      if (row.audience !== 'referee' || refereeKeyCopy(row.sealed)) continue;
+      rows++;
+      assert.equal(await openRefereeRow(was.keys, space, row.id, row.sealed), undefined);
+    }
+    assert.ok(rows > 3);
+    // Kit, still a Co-GM, is told where the new map is, and reads it.
+    const now = (await readLedger(t.cloud.as(KIT_USER), kit.account, space, gmKey))!;
+    const m = playState(now).records.get(`media/${vaults}`) as { a: string; o: string; k: string };
+    assert.equal(m.a, KIT_USER);
+    const sealed = (await t.cloud.as(KIT_USER).getFile(space, { audience: m.a, name: m.o }))!;
+    assert.deepEqual(new Uint8Array((await openFile(fromBase64(m.k)!, sealed, space, m.o))!), media.gm.get(vaults));
+    // Nobody a Co-GM any more: nothing of it stays at the table.
+    await t.host.setCoGm(KIT_USER, false);
+    await t.settle();
+    assert.equal(folder(t, KIT_USER).length, 0);
+    assert.equal(folder(t, 'table').length, 1);
+  } finally {
+    kit.g.close();
+    co.host.close();
+    t.close();
+  }
+});
+
+// -- Phase 9. 3: a kept-aside change too big to go live -------------------------------------------------
+
+test('a kept-aside change too big to go live goes as a sealed file to the computer that runs the table (the GM\'s other, or a Co-GM\'s); one that can\'t go at all is said once, and stays kept', async () => {
+  const t = await online();
+  const { server, ctl } = held(t.cloud.as(GM_USER));
+  const lap = await second(t, { server });
+  const noise = (n: number) => randomBytes(Math.ceil((n * 3) / 4)).toString('base64').slice(0, n);
+  const board = (id: string, text: string) => change('boards', id, { id, worldId: 'w1', name: 'The Whole Plan', text });
+  const text = (v: VaultFile, id: string) => rec(v, 'boards', id)?.text;
+  /** The GM changes something on the laptop (which runs the table), its write held up; `other` takes the table. */
+  const loses = async (c: TableChange, other: TableHost) => {
+    await lap.host.takeOver();
+    await sleep(50);
+    ctl.hold();
+    applyChanges(lap.box.vault, [copy(c)]);
+    lap.host.changed([c]);
+    await sleep(200);
+    await other.takeOver();
+    ctl.release();
+    await lap.host.settle();
+    await sleep(60);
+    assert.equal(lap.host.referee, false);
+  };
+  const answered = async (other: TableHost) => {
+    for (let i = 0; i < 40 && lap.host.aside(); i++) {
+      await lap.host.asideNow();
+      await sleep(40);
+      await other.settle();
+      await sleep(20);
+    }
+  };
+  let co: Awaited<ReturnType<typeof coGm>> | null = null;
+  try {
+    // 1.5 MB of the GM's planning, changed on the laptop as it loses the table to the desktop: more than goes live.
+    const a = noise(1_500_000);
+    await loses(board('a', a), t.host);
+    assert.equal(lap.host.aside(), 1);
+    await answered(t.host);
+    assert.equal(lap.host.aside(), 0, 'answered');
+    assert.equal(text(t.gm.vault, 'a'), a, 'the desktop took it, whole');
+    assert.ok(t.cloud.calls.includes(`${GM_USER} putOwnFile`), 'as a sealed file among the GM\'s own (no one else reads them)');
+    await sleep(50);
+    assert.equal(t.cloud.ownFiles.get(GM_USER)?.size ?? 0, 0, 'deleted once it was answered');
+    assert.equal(t.cloud.files.size, 0, 'and never at the table');
+    assert.deepEqual(lap.box.notes, []);
+    // To a Co-GM's computer: in that Co-GM's own folder at the table, which no player reads.
+    co = await coGm(t);
+    await sleep(1100);
+    await co.host.settle();
+    const b = noise(1_500_000);
+    await loses(board('b', b), co.host);
+    await answered(co.host);
+    assert.equal(lap.host.aside(), 0);
+    assert.equal(text(co.box.vault, 'b'), b, 'Sam\'s computer took it');
+    assert.ok(t.cloud.calls.includes(`${GM_USER} putFile`));
+    await sleep(50);
+    assert.equal(t.cloud.files.size, 0, 'deleted once it was answered');
+    // Bigger than any sealed file an intent may be: it can't go. Said once, kept, and the GM's own again when the
+    // laptop runs the table.
+    const c = noise(17_000_000);
+    await loses(board('c', c), co.host);
+    await lap.host.asideNow();
+    await lap.host.asideNow();
+    assert.equal(lap.host.aside(), 1, 'still kept');
+    assert.deepEqual(lap.box.notes, [ASIDE_BIG_NOTE], 'said once, plainly');
+    assert.equal(text(co.box.vault, 'c'), undefined);
+    await lap.host.takeOver();
+    await lap.host.settle();
+    assert.equal(lap.host.aside(), 0);
+    assert.equal(text(lap.box.vault, 'c'), c, 'the GM\'s own again, here');
+    const l = (await readLedger(t.cloud.as(GM_USER), t.gmAccount, t.host.space, null))!;
+    assert.equal((playState(l).records.get('boards/c') as { text: string }).text, c, 'and written with the table');
+  } finally {
+    co?.host.close();
+    lap.host.close();
+    t.close();
+  }
+});
+
+// -- Phase 9. 4: a newcomer, an old list, and grants that run out ---------------------------------------
+
+test('a newcomer whose invite was made after a Co-GM was named no longer refuses the older list a lying server shows, and that Co-GM\'s own; a grant that\'s run out counts for nobody', async () => {
+  const t = await online();
+  const co = await coGm(t);
+  const space = t.host.space;
+  const gmSign = fromBase64(t.guest.gm.sign)!;
+  const guests: Awaited<ReturnType<typeof joins>>[] = [];
+  try {
+    const before = await t.host.invite('The Sunken Lantern');
+    const keys = await tableKeys(t, SAM_USER, t.playerAccount);
+    // The GM's list that names Sam Co-GM, as the server has it now (and could show again later), and Sam's grant from it.
+    const old = await rosterRow(t, keys);
+    const grants = copy(old.roster.grants!);
+    assert.ok(typeof old.roster.t === 'number' && typeof grants[SAM_USER]!.t === 'number', 'the list and the grant say when they were signed');
+    // Sam is named Co-GM no longer; the GM makes a new invite link: it names the GM's newest list.
+    await t.host.setCoGm(SAM_USER, false);
+    await t.settle();
+    co.host.close();
+    const after = await t.host.invite('The Sunken Lantern');
+    // Three newcomers: Lee with the new link; Mae and Nia with the one from before (Mae's computer a month on).
+    const month = GRANT_FOR + 24 * 3_600_000;
+    guests.push(await joins(t, LEE_USER, 'Lee', { link: after, letIn: false }), await joins(t, MAE_USER, 'Mae', { link: before, letIn: false, now: () => Date.now() + month }), await joins(t, NIA_USER, 'Nia', { link: before, letIn: false }));
+    const [lee, mae, nia] = guests as [(typeof guests)[0], (typeof guests)[0], (typeof guests)[0]];
+    await t.host.upkeep();
+    await t.settle();
+    assert.equal((lee.g.state.card.floor?.n ?? 0) > (nia.g.state.card.floor?.n ?? 0), true, 'the new link names a later list');
+    // A server in league with Sam shows, in place of the GM's list, the old one; then one Sam signs with the old grant,
+    // with a stranger in it.
+    const truth = await rosterRow(t, keys);
+    const rows = t.cloud.records.get(space)!;
+    let tx = 1e9;
+    const shows = (sealed: Uint8Array) => void rows.set(`table/${truth.row.id}`, { ...truth.row, sealed, version: truth.row.version + (tx - 1e9) + 1, tx: tx++ } as never);
+    const stranger = (await makeAccount(randomUUID())).account;
+    const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64');
+    const forged = await sealRoster(t.playerAccount, space, keys, { epoch: 1, n: 99, members: [...truth.roster.members.map((m) => (m.user === SAM_USER ? { ...m, cogm: true } : m)), { user: stranger.userId, key: b64(stranger.publicKey), sign: b64(stranger.signPublic), role: 'player', name: 'Stranger' }] }, { grants });
+    assert.equal((await openRoster(forged, keys, space, gmSign))?.by, SAM_USER, 'a list of Sam\'s that opens, for whoever knows no better');
+    for (const sealed of [old.row.sealed, forged]) {
+      shows(sealed);
+      for (const x of guests) {
+        await x.g.check();
+        await x.g.pull();
+      }
+      // Lee's invite named the list after Sam's removal: neither is taken.
+      assert.equal(lee.g.state.roster, null);
+      assert.equal(lee.g.cogm, false);
+    }
+    // Mae's link is from before, but the grant has run out by her clock: Sam's list isn't taken, and Sam signs nothing that counts.
+    assert.equal(mae.g.state.roster?.by, undefined);
+    assert.equal(mae.g.state.roster?.members.some((m) => m.user === stranger.userId) ?? false, false);
+    assert.equal((mae.g as unknown as { signers(): unknown[] }).signers().length, 1, 'only the GM signs for Mae');
+    // Nia's link is from before and the grant is young: this is what remains possible, for a month at most.
+    assert.equal(nia.g.state.roster?.by, SAM_USER);
+    assert.equal((nia.g as unknown as { signers(): unknown[] }).signers().length, 2);
+    // The server shows the GM's list again: Lee takes it; and Nia, having seen it, takes nothing of Sam's any more.
+    shows(truth.row.sealed);
+    for (const x of guests) await x.g.pull();
+    assert.equal(lee.g.state.roster?.members.some((m) => m.cogm), false);
+    assert.deepEqual(lee.g.state.roster?.members.map((m) => m.user).sort(), [GM_USER, SAM_USER, LEE_USER, MAE_USER, NIA_USER].sort());
+    assert.equal(nia.g.state.roster?.by, undefined);
+    shows(forged);
+    await nia.g.pull();
+    assert.equal(nia.g.state.roster?.by, undefined, 'older than the newest of the GM\'s lists Nia has seen');
+    assert.equal((nia.g as unknown as { signers(): unknown[] }).signers().length, 1);
+  } finally {
+    for (const x of guests) x.g.close();
+    co.host.close();
+    t.close();
+  }
+});
+
+test('a Co-GM\'s grant runs out a month after the GM\'s computer last signed: their computer lets nobody in and players take nothing it signs, until the GM\'s is back and signs again', async () => {
+  let ahead = 0;
+  const now = () => Date.now() + ahead;
+  const t = await online({ now });
+  const kit = await joins(t, KIT_USER, 'Kit', { now });
+  const co = await coGm(t, { now });
+  let lee: Awaited<ReturnType<typeof joins>> | null = null;
+  try {
+    const link = await t.host.invite('The Sunken Lantern');
+    await t.settle();
+    await kit.g.pull();
+    const signed = kit.g.state.roster!.t!;
+    assert.equal((kit.g as unknown as { signers(): unknown[] }).signers().length, 2, 'Sam signs for the table while the grant is young');
+    // The GM's computer closes, and stays away more than a month. Sam's computer runs the table.
+    t.gmAway();
+    ahead = GRANT_FOR + 3_600_000;
+    await co.host.takeOver();
+    assert.equal(t.guest.cogm, false, 'Sam\'s own computer knows the grant has run out');
+    // A newcomer with the GM's link: Sam's computer doesn't let them in (nobody would take a key by that grant).
+    lee = await joins(t, LEE_USER, 'Lee', { link, letIn: false, now });
+    await co.host.upkeep();
+    await co.host.settle();
+    assert.equal(t.cloud.spaces.get(t.host.space)!.members.get(LEE_USER)!.admitted, false);
+    // What Sam's computer publishes meanwhile, Kit's doesn't take.
+    await samDoes(t, [change('tableLog', 's1', { id: 's1', worldId: 'w1', accountId: SAM_USER, who: 'Sam', kind: 'chat', text: 'Anybody?' })]);
+    await co.host.settle();
+    await kit.g.pull();
+    assert.equal((kit.g as unknown as { signers(): unknown[] }).signers().length, 1);
+    assert.equal(rec(kit.g.vault(), 'tableLog', 's1'), undefined);
+    // The GM's computer is back: it signs again (a new list, new grants), lets Lee in, and publishes everything itself.
+    co.host.close();
+    await t.gmBack();
+    await t.host.takeOver();
+    await t.settle();
+    await kit.g.check();
+    await kit.g.pull();
+    assert.ok(kit.g.state.roster!.t! > signed, 'signed again');
+    assert.equal((kit.g as unknown as { signers(): unknown[] }).signers().length, 2, 'Sam is a Co-GM again');
+    assert.ok(rec(kit.g.vault(), 'tableLog', 's1'), 'and what was said is the table\'s, by the GM\'s signature');
+    await lee.g.check();
+    assert.equal(lee.g.state.state, 'in');
+  } finally {
+    lee?.g.close();
+    kit.g.close();
+    co.host.close();
     t.close();
   }
 });

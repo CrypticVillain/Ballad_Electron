@@ -555,17 +555,45 @@ function coGmWorld(now: Rec, sent: Rec): Rec {
 }
 
 /**
+ * What a Co-GM deletes without having made it (for good, or to the Trash): what a session puts on the table and takes
+ * off it again. Tokens, marks, templates (an effect's area), and lines of the chat and the game log (moderating).
+ */
+export const COGM_DELETES = new Set(['tokens', 'marks', 'templates', 'tableLog', 'gameLog']);
+
+/**
+ * Whether a Co-GM (`me`) may delete a record of the campaign (`now`, as it is), for good or to the Trash:
+ *
+ *   yes    what a session puts on the table (COGM_DELETES); their own macros; and anything a Co-GM made at the table
+ *          (`made`: a creature added during the session, a scene or a handout of theirs), except a sheet somebody
+ *          else plays
+ *   never  the campaign (coGmWorld); a scene or map, a handout, a note, a creature or anything else from the GM's
+ *          prep (nothing says a Co-GM made it); a player's character
+ *
+ * Walls and doors are fields of a scene, and effects fields of a token: changing those is a change, not a deletion.
+ * The line is what can't be put back by whoever's at the table: a token or a chat line is cheap, and its Undo is the
+ * record sent again; the GM's prep took an evening, and its Trash is on the GM's computer, not the Co-GM's.
+ */
+export function coGmDeletes(collection: string, now: Rec, me: string, made: boolean): boolean {
+  if (COGM_DELETES.has(collection)) return true;
+  if (collection === 'macros') return now.accountId === me;
+  if (collection === 'pcs') return made && (!now.ownerAccountId || now.ownerAccountId === me);
+  return made;
+}
+
+/**
  * Changes to a campaign from somebody with the GM's rights at the table, on the computer that runs it: the GM's own
  * (`who` 'gm': made on another of their computers, or kept aside when that one lost the table), or a Co-GM's ('cogm').
  * Anything of this campaign is theirs to change (its scenes, tokens, chat, handouts, sheets, music), as the GM's own
  * Play window changes it. Never another campaign's record, or anything that isn't a campaign's. A Co-GM, besides,
  * never the GM's planning (GM_ONLY), and of the campaign's own record only what a session needs (coGmWorld): not its
  * name, not deleting it, not who's in it beyond taking a player out when the GM allowed that (`coGms`: who the
- * Co-GMs are, never taken out by one), not the Table Settings that are the GM's alone.
+ * Co-GMs are, never taken out by one), not the Table Settings that are the GM's alone. And a Co-GM deletes (for good,
+ * or to the Trash) only what coGmDeletes says: `made`, the records (`<collection>/<id>`) a Co-GM made at this table.
+ * What they deleted they put back as the GM does (Undo sends the record again, or takes it out of the Trash).
  *
  * What's taken, and the truth for each change that wasn't taken as it was sent (the record as the campaign has it).
  */
-export function judgeReferee(intent: ChangesIntent, stored: VaultFile, worldId: string, who: 'gm' | 'cogm', coGms: string[] = []): { taken: TableChange[]; corrections: TableChange[] } {
+export function judgeReferee(intent: ChangesIntent, stored: VaultFile, worldId: string, who: 'gm' | 'cogm', coGms: string[] = [], made: ReadonlySet<string> = new Set()): { taken: TableChange[]; corrections: TableChange[] } {
   const records = stored as unknown as Store;
   const get = (collection: string, id: string): Rec | null => records[collection]?.[id] ?? null;
   const taken: TableChange[] = [];
@@ -582,6 +610,8 @@ export function judgeReferee(intent: ChangesIntent, stored: VaultFile, worldId: 
       else record = sent && sent.id === worldId ? coGmWorld(now, { ...sent, $coGms: coGms }) : undefined;
     } else if (who === 'cogm' && GM_ONLY.has(c.collection)) record = undefined;
     else if ((sent && (sent.worldId !== worldId || sent.id !== c.id)) || (now && now.worldId !== worldId) || (!sent && !now)) record = undefined;
+    // (A Co-GM deleting it, for good or to the Trash: only what a session puts on the table, or a Co-GM made there.)
+    else if (who === 'cogm' && now && (!sent || (sent.deletedAt && !now.deletedAt)) && !coGmDeletes(c.collection, now, intent.from, made.has(`${c.collection}/${c.id}`))) record = undefined;
     else record = sent;
     // (Not theirs to change: as it is. Theirs in part: what of it is.)
     const same = record !== undefined && alike(record, c.collection === 'worlds' && sent ? asSent(sent) : sent);
