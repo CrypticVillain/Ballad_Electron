@@ -46,6 +46,11 @@
  * it can (else the GM's computer is asked to upload it); the table's files
  * go from this computer when it's off the table, and when no view has shown
  * them for a month.
+ *
+ * Phase 9: a Co-GM counts as one only while the GM's grant for them hasn't
+ * run out (roster.ts GRANT_FOR, by this computer's clock), and nothing older
+ * than the list the invite named is taken (sealing.ts Card.floor), whatever
+ * the server shows.
  */
 import { randomUUID } from 'node:crypto';
 import type { TableChange } from '../../../shared/ipc';
@@ -56,7 +61,7 @@ import type { TableIntent } from '../../../shared/table/protocol';
 import { renamed } from '../referee';
 import type { VaultFile } from '../transport';
 import { AWAY_AFTER, CAPS, Counts, fitsLive, FRESH, IN_WINDOW, isLiveFrame, PRESENCE_EVERY, WINDOW, framed, paced } from './live';
-import { grantHolds, notBefore, openRoster, replaces, type GmPlace, type Roster } from './roster';
+import { grantFresh, grantHolds, notBefore, openRoster, replaces, type GmPlace, type Roster } from './roster';
 import { fileKey, fileName, linkKeys, openCard, openKeys, openLiveFrame, openPlayerKey, openSigned, sealFile, sealLiveFrame, type Card } from './sealing';
 import { CloudError, measureClock, type TableChannel, type TableServer } from './server';
 import { FILE_WAIT, GuestFiles, sha, type FileStore, type FileWhere } from './files';
@@ -212,6 +217,8 @@ export class TableGuest {
     state.q ??= 0;
     state.outbox ??= [];
     state.fileSeen ??= {};
+    // (The newest of the GM's lists when the invite was made, as its card says: nothing older counts, from the start.)
+    if (!state.floor && state.card.floor) state.floor = { e: state.card.floor.e, n: state.card.floor.n };
     this.files = deps.store
       ? new GuestFiles({
           server: deps.server,
@@ -239,8 +246,16 @@ export class TableGuest {
   }
   private now = () => this.deps.now?.() ?? Date.now();
   private gmSign = (): Bytes => fromBase64(this.gm.sign)!;
+  /**
+   * Whether somebody is a Co-GM now: the list held names them, with the GM's grant for them, and that grant hasn't run
+   * out (roster.ts GRANT_FOR: the GM's computer signs again whenever it's at the table).
+   */
+  private coGmNow(user: string): boolean {
+    const r = this.state.roster;
+    return Boolean(r?.members.some((m) => m.user === user && m.role === 'player' && m.cogm)) && grantFresh(r!.grants?.[user], this.now());
+  }
   /** Who may sign what the table publishes: the GM, and each Co-GM the GM's roster names (one may run the table). */
-  private signers = (): Bytes[] => [this.gmSign(), ...(this.state.roster?.members ?? []).flatMap((m) => (m.cogm && m.role === 'player' ? [fromBase64(m.sign)!] : []))];
+  private signers = (): Bytes[] => [this.gmSign(), ...(this.state.roster?.members ?? []).flatMap((m) => (this.coGmNow(m.user) ? [fromBase64(m.sign)!] : []))];
   private async openAny(sealed: Uint8Array, keys: SpaceKeys, place: { space: string; id: string; epoch: number }, audience: string): Promise<unknown> {
     for (const sign of this.signers()) {
       const said = await openSigned(sealed, keys, place, audience, sign);
@@ -248,9 +263,9 @@ export class TableGuest {
     }
     return undefined;
   }
-  /** Whether this player is a Co-GM (the GM's roster says so). */
+  /** Whether this player is a Co-GM (the GM's roster says so, by a grant that hasn't run out). */
   get cogm(): boolean {
-    return Boolean(this.state.roster?.members.some((m) => m.user === this.deps.account.userId && m.cogm));
+    return this.coGmNow(this.deps.account.userId);
   }
   private keep() {
     this.deps.keep(this.state);
@@ -367,7 +382,7 @@ export class TableGuest {
       if (!(await grantHolds(this.gmSign(), this.space, c, c.grant))) return false;
       const granted = (this.state.granted ??= []);
       if (granted.includes(c.grant.sig)) return true;
-      if (!notBefore(c.grant, this.state.floor)) return false;
+      if (!notBefore(c.grant, this.state.floor) || !grantFresh(c.grant, this.now())) return false;
       this.state.granted = [...granted, c.grant.sig].slice(-100);
       this.raise(c.grant);
       return true;
@@ -436,9 +451,11 @@ export class TableGuest {
       // The GM's list of who's at the table.
       if (audience === 'table') {
         // (The GM's own, or a Co-GM's by the GM's grant: still with the GM the invite named, by their id and both keys.)
-        const roster = await openRoster(sealed, this.keys, this.space, this.gmSign(), this.state.floor);
+        // (Never one older than the newest of the GM's own seen here, or than the one the invite named: a server showing
+        // an old list, with a Co-GM since named no longer, shows nothing that counts. A Co-GM's only by a grant not run out.)
+        const roster = await openRoster(sealed, this.keys, this.space, this.gmSign(), this.state.floor, this.now());
         const gm = roster?.members.find((x) => x.role === 'gm');
-        if (roster && gm?.user === this.gm.user && gm.key === this.gm.key && replaces(roster, this.state.roster)) {
+        if (roster && gm?.user === this.gm.user && gm.key === this.gm.key && (!roster.gm || notBefore(roster.gm, this.state.floor)) && replaces(roster, this.state.roster)) {
           if (roster.gm) this.raise(roster.gm);
           // (Who's Co-GM may have changed: the windows are told.)
           const was = this.cogm;
@@ -452,7 +469,7 @@ export class TableGuest {
     const m = said as { type?: unknown; sealed?: unknown; by?: unknown };
     if (m.type === 'player-key' && audience === this.deps.account.userId && typeof m.sealed === 'string') {
       // (From the GM; or from a Co-GM whose computer let this player in, as the list names them.)
-      const from = typeof m.by === 'string' ? this.state.roster?.members.find((x) => x.user === m.by && x.role === 'player' && x.cogm)?.key : this.gm.key;
+      const from = typeof m.by === 'string' ? this.state.roster?.members.find((x) => x.user === m.by && this.coGmNow(x.user))?.key : this.gm.key;
       if (!from) return false;
       const key = await openPlayerKey(this.deps.account, fromBase64(from)!, fromBase64(m.sealed) ?? new Uint8Array(), this.space);
       if (key) this.state.own = toBase64(key);

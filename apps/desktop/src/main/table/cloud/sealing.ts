@@ -41,16 +41,19 @@ export const sealOwn = (me: Account, key: Bytes, space: string, epoch: number): 
  * the GM's computer was away): who they are (their id and both public keys), the GM's grant for them (roster.ts: the
  * GM's signature that they're a Co-GM), and the key sealed from them to whoever it's for. Whoever opens it checks the
  * grant first (openKeys `cogm`): the key counts only by a chain from the GM's signature. As bytes: a mark, their id,
- * their two keys, the grant (which of the GM's lists, and the signature), then the sealed key.
+ * their two keys, the grant (which of the GM's lists, when it was signed, and the signature), then the sealed key.
+ * (BCK1, before grants said when they were signed, is still read: such a grant has run out for whoever hasn't
+ * taken its key already.)
  */
-const COGM_COPY = utf8.encode('BCK1');
+const COGM_COPY = utf8.encode('BCK2');
+const COGM_COPY_1 = utf8.encode('BCK1');
 const UUID_BYTES = 36;
-export type CoGmCopy = { user: string; key: string; sign: string; grant: { e: number; n: number; sig: string } };
-export async function sealKeyFromCoGm(cogm: Account, grant: { e: number; n: number; sig: string }, key: Bytes, publicKey: Bytes, space: string, epoch: number, to: string): Promise<Bytes> {
+export type CoGmCopy = { user: string; key: string; sign: string; grant: { e: number; n: number; sig: string; t?: number } };
+export async function sealKeyFromCoGm(cogm: Account, grant: { e: number; n: number; sig: string; t?: number }, key: Bytes, publicKey: Bytes, space: string, epoch: number, to: string): Promise<Bytes> {
   const sealed = await sealFromOwner(cogm, key, publicKey, space, epoch, to);
   const sig = fromBase64(grant.sig);
-  if (cogm.userId.length !== UUID_BYTES || sig?.length !== SIGNATURE_BYTES) throw new Error('Not a Co-GM’s grant.');
-  const out = new Uint8Array(COGM_COPY.length + UUID_BYTES + 65 + 65 + 8 + SIGNATURE_BYTES + sealed.length);
+  if (cogm.userId.length !== UUID_BYTES || sig?.length !== SIGNATURE_BYTES || !Number.isSafeInteger(grant.t)) throw new Error('Not a Co-GM’s grant.');
+  const out = new Uint8Array(COGM_COPY.length + UUID_BYTES + 65 + 65 + 16 + SIGNATURE_BYTES + sealed.length);
   let at = 0;
   const put = (b: Uint8Array) => {
     out.set(b, at);
@@ -63,25 +66,30 @@ export async function sealKeyFromCoGm(cogm: Account, grant: { e: number; n: numb
   const view = new DataView(out.buffer);
   view.setUint32(at, grant.e);
   view.setUint32(at + 4, grant.n);
-  at += 8;
+  view.setFloat64(at + 8, grant.t!);
+  at += 16;
   put(sig);
   put(sealed);
   return out;
 }
 /** A key's copy read as a Co-GM's: who made it, the grant they show, and the sealed key; null, it isn't one. */
 export function coGmCopy(bytes: Uint8Array): (CoGmCopy & { sealed: Uint8Array }) | null {
-  const head = COGM_COPY.length + UUID_BYTES + 65 + 65 + 8 + SIGNATURE_BYTES;
-  if (bytes.length <= head || COGM_COPY.some((b, i) => bytes[i] !== b)) return null;
+  const timed = !COGM_COPY.some((b, i) => bytes[i] !== b);
+  const place = timed ? 16 : 8;
+  const head = COGM_COPY.length + UUID_BYTES + 65 + 65 + place + SIGNATURE_BYTES;
+  if (bytes.length <= head || (!timed && COGM_COPY_1.some((b, i) => bytes[i] !== b))) return null;
   let at = COGM_COPY.length;
   const take = (n: number) => bytes.subarray(at, (at += n));
   const user = text.decode(take(UUID_BYTES));
   const key = toBase64(take(65));
   const sign = toBase64(take(65));
-  const view = new DataView(bytes.buffer, bytes.byteOffset + at, 8);
-  at += 8;
+  const view = new DataView(bytes.buffer, bytes.byteOffset + at, place);
+  at += place;
   const sig = toBase64(take(SIGNATURE_BYTES));
   if (!/^[0-9a-f-]{36}$/.test(user)) return null;
-  return { user, key, sign, grant: { e: view.getUint32(0), n: view.getUint32(4), sig }, sealed: bytes.subarray(at) };
+  const t = timed ? view.getFloat64(8) : undefined;
+  if (t !== undefined && !(Number.isSafeInteger(t) && t >= 0)) return null;
+  return { user, key, sign, grant: { e: view.getUint32(0), n: view.getUint32(4), sig, ...(t === undefined ? {} : { t }) }, sealed: bytes.subarray(at) };
 }
 
 /**
@@ -111,15 +119,21 @@ export const openPlayerKey = (me: Account, gmKey: Bytes, sealed: Uint8Array, spa
 
 // ── Invites ──────────────────────────────────────────────────────────────
 
-/** Who's inviting, to what: what the link's card says, signed by the GM. */
-export type Card = { world: string; campaign: string; gm: { user: string; name: string; key: string; sign: string } };
+/**
+ * Who's inviting, to what: what the link's card says, signed by the GM. `floor`: which of the GM's own lists of who's
+ * at the table was the newest when the invite was made (the key's number and the list's count, roster.ts): whoever
+ * joins with it takes no older list, and no Co-GM's grant from one, whatever the server shows them.
+ */
+export type Card = { world: string; campaign: string; gm: { user: string; name: string; key: string; sign: string }; floor?: { e: number; n: number } };
 
 const cardAbout = (space: string, invite: string, c: Card) => [space, invite, c.world, c.gm.user, c.gm.key, c.gm.sign];
+/** What of a card is signed besides where it belongs (the floor too, when it has one). */
+const cardSaid = (c: Card) => JSON.stringify({ campaign: c.campaign, name: c.gm.name, ...(c.floor ? { floor: { e: c.floor.e, n: c.floor.n } } : {}) });
 
 export async function sealCard(gm: Account, secret: string, space: string, invite: string, card: Card): Promise<Bytes> {
-  const said = JSON.stringify({ campaign: card.campaign.slice(0, 200), name: card.gm.name.slice(0, 200) });
-  const sig = await signAs(gm, 'table-invite', cardAbout(space, invite, card), utf8.encode(said));
-  return sealPage(utf8.encode(JSON.stringify({ v: 1, ...card, campaign: card.campaign.slice(0, 200), gm: { ...card.gm, name: card.gm.name.slice(0, 200) }, sig: toBase64(sig) })), secret, space, invite);
+  const cut: Card = { ...card, campaign: card.campaign.slice(0, 200), gm: { ...card.gm, name: card.gm.name.slice(0, 200) } };
+  const sig = await signAs(gm, 'table-invite', cardAbout(space, invite, cut), utf8.encode(cardSaid(cut)));
+  return sealPage(utf8.encode(JSON.stringify({ v: 1, ...cut, sig: toBase64(sig) })), secret, space, invite);
 }
 
 /** A card, opened with the link's secret and checked: signed by the signing key the link's fingerprint (`print`) names, and that key's holder is the table's GM (`owner`). Null: anything else. */
@@ -133,8 +147,10 @@ export async function openCard(sealed: Uint8Array, secret: string, space: string
     const [key, sign, sig] = [fromBase64(gm.key), fromBase64(gm.sign), fromBase64(c.sig)];
     if (key?.length !== 65 || sign?.length !== 65 || !sig) return null;
     if ((await keyPrint(sign)) !== print) return null;
-    const card: Card = { world: c.world, campaign: c.campaign, gm: { user: gm.user, name: gm.name, key: gm.key, sign: gm.sign } };
-    if (!(await signedBy(sign, sig, 'table-invite', cardAbout(space, invite, card), utf8.encode(JSON.stringify({ campaign: card.campaign, name: card.gm.name }))))) return null;
+    const f = c.floor as { e?: unknown; n?: unknown } | undefined;
+    if (f !== undefined && !(f && typeof f === 'object' && Number.isSafeInteger(f.e) && Number.isSafeInteger(f.n) && (f.e as number) >= 1 && (f.n as number) >= 1)) return null;
+    const card: Card = { world: c.world, campaign: c.campaign, gm: { user: gm.user, name: gm.name, key: gm.key, sign: gm.sign }, ...(f ? { floor: { e: f.e as number, n: f.n as number } } : {}) };
+    if (!(await signedBy(sign, sig, 'table-invite', cardAbout(space, invite, card), utf8.encode(cardSaid(card))))) return null;
     return card;
   } catch {
     return null;

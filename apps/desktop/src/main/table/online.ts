@@ -203,7 +203,22 @@ async function fileFor(owner: string, name: string): Promise<string | null> {
   // (A Co-GM's own picture or track, put on a scene with the GM's tools: theirs here, whether or not a view shows it yet.)
   const kind = mediaKind(name);
   if (g.cogm && kind && (await hasOwnFile(context.local)(kind, name))) return path.join(accountDir(context.local) ?? '', kind, name);
-  const where = await g.file(name);
+  const asked = g.file(name);
+  // A Co-GM's window shows the GM's view: a file of the GM's that no player's view shows (an unrevealed map, a track not
+  // played yet) comes from where the table's referee records say it is, fetched and kept here with the table's files.
+  // (It may not be told of yet, the GM's computer still putting it there: looked for again while the window waits.)
+  if (g.cogm && kind) {
+    const local = context.local;
+    let done = false;
+    void asked.then(() => (done = true));
+    for (let i = 0; i < 60 && !done && g.cogm; i++) {
+      const at = await coGms.get(g.space)?.host.refereeFile(name).catch(() => null);
+      if (at?.where === 'library') return libraryFile(at.lib);
+      if (at?.where === 'table') return path.join(accountDir(local) ?? '', 'tables', g.space.replace(/[^0-9a-f-]/g, ''), at.kind, name);
+      await Promise.race([asked, new Promise((r) => setTimeout(r, 2000))]);
+    }
+  }
+  const where = await asked;
   if (where.where === 'library') return libraryFile(where.lib);
   if (where.where === 'table') return path.join(accountDir(context.local) ?? '', 'tables', g.space, where.kind, where.name);
   return null;
@@ -295,6 +310,7 @@ async function startCoGm(c: Context, g: TableGuest) {
       library: libraryByHash,
       has: async (kind: MediaKind, name: string) => (await hasOwnFile(c.local)(kind, name)) || (await store.has(kind, name)),
       write: (kind: MediaKind, name: string, bytes: Uint8Array) => store.write(kind, name, bytes),
+      fetch: fetchCatalog,
     };
     const host = await TableHost.resume(
       {

@@ -52,6 +52,8 @@ export type HostFilesDeps = {
   ready(): void;
   /** What each file is, in words (the Online card's "biggest"). */
   label?(name: string): string;
+  /** How much of the room (a part of it, 0 to 1) a file for this audience leaves free (the referee's files: for what players are shown). */
+  spare?(audience: string): number;
   now(): number;
 };
 
@@ -120,6 +122,20 @@ export class HostFiles {
     }
     if (this.queue.size) this.work();
     return out;
+  }
+
+  /**
+   * A manifest already published for a file, its sealed object still at the table (another computer that ran the
+   * table put it there, sealed with a key of its own: a Co-GM's, or the GM's other): kept as it is, so the same file
+   * is never put there twice.
+   */
+  async adopt(audience: string, name: string, m: Manifest): Promise<void> {
+    const key = at(audience, name);
+    if (this.manifests.has(key) || !m.o || !m.k) return;
+    const there = await this.load().catch(() => null);
+    const known = this.deps.state.known[name];
+    if (!there?.has(`${audience}/${m.o}`) || (known && known.h !== m.h)) return;
+    this.made(audience, name, m);
   }
 
   /** A file's catalog address, if it has one every copy of Ballad can fetch from. */
@@ -215,7 +231,8 @@ export class HostFiles {
       const sealed = await sealFile(key, bytes, this.space, o);
       // Room: said before it's refused (the server holds it either way).
       const room = this.room_ ?? (this.room_ = await this.deps.server.room(this.space));
-      const answer = room.used + sealed.length > room.most || room.gmUsed + sealed.length > room.gmMost ? 'full' : await this.deps.server.putFile(this.space, { audience, name: o }, sealed);
+      const spare = Math.min(Math.max(this.deps.spare?.(audience) ?? 0, 0), 1);
+      const answer = room.used + sealed.length > room.most * (1 - spare) || room.gmUsed + sealed.length > room.gmMost * (1 - spare) ? 'full' : await this.deps.server.putFile(this.space, { audience, name: o }, sealed);
       if (answer === 'full') {
         this.refused.add(name);
         this.room_ = null;

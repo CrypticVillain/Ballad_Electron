@@ -77,5 +77,7 @@ export const GM_AWAY_NOTE = 'Nobody is running the table: you can still chat and
 export const OFFLINE_NOTE = 'Reconnecting to the table… What you do meanwhile waits, and goes when it’s back.';
 /** An intent too old to mean what it meant when it was made (never sent): said in Play's window. */
 export const STALE_NOTE = 'Something you did while the table couldn’t be reached was too long ago to send: the table shows it as it is.';
+/** The GM's own change, kept aside on a computer that lost the table, that can't go to the one running it (bigger than a sealed file may be, or no room for it): said once. */
+export const ASIDE_BIG_NOTE = 'A change you made here is too big to send to the computer that runs the table. It’s kept on this computer, and goes to the table if this computer runs it again in the next few minutes.';
 /** A change the GM or a Co-GM made that the computer running the table didn't take as they made it: said once, in their Play window. */
 export const REFUSED_NOTE = 'The table didn’t take a change you made: it shows it as it is.';
