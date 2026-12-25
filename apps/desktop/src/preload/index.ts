@@ -126,6 +126,8 @@ const api: BalladBridge = {
       join: (link, bring) => ipcRenderer.invoke(IPC.tableOnline, 'join', link, bring ?? null),
       joined: () => ipcRenderer.invoke(IPC.tableOnline, 'joined'),
       here: (ownerId, worldId) => ipcRenderer.invoke(IPC.tableOnline, 'here', ownerId, worldId),
+      own: () => ipcRenderer.invoke(IPC.tableOnline, 'own'),
+      syncOwn: () => ipcRenderer.invoke(IPC.tableOnline, 'syncOwn'),
       onChanged: (listener) => {
         const handler = () => listener();
         ipcRenderer.on(IPC.tableOnlineChanged, handler);

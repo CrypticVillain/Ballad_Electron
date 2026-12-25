@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { accountName, useAccounts } from '@/stores/accounts';
 import { startCloudStatus, useCloud } from '@/stores/cloud';
 import { cloudFor, cloudWhy, DELETION_GRACE_DAYS, signInCode, type CloudAnswer } from '../../../../shared/cloud/status';
+import { OWN_FULL_NOTE } from '../../../../shared/table/online';
 
 /**
  * The Monospace account, in a local account's Account Settings
@@ -98,6 +99,7 @@ export function MonospaceAccount({ accountId }: { accountId: string }) {
             </div>
           )}
           {status.key === 'ready' && <p className="text-[13px] text-muted-foreground">Your account’s key is on this computer.</p>}
+          {status.key === 'ready' && <OwnRoom />}
           {status.key === 'new' && (
             <div className="flex flex-col gap-1.5">
               <p className="text-[13px] text-muted-foreground">Make your recovery key: you’ll need it to use your Monospace account in Ballad on another computer.</p>
@@ -157,6 +159,48 @@ export function MonospaceAccount({ accountId }: { accountId: string }) {
 }
 
 const validEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+
+/**
+ * The account's own things have no room left in the Monospace account (32 MB): they aren't syncing to the person's
+ * other computers. Said here until a sync goes through, with what to do and Try Again. Nothing while there's room.
+ */
+function OwnRoom() {
+  const [full, setFull] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let on = true;
+    const look = () => void window.api.table?.online.own().then((o) => on && setFull(Boolean(o?.full)));
+    look();
+    const stop = window.api.table?.online.onChanged(look);
+    return () => {
+      on = false;
+      stop?.();
+    };
+  }, []);
+  if (!full) return null;
+  const again = async () => {
+    setBusy(true);
+    try {
+      const answer = await window.api.table.online.syncOwn();
+      if (!answer.ok) toast.error(answer.message);
+      else if (answer.value.full) toast.error('Still full: delete a little more, then try again.');
+      else {
+        setFull(false);
+        toast.success('Syncing again');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div role="alert" className="flex flex-col items-start gap-1.5">
+      <p className="text-[13px] text-destructive">{OWN_FULL_NOTE}</p>
+      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void again()}>
+        Try Again
+      </Button>
+    </div>
+  );
+}
 
 function SignInDialog({ open, accountId, onClose }: { open: boolean; accountId: string; onClose: () => void }) {
   const [email, setEmail] = useState('');

@@ -155,6 +155,9 @@ export function noteOnline(gm: string, worldId: string, text: string) {
   if (playOwner === gm && playWorld === worldId && playWindow && !playWindow.isDestroyed()) playWindow.webContents.send(IPC.tableOnlineNote, text);
 }
 
+/** Something for the main window to say about the open account online (its Monospace account has no room left). */
+export const noteMain = (text: string) => mainWindow()?.webContents.send(IPC.tableOnlineNote, text);
+
 /** What the main window hasn't written, on disk (the GM's computer reads the campaign from there to publish it). */
 export async function flushed(): Promise<void> {
   await flushMain();

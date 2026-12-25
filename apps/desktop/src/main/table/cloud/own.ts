@@ -39,6 +39,7 @@ import { randomUUID } from 'node:crypto';
 import type { TableChange } from '../../../shared/ipc';
 import { openRecord, recordId, sealRecord, type Account, type SpaceKeys } from '../../../shared/cloud/seal';
 import { bytesFit, mediaIn, mediaKind, type MediaKind } from '../../../shared/table/media';
+import { OWN_FULL_NOTE } from '../../../shared/table/online';
 import { renamed } from '../referee';
 import type { VaultFile } from '../transport';
 import { sha } from './files';
@@ -142,6 +143,8 @@ export type OwnDeps = {
   keep(state: OwnState): void;
   /** Something the page shows changed (synced, or not). */
   told?(): void;
+  /** Something to say to whoever sits at this computer (no room left in the account). */
+  note?(text: string): void;
   now?(): number;
 };
 
@@ -151,6 +154,8 @@ export const CONFLICT_LABEL = 'Changed On Two Computers';
 const PUSH_MOST = 200;
 /** A record bigger than this (sealed) isn't sent: 0038 own_records' cap. */
 const RECORD_MOST = 2 * 1024 * 1024 - 1024;
+/** How often a sync is tried again while the account's records are full (not every minute: nothing changes until something's deleted). */
+export const OWN_FULL_RETRY = 5 * 60_000;
 
 export class OwnSync {
   private running: Promise<void> | null = null;
@@ -161,6 +166,12 @@ export class OwnSync {
   ok: boolean | null = null;
   last: number | null = null;
   full = false;
+  /**
+   * The account's own records are full (the server refused a write for it: 0038 push_own, 32 MB a person since 0045):
+   * OWN_FULL_NOTE was said, once, and syncing is tried again only every OWN_FULL_RETRY until a run goes through.
+   */
+  recordsFull = false;
+  private fullAt = 0;
   /** Files records here refer to that couldn't be had yet (fetched again next run). */
   missing = 0;
   /** Files that didn't fit in the account's room (not tried again until Ballad starts again). */
@@ -189,9 +200,13 @@ export class OwnSync {
     this.timer.unref?.();
   }
 
-  /** Pulls, then pushes (one run at a time; asked again meanwhile, once more after). */
-  run(): Promise<void> {
+  /**
+   * Pulls, then pushes (one run at a time; asked again meanwhile, once more after). While the account's records are
+   * full, only every OWN_FULL_RETRY, unless `force` (Try Again).
+   */
+  run(force = false): Promise<void> {
     if (this.closed) return Promise.resolve();
+    if (this.recordsFull && !force && !this.running && this.now() - this.fullAt < OWN_FULL_RETRY) return Promise.resolve();
     if (this.running) {
       this.again = true;
       return this.running;
@@ -205,9 +220,17 @@ export class OwnSync {
         }
         this.ok = true;
         this.last = this.now();
+        this.recordsFull = false;
       } catch (e) {
         this.ok = false;
-        if (!(e instanceof CloudError)) console.error('Syncing your characters failed:', e);
+        if (e instanceof Error && /account is full/i.test(e.message)) {
+          // (No room left for this account's own records: said once, and tried again less often, until something's deleted.)
+          this.fullAt = this.now();
+          if (!this.recordsFull) {
+            this.recordsFull = true;
+            this.deps.note?.(OWN_FULL_NOTE);
+          }
+        } else if (!(e instanceof CloudError)) console.error('Syncing your characters failed:', e);
       } finally {
         this.running = null;
         this.deps.told?.();

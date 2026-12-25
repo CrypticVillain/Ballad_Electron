@@ -61,7 +61,7 @@ import { access, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promise
 import path from 'node:path';
 import { fromBase64, heldAccount, makeAccount, type Account } from '../../shared/cloud/seal';
 import { IPC, type OnlineAnswer } from '../../shared/ipc';
-import type { JoinedCampaign, OnlineCampaign, OnlineHere } from '../../shared/table/online';
+import type { JoinedCampaign, OnlineCampaign, OnlineHere, OwnSyncHere } from '../../shared/table/online';
 import { activeAccountId, accountDir, getRegistry } from '../accounts';
 import { catalogOf, fetchCatalog, libraryByHash, libraryFile, setOnlineMedia } from '../media';
 import { mediaKind, type MediaKind } from '../../shared/table/media';
@@ -69,7 +69,7 @@ import type { FileStore } from './cloud/files';
 import { onAccount, readyAccount } from '../cloud/account';
 import { CloudError } from '../cloud/failure';
 import { Secret } from '../cloud/project';
-import { bringOnline, flushed, fromAccount, intoMine, isOnline, mirrorOnline, noteOnline, playing, setOnline, showMine, showOnline } from '../table';
+import { bringOnline, flushed, fromAccount, intoMine, isOnline, mirrorOnline, noteMain, noteOnline, playing, setOnline, showMine, showOnline } from '../table';
 import { freshOwn, OwnSync, type JoinedTable, type OwnFiles, type OwnState } from './cloud/own';
 import { TableGuest, peekInvite, type GuestState } from './cloud/guest';
 import { TableHost, type HostState } from './cloud/host';
@@ -491,9 +491,18 @@ async function startOwn(c: Context) {
       joinTable: (t) => joinTable(c, t),
       leaveTable,
       keep: (s) => void ownKept(c.local).write(s),
+      // (No room left in the account for this account's own things: said once in the main window; Account Settings shows it.)
+      note: noteMain,
+      told: () => {
+        const full = Boolean(own?.recordsFull);
+        if (full === ownFull) return;
+        ownFull = full;
+        tell();
+      },
     },
     state,
   );
+  ownFull = false;
   void own.run().then(() => findHosted(c));
   ownEvery = setInterval(() => void own?.run().then(() => findHosted(c)), OWN_EVERY);
   ownEvery.unref?.();
@@ -505,6 +514,8 @@ async function startOwn(c: Context) {
  * (it comes through the account). It waits here, read-only, while the other runs it; Play opened here takes it over.
  */
 let finding = false;
+/** Whether the open account's own records were full at the last sync (the windows are told when that changes). */
+let ownFull = false;
 async function findHosted(c: Context) {
   if (host || finding || context !== c) return;
   finding = true;
@@ -766,6 +777,14 @@ export async function onlineCall(call: unknown, a: unknown, b: unknown): Promise
       const here: OnlineHere = { online: typeof a === 'string' && isOnline(a), gmHere: false, state: null };
       return here;
     }
+    case 'own':
+      return { full: Boolean(own?.recordsFull) } satisfies OwnSyncHere;
+    case 'syncOwn':
+      return answer(async (): Promise<OwnSyncHere> => {
+        needed();
+        await own?.run(true);
+        return { full: Boolean(own?.recordsFull) };
+      });
     default:
       return null;
   }

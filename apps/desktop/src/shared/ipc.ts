@@ -84,7 +84,7 @@ export const IPC = {
 } as const;
 
 import type { CloudAnswer, CloudStatus } from './cloud/status';
-import type { JoinedCampaign, JoinOffer, OnlineCampaign, OnlineHere } from './table/online';
+import type { JoinedCampaign, JoinOffer, OnlineCampaign, OnlineHere, OwnSyncHere } from './table/online';
 import type { Appearance, SuiteAppearance } from './themes/appearance';
 import type { StyleId } from './themes/styles';
 import type { AppUpdateStatus } from './updates';
@@ -292,9 +292,13 @@ export type BalladApi = {
       joined(): Promise<JoinedCampaign[]>;
       /** Play's window on a campaign: whether it's online (or yours, online), whether its GM is there, who's at the table, the server's clock. */
       here(ownerId: string, worldId: string): Promise<OnlineHere>;
+      /** How the open account's own things sync through its Monospace account (whether there's room for them). */
+      own(): Promise<OwnSyncHere>;
+      /** Syncs them now (Account Settings' Try Again, after deleting something to make room). */
+      syncOwn(): Promise<OnlineAnswer<OwnSyncHere>>;
       /** Something about campaigns online changed (somebody let in, the GM came back). Returns how to stop listening. */
       onChanged(listener: () => void): () => void;
-      /** Something for Play's window to say about playing online (a move too old to send). Returns how to stop listening. */
+      /** Something for a window to say about playing online (Play's: a move too old to send; the main window's: no room left in the account). Returns how to stop listening. */
       onNote(listener: (text: string) => void): () => void;
     };
   };
