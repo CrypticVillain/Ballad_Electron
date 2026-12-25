@@ -163,6 +163,16 @@ export class HostFiles {
     return any;
   }
 
+  /**
+   * This computer runs the table from now (it took it over): what's at the table is asked afresh, since the computer
+   * that ran it meanwhile may have put files there and deleted others (0046: a Co-GM's tidies as the GM's does).
+   */
+  fresh() {
+    this.there = null;
+    this.room_ = null;
+    for (const [key, m] of [...this.manifests]) if (m.o) this.manifests.delete(key);
+  }
+
   /** A file at the table that's gone (a player's, taken: phase 6), out of what this computer knows is there. */
   forget(audience: string, o: string) {
     this.there?.delete(`${audience}/${o}`);

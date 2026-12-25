@@ -705,6 +705,11 @@ export class TableHost {
   private become(role: 'referee' | 'standby') {
     if (this.role === role) return;
     this.role = role;
+    // (Whether a Co-GM's computer may delete files is asked again each time it takes the table; and what's at the
+    // table, afresh: another computer ran it meanwhile.)
+    this.deletes = undefined;
+    this.refKnown = false;
+    if (role === 'referee') this.files?.fresh();
     if (role === 'standby') this.owedVerdicts.clear();
     this.deps.told?.();
   }
@@ -1497,8 +1502,10 @@ export class TableHost {
 
   /** The table's files no view refers to any more: marked, and deleted after a while (files.ts). */
   private async tidy(now = false) {
-    // (A Co-GM's computer deletes nothing at the table: tidying is the GM's own.)
-    if (!this.files || this.closed || !this.gmsOwn) return;
+    if (!this.files || this.closed) return;
+    // A Co-GM's computer tidies only while it runs the table, knowing what the Co-GMs are told of (so it deletes
+    // nothing of that), and if the server lets it (0046: without it, tidying waits for the GM's own, as before).
+    if (!this.gmsOwn && (this.role !== 'referee' || !this.refKnown || !this.roster || !(await this.mayDelete()))) return;
     // (A file in the folder of somebody who isn't a Co-GM any more: gone at once, not in a week.)
     if (this.refGone.length) {
       const gone = this.refGone.splice(0);
@@ -1517,6 +1524,15 @@ export class TableHost {
 
   /** What the Co-GMs are told of now (by file), and files to delete at once (in the folder of somebody named Co-GM no longer). */
   private refUsed = new Map<string, RefFile>();
+  /** A Co-GM's computer: whether `refUsed` is what the referee's records say now (it tidies only then). */
+  private refKnown = false;
+  /** A Co-GM's computer: whether the server lets it delete the table's files while it runs the table (0046), as last asked. */
+  private deletes: boolean | undefined;
+  private async mayDelete(): Promise<boolean> {
+    if (this.gmsOwn) return true;
+    if (this.role !== 'referee') return false;
+    return (this.deletes ??= await this.deps.server.deletesFiles(this.space).catch(() => false));
+  }
   private readonly refGone: { audience: string; name: string }[] = [];
   private readonly fetching = new Map<string, Promise<Uint8Array | null>>();
 
@@ -1533,7 +1549,8 @@ export class TableHost {
    * Null: not this computer's to say (a Co-GM's: the rows stay as the GM's computer left them).
    */
   private async refereeFiles(shown: Set<string>): Promise<Map<string, RefFile> | null> {
-    if (!this.gmsOwn || !this.records) return null;
+    if (!this.records) return null;
+    if (!this.gmsOwn) return this.coGmFiles(shown);
     const out = new Map<string, RefFile>();
     const cogms = this.coGms().sort();
     const holder = !this.files || !cogms.length ? undefined : cogms.includes(this.state.holder ?? '') ? this.state.holder : cogms[0];
@@ -1545,20 +1562,36 @@ export class TableHost {
     }
     if (holder && this.files) {
       const names = [...mediaIn([...this.campaign().values()].map((c) => c.record))].filter((n) => !shown.has(n));
-      const want = new Set<string>();
+      // (Which folder each goes in, or is in already: the holder's, unless a Co-GM's computer put it in its own.)
+      const wants = new Map<string, Set<string>>([[holder, new Set<string>()]]);
       for (const name of names) {
         // (Only one player's view shows it: it's at the table for them, and the Co-GMs read every folder.)
         const theirs = [...this.manifests].find(([audience, list]) => audience !== 'table' && audience !== holder && (list.get(name) as Manifest | undefined)?.o);
-        if (theirs) out.set(name, { ...(theirs[1].get(name) as Manifest), a: theirs[0] });
-        else want.add(name);
+        if (theirs) {
+          out.set(name, { ...(theirs[1].get(name) as Manifest), a: theirs[0] });
+          continue;
+        }
+        // Told of already, its sealed object in a Co-GM's folder (put there by this computer, another of the GM's, or
+        // a Co-GM's that ran the table: phase 11, a Co-GM's own map on a scene nobody was shown): it stays as it is,
+        // never put there twice; and this computer fetches it if it hasn't the file, for the GM's own windows.
+        const told = this.refFile(name);
+        const at = told && !told.missing && told.o && told.k && told.a && cogms.includes(told.a) ? told.a : holder;
+        if (at === told?.a) {
+          const { a: _a, ...m } = told;
+          await this.files.adopt(at, name, m).catch(() => {});
+          void this.takeRef(name, told);
+        }
+        wants.set(at, (wants.get(at) ?? new Set<string>()).add(name));
       }
-      const made = (await this.files.manifestsFor(new Map([[holder, want]]))).get(holder);
-      for (const name of want) {
-        const m = made?.get(name);
-        // (This computer of the GM's hasn't the file itself, but it's at the table from another: as it was told.)
-        const was = m?.missing === 'gone' ? this.refFile(name) : null;
-        if (was && !was.missing && (!was.a || cogms.includes(was.a))) out.set(name, was);
-        else if (m) out.set(name, m.o ? { ...m, a: holder } : m);
+      const made = await this.files.manifestsFor(wants);
+      for (const [folder, list] of wants) {
+        for (const name of list) {
+          const m = made.get(folder)?.get(name);
+          // (This computer of the GM's hasn't the file itself, but it's at the table from another: as it was told.)
+          const was = m?.missing === 'gone' ? this.refFile(name) : null;
+          if (was && !was.missing && (!was.a || cogms.includes(was.a))) out.set(name, was);
+          else if (m) out.set(name, m.o ? { ...m, a: folder } : m);
+        }
       }
     }
     // What was told before, in the folder of somebody who isn't a Co-GM now, and no view shows: deleted at once.
@@ -1573,6 +1606,52 @@ export class TableHost {
     }
     this.refUsed = out;
     return out;
+  }
+
+  /**
+   * A Co-GM's computer running the table (phase 11): the rows as they are, and, for a file the campaign's records refer
+   * to that no view shows and the rows don't tell of (a map this Co-GM, or another through this computer, put on a
+   * scene nobody was shown yet, while the GM's computer is away), one more: the file sealed in this Co-GM's own folder
+   * at the table (theirs to add to; the GM and the Co-GMs read it, no player), and where it is. So the GM's computer,
+   * back, and another Co-GM's show the map, not its placeholder. Within what one player may put at a table (0038).
+   */
+  private async coGmFiles(shown: Set<string>): Promise<Map<string, RefFile> | null> {
+    const media = this.deps.media;
+    if (!this.files || !media?.has || !this.myGrant()) return null;
+    const played = this.state.played ?? 0;
+    const out = new Map<string, RefFile>();
+    for (const [k, row] of this.rows) {
+      const was = k.startsWith(REF_FILE) ? (committed(row, played) as RefFile | null | undefined) : null;
+      if (was) out.set(k.slice(REF_FILE.length), was);
+    }
+    // (What tidying must leave alone: everything the Co-GMs are told of.)
+    this.refUsed = out;
+    this.refKnown = true;
+    const me = this.deps.account.userId;
+    const want = new Set<string>();
+    for (const name of mediaIn([...this.campaign().values()].map((c) => c.record))) {
+      if (shown.has(name)) continue;
+      const told = this.refFile(name);
+      // (Told of already: as the GM's computer, this one or another Co-GM's left it.)
+      if (told && !told.missing) continue;
+      const kind = mediaKind(name);
+      if (kind && (await media.has(kind, name).catch(() => false))) want.add(name);
+    }
+    if (!want.size) return out;
+    const made = (await this.files.manifestsFor(new Map([[me, want]]))).get(me);
+    for (const name of want) {
+      const m = made?.get(name);
+      if (m && !m.missing) out.set(name, m.o ? { ...m, a: me } : m);
+    }
+    return out;
+  }
+
+  /** The GM's computer: a file a Co-GM's computer put at the table for the referees, which this one hasn't: fetched, for the GM's own windows (and to put there itself if that Co-GM is named no longer). */
+  private async takeRef(name: string, m: RefFile) {
+    const media = this.deps.media;
+    if (!media?.has || !media.write || this.closed) return;
+    if (await media.has(m.kind, name).catch(() => true)) return;
+    if (await this.fetchRef(name).catch(() => null)) this.deps.told?.();
   }
 
   /** What the referee's records say of a file no view shows (a Co-GM's computer asks), or null: nothing, or nothing shaped as it should be. */
@@ -1928,9 +2007,14 @@ export class TableHost {
         const bytes = sealed && sealed.length <= FILE_MOST + 4096 ? await openFile(fromBase64(f.k)!, sealed, this.space, f.o) : null;
         if (!bytes || bytes.length !== f.n || sha(bytes) !== f.h || !bytesFit(name, bytes)) continue;
         await media.write(kind, name, bytes);
-        // (Taken: the player's copy at the table goes; the table gets the GM's, as any of theirs.)
-        await this.deps.server.deleteFiles(this.space, [{ audience: user, name: f.o }]).catch(() => {});
-        this.files?.forget(user, f.o);
+        // (Taken: the player's copy at the table goes; the table gets the GM's, as any of theirs. A Co-GM's computer
+        // without 0046 can't: it stays until the GM's own tidies.)
+        if (await this.mayDelete()) {
+          await this.deps.server.deleteFiles(this.space, [{ audience: user, name: f.o }]).then(
+            () => this.files?.forget(user, f.o),
+            () => {},
+          );
+        }
       } catch {
         // (Not now: the portrait shows its initials until it comes with another change.)
       }
