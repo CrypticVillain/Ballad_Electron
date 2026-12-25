@@ -240,6 +240,6 @@ The spell, item, species and class data (`apps/desktop/src/renderer/src/lib/comp
 What's still missing, roughly by how much it matters:
 
 - [ ] **A real shared table**: the GM and players on their own computers. Online, players play (phase 3: their moves, rolls and chat as intents the GM's computer judges), with the GM's maps and music as sealed files (phase 4), their own characters across their computers, brought to a campaign online (phase 5), and hardened (phase 6: a GM on two computers, many players on slow connections; then the table's state kept with the table, automatic take-over, Co-GMs, a paced channel); going live is the product owner's checklist next (docs/shared-table.md, Going live).
-- [ ] **Shared worlds**: Overture's shared-folder workspaces (OneDrive, Dropbox), for co-writing, then real sign-in and sync.
+- [ ] **Sync and co-writing**: your writing between your own computers, sharing a project with co-writers and readers, then a browser link and a phone. Planned, not built: [docs/writing-sync.md](docs/writing-sync.md).
 - [ ] **Shipping**: macOS signing, and updates on macOS and Linux.
 - [ ] Unit tests for the screens' logic.
