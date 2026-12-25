@@ -284,6 +284,10 @@ export type BalladApi = {
       remove(ownerId: string, worldId: string, user: string): Promise<OnlineAnswer<null>>;
       /** A new invite link for a campaign of yours online (shown once). */
       invite(worldId: string): Promise<OnlineAnswer<string>>;
+      /** Replace Invite Links (offered after a Co-GM is named no longer): every link made so far stops working, and a new one is made (shown once). */
+      replaceInvites(worldId: string): Promise<OnlineAnswer<string>>;
+      /** Keep Them: the offer is put away. */
+      keepInvites(worldId: string): Promise<null>;
       /** What an invite link offers, before joining. */
       peek(link: string): Promise<OnlineAnswer<JoinOffer>>;
       /** Joins with an invite link: Bring A Character (`bring`: one of yours in no campaign, brought once you're let in), or Join Without One (the GM gives you one). */

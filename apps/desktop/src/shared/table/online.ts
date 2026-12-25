@@ -32,7 +32,7 @@ export type TablePerson = { user: string; name: string; role: 'gm' | 'player'; h
  * A campaign of yours, online: whether it can be (`available`; not: `why`, in words), whether it is, and who's at it;
  * its room for maps and music (phase 4: used and the limits, the biggest files, what didn't fit).
  */
-export type OnlineCampaign = { available: boolean; why: string | null; online: boolean; people: OnlinePerson[]; invites: number; room?: TableRoom | null; /** Another of the GM's computers runs the table now (phase 6): this one only shows it, with Take Over. */ standby?: boolean };
+export type OnlineCampaign = { available: boolean; why: string | null; online: boolean; people: OnlinePerson[]; invites: number; room?: TableRoom | null; /** Another of the GM's computers runs the table now (phase 6): this one only shows it, with Take Over. */ standby?: boolean; /** A Co-GM was named no longer while invite links made before still work: Replace Invite Links is offered (OLD_LINKS_NOTE). */ oldLinks?: boolean };
 
 /** What an invite link offers, before joining: whose campaign, and what you are at it already. */
 export type JoinOffer = { gm: string; campaign: string; mine: 'gm' | 'player' | 'waiting' | null };
@@ -68,6 +68,11 @@ export const STANDBY_NOTE = 'Another computer of yours is running this table: he
 
 /** What naming a Co-GM means, said once in the Players card when the GM names one. */
 export const COGM_NOTE = 'A Co-GM sees everything you see: hidden tokens, every scene, your notes, every whisper. When no computer of yours runs the table, theirs can.';
+/**
+ * Said in the Online card after a Co-GM is named no longer while invite links made before it still work, with Replace
+ * Invite Links and Keep Them: the GM's choice, never done for them.
+ */
+export const OLD_LINKS_NOTE = 'Your invite links from before still work. Someone who joins with one could be shown an old list of who’s at the table, one that still names them Co-GM, for up to 30 days. Replacing the links rules that out: the old links stop working, and you get a new one to send.';
 /** A Co-GM's Play window while their computer waits (the GM's, or another Co-GM's, runs the table). */
 export const COGM_STANDBY_NOTE = 'You’re a Co-GM: you see the table as the GM does, and run it with the GM’s tools.';
 /** A Co-GM's Play window while their computer runs the table. */

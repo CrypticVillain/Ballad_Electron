@@ -37,7 +37,7 @@ import { tableMessage } from '../../../shared/table/protocol';
 import { applyChanges, type VaultFile } from '../transport';
 import { cloudTable, memoryStore } from './fakeTable';
 import { seeded } from './fakeServer';
-import { TableGuest, type GuestDeps } from './guest';
+import { peekInvite, TableGuest, type GuestDeps } from './guest';
 import { TableHost, type HostDeps, type HostState } from './host';
 import { playState, readLedger } from './ledger';
 import { GRANT_FOR, openRoster, sealRoster, type Roster } from './roster';
@@ -1324,6 +1324,255 @@ test('a Co-GM named no longer deletes nothing at the table, though their compute
     await assert.rejects(t.cloud.as(SAM_USER).deleteFiles(t.host.space, [{ audience: 'table', name: folder(t, 'table')[0]! }]), CloudError);
     assert.equal(folder(t, 'table').length, 1, 'still there');
   } finally {
+    co.host.close();
+    t.close();
+  }
+});
+
+// -- Phase 11: Replace Invite Links, offered after a Co-GM is named no longer ------------------------------------
+
+test('a Co-GM named no longer: the GM is offered Replace Invite Links, never made to; replaced, the old links let nobody in from any computer, and the new one names the GM’s newest list', async () => {
+  const t = await online();
+  const co = await coGm(t);
+  const peek = (link: string) => peekInvite(t.cloud.as(LEE_USER), link);
+  try {
+    const old = await t.host.invite('The Sunken Lantern');
+    assert.equal(t.host.status().oldLinks, undefined, 'nothing offered while nothing changed');
+    await t.host.setCoGm(SAM_USER, false);
+    await t.settle();
+    assert.equal(t.host.status().oldLinks, true, 'offered');
+    // Offered, not done: every link still works until the GM says.
+    assert.equal((await peek(old)).offer.gm, 'Gwen');
+    const before = (await t.cloud.as(GM_USER).invites(t.host.space)).length;
+    assert.ok(before >= 2);
+    // Keep Them: the offer is put away, the links work on.
+    t.host.keepInvites();
+    assert.equal(t.host.status().oldLinks, undefined);
+    assert.equal((await t.cloud.as(GM_USER).invites(t.host.space)).length, before);
+    assert.equal((await peek(old)).offer.campaign, 'The Sunken Lantern');
+    // Sam a Co-GM again, and no longer again: offered again. This time the GM replaces them.
+    await t.host.setCoGm(SAM_USER, true);
+    assert.equal(t.host.status().oldLinks, undefined, 'naming a Co-GM offers nothing');
+    await t.host.setCoGm(SAM_USER, false);
+    await t.settle();
+    assert.equal(t.host.status().oldLinks, true);
+    const listed = (await rosterRow(t, await tableKeys(t, GM_USER, t.gmAccount))).roster;
+    const fresh = await t.host.replaceInvites('The Sunken Lantern');
+    await t.settle();
+    assert.notEqual(fresh, old);
+    assert.equal(t.host.status().oldLinks, undefined, 'done: not offered any more');
+    assert.deepEqual([(await t.cloud.as(GM_USER).invites(t.host.space)).length, t.host.status().invites], [1, 1], 'one link, the new one');
+    await assert.rejects(peek(old), CloudError, 'the old link has stopped working');
+    // The new one names the newest of the GM's lists: whoever joins with it takes no older one (phase 9).
+    const offered = await peek(fresh);
+    assert.deepEqual(offered.card.floor, { e: listed.epoch, n: listed.n }, 'its floor is the list signed after Sam was named no longer');
+    assert.equal(listed.members.some((m) => m.cogm), false);
+    // Nobody at the table was touched: Sam still plays.
+    assert.equal(t.guest.state.state, 'in');
+    await t.guest.check();
+    assert.equal(t.guest.state.state, 'in');
+    // Somebody new joins with the new link, and is let in.
+    const lee = await joins(t, LEE_USER, 'Lee', { link: fresh });
+    assert.equal(lee.g.state.state, 'in');
+    lee.g.close();
+    // The GM's other computer has only the new link too, though it kept the old ones: it lets nobody in by them.
+    const lap = await second(t);
+    try {
+      assert.equal(Object.keys(lap.host.state.invites).length, 1);
+      assert.deepEqual(Object.keys(lap.host.state.invites), Object.keys(t.host.state.invites));
+    } finally {
+      lap.host.close();
+    }
+  } finally {
+    co.host.close();
+    t.close();
+  }
+});
+
+// -- Phase 11: Co-GMs Can Remove Players, more thoroughly ------------------------------------------------------
+
+/** Table Settings' Co-GMs Can Remove Players, set by the GM in their own window. */
+const setRemoves = async (t: Table, on: boolean) => {
+  const c = change('worlds', 'w1', { ...world(t.gm.vault), tabletop: { ...world(t.gm.vault).tabletop, table: { cogmRemoves: on } }, updatedAt: new Date().toISOString() });
+  applyChanges(t.gm.vault, [copy(c)]);
+  t.host.changed([c]);
+  await t.host.upkeep();
+  await t.settle();
+};
+const without = (v: VaultFile, user: string) => change('worlds', 'w1', { ...world(v), tabletop: { ...world(v).tabletop, members: world(v).tabletop.members.filter((m) => m.accountId !== user) }, updatedAt: new Date().toISOString() });
+const atTable = (t: Table, user: string) => t.cloud.spaces.get(t.host.space)!.members.has(user);
+const epochOf = (t: Table) => t.cloud.spaces.get(t.host.space)!.epoch;
+
+test('Co-GMs Can Remove Players, on, with the GM’s computer running the table: a Co-GM takes a player off through it (a new key for everyone left), never another Co-GM, never the GM', async () => {
+  const t = await online();
+  const kit = await joins(t, KIT_USER, 'Kit');
+  const lee = await joins(t, LEE_USER, 'Lee');
+  const mae = await joins(t, MAE_USER, 'Mae');
+  const co = await coGm(t);
+  try {
+    await setRemoves(t, true);
+    await t.host.setCoGm(KIT_USER, true);
+    await t.settle();
+    await sleep(1100);
+    await co.host.settle();
+    // Sam (a Co-GM, his computer waiting) takes Lee out: the GM's computer judges it, and does it.
+    await samDoes(t, [without(co.box.vault, LEE_USER)]);
+    await t.settle();
+    await t.host.upkeep();
+    await t.settle();
+    assert.equal(atTable(t, LEE_USER), false, 'Lee is off the table');
+    assert.deepEqual(members(t.gm.vault), [SAM_USER, KIT_USER, MAE_USER].sort(), 'and out of the campaign');
+    assert.equal(epochOf(t), 2, 'the table has a new key');
+    assert.deepEqual(co.box.notes, [], 'nothing refused');
+    // The new key reaches everyone left, signed by the GM (whose computer made it); Lee has none of it.
+    for (const g of [kit.g, mae.g, t.guest]) {
+      await g.check();
+      await g.pull();
+      assert.equal(g.state.roster?.epoch, 2);
+      assert.equal(g.state.roster?.by, undefined, 'the GM’s own list');
+      assert.deepEqual(g.state.roster?.members.map((m) => m.user).sort(), [GM_USER, SAM_USER, KIT_USER, MAE_USER].sort());
+    }
+    await lee.g.check();
+    assert.equal(lee.g.state.state, 'out');
+    assert.equal((await t.cloud.as(LEE_USER).keys(t.host.space).catch(() => [])).length, 0, 'no key of the table’s is Lee’s to fetch');
+    // What's published next is sealed with the new key: the others open it, Lee's computer never has it.
+    t.gm.saved([change('playScenes', 's1', { ...(t.gm.vault.playScenes as Record<string, object>).s1, name: 'The Crypt' })]);
+    await t.settle();
+    for (const g of [kit.g, mae.g]) {
+      await g.pull();
+      assert.equal(rec(g.vault(), 'playScenes', 's1')?.name, 'The Crypt');
+    }
+    await lee.g.pull().catch(() => {});
+    assert.equal(rec(lee.g.vault(), 'playScenes', 's1')?.name, 'The Chapel', 'Lee has the table as it was when they left');
+    // Another Co-GM is never a Co-GM's to take off: refused, said once, and Kit stays.
+    await sleep(1100);
+    await co.host.settle();
+    await samDoes(t, [without(co.box.vault, KIT_USER)]);
+    await t.settle();
+    await t.host.upkeep();
+    await t.settle();
+    assert.equal(atTable(t, KIT_USER), true);
+    assert.deepEqual(members(t.gm.vault), [SAM_USER, KIT_USER, MAE_USER].sort());
+    assert.deepEqual(co.box.notes, [REFUSED_NOTE]);
+    assert.equal(epochOf(t), 2, 'no new key for nothing');
+    // And the server itself refuses a Co-GM's computer that asks, whatever it is: another Co-GM, the GM, or (not running the table) a player.
+    const sam = t.cloud.as(SAM_USER);
+    await assert.rejects(sam.removeMember(t.host.space, KIT_USER), CloudError);
+    await assert.rejects(sam.removeMember(t.host.space, GM_USER), CloudError);
+    await assert.rejects(sam.removeMember(t.host.space, MAE_USER), CloudError, 'his computer doesn’t run the table: the GM’s does it for him, or nobody');
+    assert.deepEqual([atTable(t, KIT_USER), atTable(t, GM_USER), atTable(t, MAE_USER)], [true, true, true]);
+  } finally {
+    for (const g of [kit.g, lee.g, mae.g]) g.close();
+    co.host.close();
+    t.close();
+  }
+});
+
+test('Co-GMs Can Remove Players turned off again: a Co-GM’s computer that runs the table takes nobody off from then, and the server refuses it; turned on, it does, and the GM’s computer, back, agrees', async () => {
+  const t = await online();
+  const kit = await joins(t, KIT_USER, 'Kit');
+  const lee = await joins(t, LEE_USER, 'Lee');
+  const co = await coGm(t);
+  const samRuns = async () => {
+    await sleep(1100);
+    await co.host.settle();
+    t.gmAway();
+    await co.host.takeOver();
+  };
+  const gmBack = async () => {
+    await t.gmBack();
+    await t.host.takeOver();
+    await t.settle();
+  };
+  const samRemoves = async (user: string) => {
+    await samDoes(t, [without(co.box.vault, user)]);
+    await co.host.settle();
+    await co.host.upkeep();
+    await co.host.settle();
+    // (The verdict, handed back to Sam's player's side on the same computer.)
+    await t.guest.settle();
+    await sleep(30);
+    await t.guest.settle();
+  };
+  try {
+    // On, then off again before the GM leaves: the table has it off.
+    await setRemoves(t, true);
+    assert.equal(t.cloud.spaces.get(t.host.space)!.cogmRemoves, true);
+    await setRemoves(t, false);
+    assert.equal(t.cloud.spaces.get(t.host.space)!.cogmRemoves, false, 'the server is told as it’s turned off');
+    await samRuns();
+    await samRemoves(LEE_USER);
+    assert.equal(atTable(t, LEE_USER), true, 'off: Sam’s computer, running the table, takes nobody off');
+    assert.deepEqual(co.box.notes, [REFUSED_NOTE], 'said once');
+    assert.equal(epochOf(t), 1);
+    assert.deepEqual(members(co.box.vault), [SAM_USER, KIT_USER, LEE_USER].sort(), 'and the campaign has Lee still');
+    await assert.rejects(t.cloud.as(SAM_USER).removeMember(t.host.space, LEE_USER), CloudError, 'nor does the server let it, asked directly');
+    // The GM's computer, back, turns it on, and leaves again: now Sam's does.
+    await gmBack();
+    assert.deepEqual(members(t.gm.vault), [SAM_USER, KIT_USER, LEE_USER].sort());
+    await setRemoves(t, true);
+    await samRuns();
+    await samRemoves(LEE_USER);
+    assert.equal(atTable(t, LEE_USER), false, 'on: Lee is off the table');
+    assert.equal(epochOf(t), 2, 'with a new key');
+    await kit.g.check();
+    await kit.g.pull();
+    assert.deepEqual([kit.g.state.roster?.epoch, kit.g.state.roster?.by], [2, SAM_USER], 'which Kit takes from Sam’s computer, by the GM’s grant');
+    await lee.g.check();
+    assert.equal(lee.g.state.state, 'out');
+    // The GM's computer, back: Lee is out of the GM's campaign too, the key stays, and the GM signs the list again.
+    await gmBack();
+    assert.deepEqual(members(t.gm.vault), [SAM_USER, KIT_USER].sort());
+    assert.equal(epochOf(t), 2);
+    await kit.g.pull();
+    assert.deepEqual([kit.g.state.roster?.epoch, kit.g.state.roster?.by], [2, undefined]);
+    // The GM turns it off mid-session, while their computer runs the table: a Co-GM's Remove is refused there too.
+    await setRemoves(t, false);
+    await sleep(1100);
+    await co.host.settle();
+    co.box.notes.length = 0;
+    await samDoes(t, [without(co.box.vault, KIT_USER)]);
+    await t.settle();
+    await t.host.upkeep();
+    await t.settle();
+    assert.equal(atTable(t, KIT_USER), true);
+    assert.deepEqual(co.box.notes, [REFUSED_NOTE]);
+    assert.equal(epochOf(t), 2);
+  } finally {
+    kit.g.close();
+    lee.g.close();
+    co.host.close();
+    t.close();
+  }
+});
+
+test('a Co-GM named no longer takes nobody off, with Co-GMs Can Remove Players on: not through the table’s computer, not from the server', async () => {
+  const t = await online();
+  const kit = await joins(t, KIT_USER, 'Kit');
+  const co = await coGm(t);
+  try {
+    await setRemoves(t, true);
+    await sleep(1100);
+    await co.host.settle();
+    const asCoGm = copy(co.box.vault);
+    await t.host.setCoGm(SAM_USER, false);
+    await t.settle();
+    assert.equal(t.guest.cogm, false);
+    // Sam's computer sends what a Co-GM's would (the campaign without Kit): judged as a player's, it changes nothing.
+    await samDoes(t, [without(asCoGm, KIT_USER)]);
+    await t.settle();
+    await t.host.upkeep();
+    await t.settle();
+    assert.equal(atTable(t, KIT_USER), true);
+    assert.deepEqual(members(t.gm.vault), [SAM_USER, KIT_USER].sort());
+    assert.equal(epochOf(t), 1);
+    await assert.rejects(t.cloud.as(SAM_USER).removeMember(t.host.space, KIT_USER), CloudError);
+    await assert.rejects(t.cloud.as(SAM_USER).takeTable(t.host.space, randomUUID()), CloudError, 'nor takes the table to do it');
+    // Kit still plays.
+    await kit.g.check();
+    assert.equal(kit.g.state.state, 'in');
+  } finally {
+    kit.g.close();
     co.host.close();
     t.close();
   }

@@ -316,6 +316,61 @@ describe('a Co-GM runs the table when the GM\'s computer closes, and the GM take
     await late!.win.getByRole('region', { name: 'You’re A Player In' }).getByText(/You Play · online · GM:/).waitFor({ timeout: 30_000 });
   });
 
+  test('Co-GMs Can Remove Players: off, the Co-GM is offered no Remove; the GM turns it on, and the Co-GM takes the newcomer off the table', async () => {
+    const offered = bar().getByRole('button', { name: /^Remove .* From The Table$/ });
+    assert.equal(await offered.count(), 0, 'off, as it starts: no Remove beside anybody');
+    // The GM turns it on in Table Settings (their Play window).
+    await section(gm.win, 'Play');
+    await gm.win.getByRole('button', { name: 'Open Play: Demo: The Goblin Road' }).click();
+    const gmPlay = await newWindow(gm);
+    gmPlay.setDefaultTimeout(15_000);
+    await gmPlay.getByRole('application').waitFor();
+    await gmPlay.getByRole('button', { name: 'Table Settings' }).click();
+    const settings = gmPlay.getByRole('dialog', { name: /Table Settings/ });
+    await settings.getByRole('switch', { name: 'Co-GMs Can Remove Players' }).click();
+    await gm.saved();
+    await slowly('the server is told Co-GMs may', () => table().cogmRemoves === true);
+    await gmPlay.keyboard.press('Escape');
+    // The Co-GM's bar offers Remove beside the newcomer alone: never beside the GM, never beside themself.
+    await offered.first().waitFor({ timeout: 60_000 });
+    assert.equal(await offered.count(), 1);
+    assert.equal(table().epoch, 1);
+    // Asked twice: the second click does it.
+    await offered.first().click();
+    assert.equal([...table().members.values()].filter((m) => m.role === 'player' && m.admitted).length, 2, 'one click takes nobody off');
+    await bar().getByRole('button', { name: /^Confirm Removing / }).click();
+    await slowly('the newcomer off the table', () => [...table().members.values()].filter((m) => m.role === 'player' && m.admitted).length === 1);
+    await slowly('the table given a new key', () => table().epoch === 2);
+    await slowly('and out of the GM’s campaign', () => (game.demo().tabletop.members ?? []).filter((m: { online?: boolean }) => m.online).length === 1);
+    // The Co-GM is still at the table, with the new key; nobody is left to remove.
+    await bar().getByLabel('Co-GM', { exact: true }).waitFor({ timeout: 60_000 });
+    await offered.first().waitFor({ state: 'detached', timeout: 60_000 });
+  });
+
+  test('the GM names the Co-GM no longer: Replace Invite Links is offered, not done; taken, the old link stops working and a new one is ready', async () => {
+    await gm.win.getByRole('button', { name: 'Players: Demo: The Goblin Road' }).click();
+    const online = gm.win.getByRole('dialog', { name: /^Players/ }).getByLabel('Online', { exact: true });
+    await online.getByRole('button', { name: /^Remove .* As Co-GM$/ }).click();
+    const offer = online.getByRole('alert', { name: 'Old Invite Links' });
+    await offer.waitFor({ timeout: 30_000 });
+    await slowly('the server says no Co-GM', () => ![...table().members.values()].some((m) => m.cogm));
+    const before = cloud.invites.size;
+    assert.ok(before >= 1, 'offered, not done: the links are as they were');
+    await offer.getByRole('button', { name: 'Replace Invite Links' }).click();
+    await offer.waitFor({ state: 'detached', timeout: 30_000 });
+    const field = online.getByRole('textbox', { name: 'Invite link' });
+    await field.waitFor();
+    const fresh = await field.inputValue();
+    assert.notEqual(fresh, link, 'a new link, ready to copy');
+    assert.equal(cloud.invites.size, 1, 'the old ones are gone from the server');
+    // The newcomer taken off the table tries the old link: it has stopped working; the new one invites them.
+    const join = late!.win.getByRole('region', { name: 'Join A Table Online' });
+    await join.getByRole('textbox', { name: 'Invite link' }).fill(link);
+    await late!.win.getByText(/stopped working/).first().waitFor({ timeout: 30_000 });
+    await join.getByRole('textbox', { name: 'Invite link' }).fill(fresh);
+    await join.getByLabel('Invite').filter({ hasText: 'invites you to Demo: The Goblin Road' }).waitFor({ timeout: 30_000 });
+  });
+
   test('no window took the focus', async () => {
     for (const t of [gm, player, late!]) assert.deepEqual(await focusedWindows(t.app), []);
   });

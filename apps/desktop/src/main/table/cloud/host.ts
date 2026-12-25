@@ -131,6 +131,13 @@ export type HostState = {
   stream?: string;
   q?: number;
   outbox?: Aside[];
+  /** Invite links the GM replaced (their ids, the newest REVOKED_MOST): no computer of the GM's, nor a Co-GM's, lets anybody in by one. */
+  revoked?: string[];
+  /**
+   * A Co-GM was named no longer while invite links made before it still work (phase 11): the GM is offered Replace
+   * Invite Links, until they take it or say no (OLD_LINKS_NOTE says why).
+   */
+  oldLinks?: true;
 };
 /**
  * What the computers that may run the table are told of a file of the campaign's that the table's view doesn't show (an
@@ -170,7 +177,7 @@ type Aside = { q: number; changes: TableChange[]; made: number; big?: AsideFile;
 type AsideFile = PlayerFile & { to: string };
 
 /** What of a HostState goes to the GM's other computers with the referee's state (not which computer this is). */
-type Shared = Omit<HostState, 'computer' | 'term' | 'stream' | 'q' | 'outbox'>;
+type Shared = Omit<HostState, 'computer' | 'term' | 'stream' | 'q' | 'outbox' | 'oldLinks'>;
 
 export type HostDeps = {
   server: TableServer;
@@ -248,6 +255,8 @@ const WAITING_MOST = 100;
 /** How many records made by a Co-GM at the table are remembered as theirs to delete (the newest). */
 const MADE_MOST = 2000;
 const VERDICTS_KEPT = 50;
+/** How many replaced invite links are remembered as replaced. */
+const REVOKED_MOST = 500;
 /** How many of one player's computers' streams are remembered at once (each start of Ballad is a new one). */
 const STREAMS_MOST = 8;
 /**
@@ -301,9 +310,13 @@ function mergeShared(mine: HostState, theirs: Partial<Shared>): HostState {
     if (!was || was.q < t.q) taken[stream] = { q: t.q, at: Math.max(t.at, was?.at ?? 0) };
   }
   const files = theirs.files && typeof theirs.files === 'object' ? { known: { ...(theirs.files.known ?? {}), ...(mine.files?.known ?? {}) }, unused: { ...(theirs.files.unused ?? {}), ...(mine.files?.unused ?? {}) } } : mine.files;
+  // (Invite links the GM replaced, on whichever computer: they let nobody in from any of them.)
+  const revoked = [...new Set([...(mine.revoked ?? []), ...(Array.isArray(theirs.revoked) ? theirs.revoked.filter((x) => typeof x === 'string') : [])])].slice(-REVOKED_MOST);
+  const gone = new Set(revoked);
   return {
     ...mine,
-    invites: { ...(typeof theirs.invites === 'object' ? theirs.invites : {}), ...mine.invites },
+    invites: Object.fromEntries(Object.entries({ ...(typeof theirs.invites === 'object' ? theirs.invites : {}), ...mine.invites }).filter(([id]) => !gone.has(id))),
+    ...(revoked.length ? { revoked } : {}),
     // (Who was let in, with their keys, as the last computer to run the table had them: it's the newer.)
     people: { ...mine.people, ...(typeof theirs.people === 'object' ? theirs.people : {}) },
     ...(files ? { files } : {}),
@@ -1484,7 +1497,7 @@ export class TableHost {
 
   /** What goes to the GM's other computers with the referee's state: all but which computer this is. */
   private shared(): Shared {
-    const { computer: _c, term: _t, stream: _s, q: _q, outbox: _o, ...rest } = this.state;
+    const { computer: _c, term: _t, stream: _s, q: _q, outbox: _o, oldLinks: _l, ...rest } = this.state;
     return rest;
   }
 
@@ -2393,6 +2406,8 @@ export class TableHost {
       if (!p) return;
       const { cogm: _was, ...rest } = p;
       this.state = { ...this.state, people: { ...this.state.people, [user]: on ? { ...rest, cogm: true } : rest } };
+      // (Named no longer, with invite links about that were made before: the GM is offered new ones, never made to.)
+      if (!on && p.cogm && Object.keys(this.state.invites).length) this.state = { ...this.state, oldLinks: true };
       this.deps.keep(this.state);
       this.stateDirty = true;
       this.keyCopies();
@@ -2400,6 +2415,42 @@ export class TableHost {
       this.dirtyAfterUpkeep = null;
     });
     await this.publish();
+    this.deps.told?.();
+  }
+
+  /**
+   * Replace Invite Links (offered after a Co-GM is named no longer; the GM's choice): every invite link made so far
+   * stops working (deleted on the server, its secret forgotten here: nobody is let in by one any more), and a new one
+   * is made, which names the newest of the GM's lists (sealing.ts Card.floor), so whoever joins with it takes no
+   * older list and no Co-GM named no longer, whatever the server shows them. People already at the table stay.
+   */
+  async replaceInvites(campaign: string): Promise<string> {
+    if (!this.gmsOwn || this.closed) throw new Error('Only the GM replaces the invite links.');
+    if (this.role !== 'referee') await this.takeOver();
+    // (Anybody a Co-GM's computer let in with an old link is looked at first, while this computer still knows the link.)
+    await this.upkeep();
+    await this.publish();
+    await this.inLine(async () => {
+      const there = await this.deps.server.invites(this.space);
+      const ids = [...new Set([...there.map((i) => i.id), ...Object.keys(this.state.invites)])];
+      for (const id of ids) await this.deps.server.deleteInvite(id);
+      const { oldLinks: _was, ...rest } = this.state;
+      this.state = { ...rest, invites: {}, revoked: [...(this.state.revoked ?? []), ...ids].slice(-REVOKED_MOST) };
+      this.inviteCount = 0;
+      this.deps.keep(this.state);
+      this.stateDirty = true;
+    });
+    const link = await this.invite(campaign);
+    this.deps.told?.();
+    return link;
+  }
+
+  /** The GM keeps the old invite links (the offer above, declined): not offered again until another Co-GM is named no longer. */
+  keepInvites(): void {
+    if (!this.state.oldLinks) return;
+    const { oldLinks: _was, ...rest } = this.state;
+    this.state = rest;
+    this.deps.keep(this.state);
     this.deps.told?.();
   }
 
@@ -2420,10 +2471,10 @@ export class TableHost {
   }
 
   /** What the GM's windows show of the table. */
-  status(): Pick<OnlineCampaign, 'people' | 'invites' | 'standby'> {
+  status(): Pick<OnlineCampaign, 'people' | 'invites' | 'standby' | 'oldLinks'> {
     const at = new Map(this.people().map((p) => [p.user, p]));
     const people: OnlinePerson[] = [...Object.entries(this.state.people).map(([user, p]) => ({ user, name: p.name, state: 'in' as const, here: at.get(user)?.here ?? false, watching: at.get(user)?.watching ?? false, ...(p.cogm ? { cogm: true } : {}) })), ...[...this.waiting].filter(([u]) => !this.state.people[u]).map(([user, name]) => ({ user, name, state: 'waiting' as const }))];
-    return { people, invites: Object.keys(this.state.invites).length || this.inviteCount, standby: this.role !== 'referee' };
+    return { people, invites: Object.keys(this.state.invites).length || this.inviteCount, standby: this.role !== 'referee', ...(this.state.oldLinks && this.gmsOwn ? { oldLinks: true } : {}) };
   }
 
   /** Stops (signed out, the app closing): nothing more is sent. The table stays: players see the last published state. */

@@ -745,6 +745,17 @@ export async function onlineCall(call: unknown, a: unknown, b: unknown): Promise
         tell();
         return link;
       });
+    case 'replaceInvites':
+      return answer(async () => {
+        if (!host || host.worldId !== worldId) throw new Error('Put the campaign online first.');
+        const name = String(local.read(needed().local)?.worlds?.[worldId]?.name ?? '') || 'Untitled Campaign';
+        const link = await host.replaceInvites(name);
+        tell();
+        return link;
+      });
+    case 'keepInvites':
+      if (host && host.worldId === worldId) host.keepInvites();
+      return null;
     case 'peek':
       return answer(async () => (await peekInvite(needed().server, a)).offer);
     case 'join':
