@@ -92,6 +92,11 @@ export class FakeTableCloud {
   private inFlight = new Set<Promise<void>>();
   /** (For tests: a live message about to be passed on, which can be held back, or passed on later: false.) */
   passing: ((m: { space: string; from: string; event: string; payload: unknown }) => boolean) | null = null;
+  /**
+   * Every message as Supabase counts it (phase 10): one for whoever sent it (a computer's; the server's own notices have
+   * no sender to count) and one for each computer that hears it on its topic. What a test adds up to see what a table costs.
+   */
+  readonly counted: { space: string; topic: string; event: string; from: string | null; n: number }[] = [];
   private tx = 0;
   private conns = 0;
 
@@ -102,9 +107,10 @@ export class FakeTableCloud {
 
   private tell(space: string, event: string, from: string | null = null, payload: Record<string, unknown> = {}, conn: string | null = null) {
     if (this.down) return;
-    for (const l of [...(this.listening.get(space) ?? [])]) {
-      // (Never back to the connection that said it, as Realtime's broadcast: the same person's other computer hears it.)
-      if ((conn !== null ? l.conn === conn : l.user === from) || this.cut.has(l.user)) continue;
+    // (Never back to the connection that said it, as Realtime's broadcast: the same person's other computer hears it.)
+    const hearing = [...(this.listening.get(space) ?? [])].filter((l) => !((conn !== null ? l.conn === conn : l.user === from) || this.cut.has(l.user)));
+    this.counted.push({ space, topic: 'table', event, from, n: (from === null ? 0 : 1) + hearing.length });
+    for (const l of hearing) {
       const net = this.net;
       if (!net) {
         l.heard({ event, payload: json(payload) });
