@@ -87,10 +87,12 @@ test('the rate found is never above what the stand-in allows, whatever its limit
 
 test('a big project: piece at most 256 KB, and the current 64 KB fits a 256 KB limit', async () => {
   let clock = fakeClock();
-  let r = recommend(await runBursts(standIn(clock, { perSecond: 500, most: 3000 * KB }), { rates: [100], sizes: [512, 1024, 2048] }, clock));
-  assert.deepEqual(r, { sustained: 100, biggest: 2048 * KB, caps: { piece: 256 * KB, perSecond: 50, burst: 100 } });
+  const r0 = await runBursts(standIn(clock, { perSecond: 500, most: 3000 * KB }), { rates: [100], sizes: [512, 1024, 2048] }, clock);
+  // (On a plan that allows 500 a second: half of what was measured. On the Free plan's 100, a fifth of the plan's.)
+  assert.deepEqual(recommend(r0, undefined, 500), { sustained: 100, biggest: 2048 * KB, caps: { piece: 256 * KB, perSecond: 50, burst: 100 } });
+  assert.deepEqual(recommend(r0), { sustained: 100, biggest: 2048 * KB, caps: { piece: 256 * KB, perSecond: 20, burst: 40 } });
   clock = fakeClock();
-  r = recommend(await runBursts(standIn(clock, { perSecond: 500, most: 256 * KB + 100 }), { rates: [10], sizes: [64, 256, 512] }, clock));
+  const r = recommend(await runBursts(standIn(clock, { perSecond: 500, most: 256 * KB + 100 }), { rates: [10], sizes: [64, 256, 512] }, clock));
   assert.equal(r.biggest, 256 * KB);
   assert.equal(r.caps.piece, 64 * KB);
 });

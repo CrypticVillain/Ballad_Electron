@@ -2,7 +2,9 @@
 /**
  * measure-realtime.mjs — what the suite's Supabase project's Realtime allows, measured, so the shared table's caps
  * (apps/desktop/src/main/table/cloud/live.ts CAPS: piece, perSecond, burst) can be set from it
- * (docs/shared-table.md, Going live). Run it after the migration is pushed:
+ * (docs/shared-table.md, Going live). What it measures is what one computer may send, which on the suite's project is
+ * more than its plan allows every app together for long (phase 10: the Free plan, 100 messages a second), so what it
+ * suggests for perSecond is kept within the plan too (--plan-rate). Run it after the migration is pushed:
  *
  *   node scripts/measure-realtime.mjs [--rates 5,10,20] [--sizes 16,64] [--seconds 3]
  *
@@ -21,6 +23,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ENV_FILE = path.join(ROOT, 'apps', 'desktop', '.env.local');
+
+/**
+ * What the project's Supabase plan allows in Realtime messages a second, for every app of the suite together (the
+ * Free plan: 100; a paid plan allows more). `--plan-rate` says otherwise.
+ */
+export const PLAN_RATE = 100;
 
 export const DEFAULT_PLAN = {
   /** Messages a second, each for `seconds`, with `ratePayload` bytes in each. */
@@ -149,9 +157,11 @@ export async function runBursts(transport, plan = {}, clock = {}) {
  * What the results allow: `sustained` (messages a second, the highest rate step passed), `biggest` (bytes, the
  * largest size step passed), and the caps for live.ts: `piece` (bytes: the largest power of two KB at most a third of
  * `biggest`, at most 256 KB), `perSecond` (half of `sustained`: everyone at a table hears each message, and the GM and
- * players share the project's rate) and `burst` (twice `perSecond`). Null where nothing passed.
+ * players share the project's rate; and never more than a fifth of what the project's plan allows all of its apps
+ * together, `planRate`: one computer measured alone isn't refused at rates the plan doesn't allow a whole project
+ * for long) and `burst` (twice `perSecond`). Null where nothing passed.
  */
-export function recommend(results, share = DEFAULT_PLAN.delivered) {
+export function recommend(results, share = DEFAULT_PLAN.delivered, planRate = PLAN_RATE) {
   const passed = results.filter((r) => passes(r, share));
   const rates = passed.filter((r) => r.kind === 'rate').map((r) => r.rate);
   const sizes = passed.filter((r) => r.kind === 'size').map((r) => r.bytes);
@@ -161,7 +171,7 @@ export function recommend(results, share = DEFAULT_PLAN.delivered) {
   if (biggest !== null && biggest >= 3 * 1024) {
     piece = 2 ** Math.floor(Math.log2(Math.min(biggest / 3, 256 * 1024) / 1024)) * 1024;
   }
-  const perSecond = sustained !== null ? Math.floor(sustained * 0.5) : null;
+  const perSecond = sustained !== null ? Math.max(1, Math.min(Math.floor(sustained * 0.5), Math.floor(planRate / 5))) : null;
   const burst = perSecond !== null ? 2 * perSecond : null;
   return { sustained, biggest, caps: { piece, perSecond, burst } };
 }
@@ -178,10 +188,13 @@ but test bytes on a private channel of that account's own, then signs out.
   --rates    messages a second to try, in order (default ${DEFAULT_PLAN.rates.join(',')})
   --sizes    message sizes in KB to try, in order (default ${DEFAULT_PLAN.sizes.join(',')})
   --seconds  how long each rate is held (default ${DEFAULT_PLAN.seconds})
+  --plan-rate  messages a second the project's plan allows all its apps together (default ${PLAN_RATE}: the Free plan);
+             perSecond is never suggested above a fifth of it
   --help     this`;
 
 function parseArgs(argv) {
   const plan = {};
+  let planRate = PLAN_RATE;
   const list = (v, name) => {
     const xs = String(v ?? '').split(',').map((s) => Number(s.trim()));
     if (!xs.length || xs.some((x) => !Number.isFinite(x) || x <= 0)) throw new Error(`${name} takes positive numbers, separated by commas`);
@@ -193,15 +206,16 @@ function parseArgs(argv) {
     else if (a === '--rates') plan.rates = list(argv[++i], '--rates');
     else if (a === '--sizes') plan.sizes = list(argv[++i], '--sizes');
     else if (a === '--seconds') [plan.seconds] = list(argv[++i], '--seconds');
+    else if (a === '--plan-rate') [planRate] = list(argv[++i], '--plan-rate');
     else throw new Error(`Unknown option: ${a}`);
   }
-  return { plan };
+  return { plan, planRate };
 }
 
 const kb = (bytes) => `${Math.round(bytes / 1024)} KB`;
 
 async function main() {
-  const { help, plan } = parseArgs(process.argv.slice(2));
+  const { help, plan, planRate } = parseArgs(process.argv.slice(2));
   if (help) {
     console.log(USAGE);
     return 0;
@@ -304,7 +318,7 @@ async function main() {
         console.log(`${r.kind.padEnd(5)} ${label.padStart(7)} ${String(r.sent).padStart(5)} ${String(r.ok).padStart(6)} ${String(r.received).padStart(6)} ${String(r.errors).padStart(7)} ${String(r.rateErrors).padStart(5)} ${String(r.timeouts).padStart(9)}  ${(r.ms / 1000).toFixed(1)} s`);
       },
     });
-    const { sustained, biggest, caps } = recommend(results);
+    const { sustained, biggest, caps } = recommend(results, undefined, planRate);
 
     console.log('');
     console.log(sustained !== null ? `Sustained: ${sustained} messages a second (the highest rate with 98% heard and no rate errors).` : 'Sustained: none of the rates passed (98% heard, no rate errors).');
@@ -320,7 +334,8 @@ async function main() {
         ? `piece: the current ${kb(current)} fits (at most a third of the largest heard is ${kb(caps.piece)}${caps.piece > current ? '; it could go up to that' : ''}).`
         : `piece: the current ${kb(current)} is too big for this project; use ${kb(caps.piece)}.`,
     );
-    console.log('\nFor CAPS in apps/desktop/src/main/table/cloud/live.ts (coalesce stays as it is):\n');
+    if (sustained * 0.5 > caps.perSecond) console.log(`\nperSecond: the project's plan allows ${planRate} messages a second for all its apps together, so one computer keeps to a fifth of that, whatever it measured alone.`);
+    console.log('\nFor CAPS in apps/desktop/src/main/table/cloud/live.ts (coalesce stays as it is; inWindow stays above burst + 5 x perSecond):\n');
     console.log(`  piece: ${caps.piece / 1024} * 1024,`);
     console.log(`  perSecond: ${caps.perSecond},`);
     console.log(`  burst: ${caps.burst},`);

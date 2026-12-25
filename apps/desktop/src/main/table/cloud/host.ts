@@ -55,6 +55,14 @@
  *                         signed again while this computer is about, so a Co-GM's grant doesn't run out (roster.ts
  *                         GRANT_FOR); an invite names the newest list published (Card.floor).
  *
+ *   a lighter table       (phase 10) what's for one person goes on that person's topic (a verdict, a view of their
+ *                         own), and this computer listens for the players on the referees' topic (server.ts), so a
+ *                         message is heard only by the computers that can open it. A write whose records all go live
+ *                         from here tells the server to say nothing (`quiet`); one that doesn't, the server tells of
+ *                         as before. A computer waiting follows the table's records when it hears the table's computer
+ *                         (its "here", a view), not the server's notice. Token, mark and template positions are
+ *                         published a little later than the rest (CAPS.coalesce), so several go as one.
+ *
  * What each audience is sent is the referee's (referee.ts onlineView): the table's view, which every player
  * reads, and each player's own (their whispers, their macros), sealed with a key only they and the GM have.
  * Nothing else of the campaign leaves this computer, sealed or not.
@@ -62,7 +70,7 @@
 import { randomUUID } from 'node:crypto';
 import type { TableChange } from '../../../shared/ipc';
 import { fromBase64, keyPrint, latestEpoch, linkToken, newSecret, newSpaceKey, openHello, helloShows, recordId, sealFromOwner, sealHello, toBase64, tokenHash, type Account, type Bytes, type SpaceKeys } from '../../../shared/cloud/seal';
-import { ASIDE_BIG_NOTE, inviteLink, REFUSED_NOTE, STALE_NOTE, type OnlineCampaign, type OnlinePerson } from '../../../shared/table/online';
+import { ASIDE_BIG_NOTE, inviteLink, REFUSED_NOTE, STALE_NOTE, TABLE_FULL_NOTE, type OnlineCampaign, type OnlinePerson } from '../../../shared/table/online';
 import { coGmsRemove } from '../../../shared/table/settings';
 import { tableMessage } from '../../../shared/table/protocol';
 import type { TablePerson } from '../../../shared/table/online';
@@ -71,10 +79,10 @@ import { judgeOnline, judgeReferee, leftCampaign, leftSheet, onlineView, renamed
 import { applyChanges, type VaultFile } from '../transport';
 import { GRANT_FOR, GRANT_RENEW, grantFresh, grantHolds, notBefore, openRoster, rosterPrint, sealRoster, type GmPlace, type Grant, type Roster, type RosterEntry } from './roster';
 import { fileKey, fileName, linkKeys, newPlayerKey, newRefereeKey, openFile, openKeys, openLiveFrame, openSigned, sealCard, sealFile, sealKeyFromCoGm, sealLiveFrame, sealOwn, sealPlayerKey, sealRefereeKey, sealRefereeRow, sealRefereeState, sealSigned } from './sealing';
-import { BATCH_MOST, CloudError, measureClock, REFEREE_AUDIENCE, type RecordPut, type TableChannel, type TableServer } from './server';
+import { BATCH_MOST, CloudError, GM_TOPIC, measureClock, REFEREE_AUDIENCE, type RecordPut, type TableChannel, type TableServer } from './server';
 import { committed, partKey, partsOf, readLedger, type HeldRow, type PartRef, type PartRow, type PlayRow } from './ledger';
 import { campaignRecords } from './own';
-import { AWAY_AFTER, CAPS, Counts, fitsLive, FRAME_MOST, framed, FRESH, isLiveFrame, paced, RECENT_MOST } from './live';
+import { CAPS, Counts, fitsLive, FRAME_MOST, framed, FRESH, isLiveFrame, paced, PLAYER_AWAY_AFTER, RECENT_MOST } from './live';
 import { bytesFit, FILE_MOST, manifestHolds, mediaIn, mediaKind, type Manifest, type MediaKind, type TableRoom } from '../../../shared/table/media';
 import { HostFiles, sha, type HostFilesState } from './files';
 import { STALE_AFTER } from './guest';
@@ -242,9 +250,19 @@ const MADE_MOST = 2000;
 const VERDICTS_KEPT = 50;
 /** How many of one player's computers' streams are remembered at once (each start of Ballad is a new one). */
 const STREAMS_MOST = 8;
-/** What one player may send in a while. */
-const PLAYER_WINDOW = 5000;
-const PLAYER_IN_WINDOW = 200;
+/**
+ * What one player may send in a while: above what two computers of theirs send at their fastest (live.ts paced: each
+ * CAPS.burst + CAPS.perSecond a second, 140 in the window).
+ */
+const PLAYER_WINDOW = CAPS.window;
+const PLAYER_IN_WINDOW = CAPS.inWindow;
+/** How often a write is tried again while the table's records are full (not every 2 s: nothing changes until the GM deletes something). */
+const FULL_RETRY = 30_000;
+/** How long after a change it's published: at once, nearly; positions alone (a token, a mark, a template moved) wait CAPS.coalesce. */
+const PUBLISH_AFTER = 120;
+/** What's moved again and again: published as where it is now (guest.ts sends the same so). */
+const POSITIONS = new Set(['tokens', 'marks', 'templates']);
+const positionsOnly = (changes: { collection: string; record: unknown }[]) => changes.length > 0 && changes.every((c) => POSITIONS.has(c.collection) && c.record !== null);
 
 /** A record published, by audience and key (`<collection>/<id>`, or one of the GM's words: ROSTER, PLAYER_KEY). */
 type Sent = { rid: string; version: number; json: string };
@@ -573,6 +591,7 @@ export class TableHost {
       if (this.deps.gm) throw new Error('This computer has no copy of the referee key.');
       return;
     }
+    const before = JSON.stringify(this.state);
     this.rks = l.keys;
     this.re = l.re;
     this.rows = l.rows;
@@ -586,7 +605,8 @@ export class TableHost {
       this.state = mergeShared(this.state, theirs);
     }
     this.state = { ...this.state, played: Math.max(l.played, 0) };
-    this.deps.keep(this.state);
+    // (A computer waiting reads this every few seconds: kept only when something's new.)
+    if (JSON.stringify(this.state) !== before) this.deps.keep(this.state);
     this.restore(apply || this.role !== 'referee');
   }
 
@@ -805,7 +825,7 @@ export class TableHost {
         body = { big, q: o.q, st: this.state.stream, low, at: this.now() };
       }
       const frame = await sealLiveFrame(this.deps.account, this.rks, this.re, this.space, 'intent', this.me, this.session, ++this.count, body);
-      await this.channel?.send('intent', frame).catch(() => {});
+      await this.channel?.send('intent', frame, undefined, GM_TOPIC).catch(() => {});
     }
   }
 
@@ -831,6 +851,8 @@ export class TableHost {
     this.deps.keep(this.state);
     void this.dropAsideFiles(done);
     if (data.no === true) this.deps.note?.(REFUSED_NOTE);
+    // (Taken, and written: the table as it is now, this computer's change in it, shown here again.)
+    this.follow();
   }
 
   /**
@@ -854,14 +876,17 @@ export class TableHost {
 
   /** On the table's channel: who's there changed, a player's intent, a player asking for what they missed, a player saying they're here. Dropped, joined again. */
   private listen() {
-    const channel = framed(paced(this.deps.server.channel(this.space)), () => this.now());
+    // (The table's topic, the referees' (the players' intents come there), and, on the GM's own computers, the GM's own:
+    // the answer to what one of them kept aside. One pace for all of them.)
+    const channel = framed(paced(this.deps.server.channel(this.space, { gm: true, mine: this.gmsOwn })), () => this.now());
     this.channel = channel;
     channel.join(
       (m) => {
         if (m.event === 'people') void this.upkeep().catch(() => {});
         else if (m.event === 'referee') void this.inLine(() => this.refereeChanged());
         else if (m.event === 'here') void this.hearHere(m.payload);
-        else if (m.event === 'records' && this.role !== 'referee') this.follow();
+        // (Waiting: the table's computer wrote something. The server says so only for what didn't go live; a view heard says it too.)
+        else if ((m.event === 'records' || m.event === 'view') && this.role !== 'referee') this.follow();
         else if (m.event === 'verdict') void this.heardVerdict(m.payload);
         else if (m.event === 'intent' || m.event === 'ask' || m.event === 'presence' || m.event === 'want') this.fromPlayer(m.event, m.payload);
       },
@@ -890,6 +915,8 @@ export class TableHost {
         this.heard = this.now();
         // (What's kept aside for the computer that runs the table: again, until it answers.)
         void this.sendAside();
+        // (Waiting: what the table's computer wrote since, if anything, taken in: a write that went live isn't told of by the server.)
+        if (this.role !== 'referee') this.follow();
         return;
       }
     }
@@ -1002,18 +1029,30 @@ export class TableHost {
     }
     // (The GM took an online player out of the campaign, or put one back: who's at the table is looked at again.)
     if (changes.some((c) => c.collection === 'worlds' && c.id === this.worldId)) void this.upkeep().catch(() => {});
-    this.soon();
+    this.soon(positionsOnly(changes));
   }
 
-  /** Published a moment later. */
-  private soon() {
-    if (this.closed || this.timer || this.role !== 'referee') return;
+  /**
+   * Published a moment later (PUBLISH_AFTER). `positions`: nothing but a token, a mark or a template moved, which waits
+   * CAPS.coalesce instead, so one moved again meanwhile goes once, as where it is then; anything else that comes while
+   * it waits is published as soon as it would have been alone. What's published is the campaign as it is when the
+   * moment comes, so the last position always goes.
+   */
+  private soon(positions = false) {
+    if (this.closed || this.role !== 'referee') return;
+    const due = Date.now() + (positions ? CAPS.coalesce : PUBLISH_AFTER);
+    if (this.timer) {
+      if (due >= this.timerDue) return;
+      clearTimeout(this.timer);
+    }
+    this.timerDue = due;
     this.timer = setTimeout(() => {
       this.timer = null;
       void this.publish().catch(() => this.later());
-    }, 120);
+    }, due - Date.now());
     this.timer.unref?.();
   }
+  private timerDue = 0;
 
   /** Publishing didn't go through (the cloud out of reach, a new key): tried again in a while; what's changed since goes with it. */
   private later() {
@@ -1021,9 +1060,11 @@ export class TableHost {
     this.retry = setTimeout(() => {
       this.retry = null;
       void this.publish().catch(() => this.later());
-    }, 2000);
+    }, this.full ? FULL_RETRY : 2000);
     this.retry.unref?.();
   }
+  /** The table's records are full (the server refused a write for it): TABLE_FULL_NOTE was said. */
+  private full = false;
 
   /** (For tests: everything changed has been published.) */
   async settle(): Promise<void> {
@@ -1245,54 +1286,77 @@ export class TableHost {
         size += put.sealed.length;
       }
       const batches = calls.length;
-      for (let b = 0; b < batches; b++) {
-        const batch = calls[b]!;
-        let answer;
-        try {
-          answer = await this.deps.server.putRecords(this.space, this.epoch(), batch.map(({ audience, id, sealed, base }) => ({ audience, id, sealed, base })), this.term, b === batches - 1 ? state : undefined);
-        } catch (e) {
-          this.stateDirty ||= withState;
-          throw e;
+      // What this writes for the players all goes live from here too (below): the server needn't tell anybody that
+      // something was written, which would be a second message to every computer for the same change. Not so when
+      // something in it doesn't go live (who's at the table, a player's own key, a view too big even in pieces), when
+      // it takes more than one call, or when this computer isn't on the channel: then the server tells, as it did.
+      const quiet = batches === 1 && Boolean(this.channel) && this.allLive(puts);
+      let untold = false;
+      try {
+        for (let b = 0; b < batches; b++) {
+          const batch = calls[b]!;
+          let answer;
+          try {
+            answer = await this.deps.server.putRecords(this.space, this.epoch(), batch.map(({ audience, id, sealed, base }) => ({ audience, id, sealed, base })), this.term, b === batches - 1 ? state : undefined, quiet);
+          } catch (e) {
+            this.stateDirty ||= withState;
+            // (No room left for the table's records: said once, and tried again less often, until something's deleted.)
+            if (e instanceof Error && /table is full/i.test(e.message) && !this.full) {
+              this.full = true;
+              this.deps.note?.(TABLE_FULL_NOTE);
+            }
+            throw e;
+          }
+          this.full = false;
+          if ('refereeChanged' in answer) {
+            // (Another computer runs the table now: this one writes nothing more, throws away what it didn't write, and waits.)
+            await this.lost();
+            return;
+          }
+          if ('keyChanged' in answer) {
+            // (Another computer of the GM's gave it a new key: taken in, and everything again with it, next time.)
+            this.stateDirty ||= withState;
+            await this.loadKeys();
+            this.rosterSent = '';
+            throw new Error('The table has a new key.');
+          }
+          for (const p of batch) {
+            const v = answer.written[`${p.audience}/${p.id}`];
+            if (v === undefined) continue;
+            if (p.row) this.rows.set(p.row.k, { ...p.row, rid: p.id, version: v });
+            else if (p.part) this.parts.set(p.part.key, { rid: p.id, version: v, g: p.part.g, empty: p.part.empty });
+            else if (p.copy) this.copies.set(p.copy.u, { rid: p.id, version: v, e: p.copy.e });
+            else this.sent.get(p.audience)!.set(p.key, { rid: p.id, version: v, json: p.json });
+            if (p.listed && notBefore(p.listed, this.listed)) this.listed = p.listed;
+            if (p.audience !== REFEREE_AUDIENCE) written.push({ ...p, base: v });
+          }
+          if (quiet && written.length) untold = true;
+          // (A referee row written meanwhile by another computer: read again, and written over next time.)
+          if (batch.some((p) => p.audience === REFEREE_AUDIENCE && answer.refused.includes(`${REFEREE_AUDIENCE}/${p.id}`))) {
+            await this.loadLedger(false).catch(() => {});
+            this.stateDirty = true;
+          }
+          // (Written meanwhile by another computer of the GM's: what's there is read back, and written over next time.)
+          if (answer.refused.length) await this.readBack();
         }
-        if ('refereeChanged' in answer) {
-          // (Another computer runs the table now: this one writes nothing more, throws away what it didn't write, and waits.)
-          await this.lost();
-          return;
+        if (withState && state) {
+          for (const [stream, t] of Object.entries(taken)) this.durable.set(stream, t.q);
+          // (The whole write went: its rows count from now on.)
+          this.state = { ...this.state, played: writing };
+          this.rekey = false;
+          this.deps.keep(this.state);
         }
-        if ('keyChanged' in answer) {
-          // (Another computer of the GM's gave it a new key: taken in, and everything again with it, next time.)
-          this.stateDirty ||= withState;
-          await this.loadKeys();
-          this.rosterSent = '';
-          throw new Error('The table has a new key.');
+        written_();
+        if (await this.sendLive(written)) untold = false;
+        // The campaign changed where no view for the table shows it (a hidden token moved), and a Co-GM is here: their
+        // computer shows the GM's view, so it's told at once, on the referees' topic alone, rather than at the next "here".
+        if (quiet && play.length && !written.some((w) => w.audience === 'table' && w.change) && this.coGms().some((u) => this.personNow(u).here)) {
+          void this.channel?.send('records', {}, 'wrote', GM_TOPIC).catch(() => {});
         }
-        for (const p of batch) {
-          const v = answer.written[`${p.audience}/${p.id}`];
-          if (v === undefined) continue;
-          if (p.row) this.rows.set(p.row.k, { ...p.row, rid: p.id, version: v });
-          else if (p.part) this.parts.set(p.part.key, { rid: p.id, version: v, g: p.part.g, empty: p.part.empty });
-          else if (p.copy) this.copies.set(p.copy.u, { rid: p.id, version: v, e: p.copy.e });
-          else this.sent.get(p.audience)!.set(p.key, { rid: p.id, version: v, json: p.json });
-          if (p.listed && notBefore(p.listed, this.listed)) this.listed = p.listed;
-          if (p.audience !== REFEREE_AUDIENCE) written.push({ ...p, base: v });
-        }
-        // (A referee row written meanwhile by another computer: read again, and written over next time.)
-        if (batch.some((p) => p.audience === REFEREE_AUDIENCE && answer.refused.includes(`${REFEREE_AUDIENCE}/${p.id}`))) {
-          await this.loadLedger(false).catch(() => {});
-          this.stateDirty = true;
-        }
-        // (Written meanwhile by another computer of the GM's: what's there is read back, and written over next time.)
-        if (answer.refused.length) await this.readBack();
+      } finally {
+        // (Written without the server's notice, and it didn't all go live after all: said from here, so the players pull it.)
+        if (untold) this.nudge();
       }
-      if (withState && state) {
-        for (const [stream, t] of Object.entries(taken)) this.durable.set(stream, t.q);
-        // (The whole write went: its rows count from now on.)
-        this.state = { ...this.state, played: writing };
-        this.rekey = false;
-        this.deps.keep(this.state);
-      }
-      written_();
-      await this.sendLive(written);
       await this.answer();
     }).then(() => this.tidy());
   }
@@ -1534,17 +1598,58 @@ export class TableHost {
   }
   private rosterSent = '';
 
-  /** What was just written, live: one message for each audience, sealed with its key and signed, with each record's id and version. */
-  private async sendLive(written: { audience: string; id: string; base: number; change?: TableChange }[]) {
-    if (!this.channel) return;
+  /** What goes live of some records written for an audience: the records, and each one's id and version. */
+  private liveView(audience: string, list: { rid: string; version: number; change: TableChange }[]) {
+    return { m: tableMessage({ type: 'records', to: audience, changes: list.map((x) => x.change) }), ver: list.map((x) => [x.rid, x.version]) };
+  }
+
+  /**
+   * Whether everything a write holds for the players will also go live from here: each record a change (not who's at
+   * the table, nor a player's own key: those are only pulled), for an audience this computer speaks to, and each
+   * audience's view small enough for the channel. The referee's own records count for nothing here: a computer waiting
+   * follows them when it hears this one.
+   */
+  private allLive(puts: Put[]): boolean {
     const by = new Map<string, { rid: string; version: number; change: TableChange }[]>();
-    for (const w of written) if (w.change) by.set(w.audience, [...(by.get(w.audience) ?? []), { rid: w.id, version: w.base, change: w.change }]);
+    for (const p of puts) {
+      if (p.audience === REFEREE_AUDIENCE) continue;
+      if (!p.change || (p.audience !== 'table' && !this.state.people[p.audience])) return false;
+      by.set(p.audience, [...(by.get(p.audience) ?? []), { rid: p.id, version: p.base + 1, change: p.change }]);
+    }
+    for (const [audience, list] of by) if (!fitsLive(this.liveView(audience, list))) return false;
+    return true;
+  }
+
+  /**
+   * Something was written that the server told nobody of and that didn't go live: said on the table's topic as the
+   * server says it (`records`, nothing about what), so the players pull it.
+   */
+  private nudge() {
+    void this.channel?.send('records', {}, 'records').catch(() => {});
+  }
+
+  /**
+   * What was just written, live: one message for each audience, sealed with its key and signed, with each record's id
+   * and version. False: not all of it went (no channel just now, or a view too big).
+   */
+  private async sendLive(written: { audience: string; id: string; base: number; change?: TableChange }[]): Promise<boolean> {
+    if (!this.channel) return false;
+    let all = true;
+    const by = new Map<string, { rid: string; version: number; change: TableChange }[]>();
+    for (const w of written) {
+      if (w.change) by.set(w.audience, [...(by.get(w.audience) ?? []), { rid: w.id, version: w.base, change: w.change }]);
+      else all = false;
+    }
     for (const [audience, list] of by) {
-      const data = { m: tableMessage({ type: 'records', to: audience, changes: list.map((x) => x.change) }), ver: list.map((x) => [x.rid, x.version]) };
+      const data = this.liveView(audience, list);
       // (Too big to go live even in pieces: the players pull it, told that something was written. Its number isn't taken, so nobody waits for it.)
-      if (!fitsLive(data)) continue;
+      if (!fitsLive(data) || (audience !== 'table' && !this.state.people[audience])) {
+        all = false;
+        continue;
+      }
       await this.say('view', audience, data);
     }
+    return all && Boolean(this.channel);
   }
 
   /**
@@ -1567,7 +1672,8 @@ export class TableHost {
     if (audience !== 'table' && audience !== this.me && !this.state.people[audience]) return;
     if (audience === this.me && !this.rks.size) return;
     const frame = await sealLiveFrame(this.deps.account, this.audienceKeys(audience), audience === 'table' ? this.epoch() : audience === this.me ? this.re : 1, this.space, event, audience, this.session, ++this.count, { ...data, at: this.now() });
-    await this.channel?.send(event, frame);
+    // (What's for the table, on the table's topic; what's for one person, on theirs: only their computers hear it.)
+    await this.channel?.send(event, frame, undefined, audience === 'table' ? undefined : audience);
   }
 
   private now = () => this.deps.now?.() ?? Date.now();
@@ -1633,7 +1739,7 @@ export class TableHost {
     if (data.left === true) theirs.delete(session);
     else theirs.set(session, { at: this.now(), watching: data.watching === true });
     // (Computers not heard from in a long while: forgotten.)
-    for (const [k, v] of theirs) if (this.now() - v.at > 10 * AWAY_AFTER) theirs.delete(k);
+    for (const [k, v] of theirs) if (this.now() - v.at > 4 * PLAYER_AWAY_AFTER) theirs.delete(k);
     const after = this.personNow(user);
     if (before.here !== after.here || before.watching !== after.watching || before.computers !== after.computers) this.deps.told?.();
   }
@@ -1641,7 +1747,7 @@ export class TableHost {
   /** Whether a player is here (any computer of theirs said so lately), watching (any one's Play window), on how many computers. */
   private personNow(user: string): { here: boolean; watching: boolean; computers: number } {
     const now = this.now();
-    const fresh = [...(this.presence.get(user)?.values() ?? [])].filter((p) => now - p.at < AWAY_AFTER);
+    const fresh = [...(this.presence.get(user)?.values() ?? [])].filter((p) => now - p.at < PLAYER_AWAY_AFTER);
     return { here: fresh.length > 0, watching: fresh.some((p) => p.watching), computers: fresh.length };
   }
 
@@ -1702,9 +1808,9 @@ export class TableHost {
       kept.set(next.q, corrections);
       for (const k of [...kept.keys()]) if (k <= next.q - VERDICTS_KEPT) kept.delete(k);
       this.verdicts.set(stream, kept);
-      this.verdict(user, stream, next.q);
+      // (A token, a mark or a template moved, and nothing else: answered with the positions' publish, a little later.)
+      this.verdict(user, stream, next.q, next.m.type === 'changes' && positionsOnly(next.m.changes));
     }
-    this.soon();
   }
 
   /** An intent that came as a sealed file at the table (phase 6: too big to go live): fetched, opened with the key it came with, checked, and deleted. */
@@ -1843,11 +1949,11 @@ export class TableHost {
    * server (with what's published next), then the verdict (`answer`) says which are taken, all up to the last kept,
    * with the truth for one that wasn't taken as sent.
    */
-  private verdict(user: string, stream: string, q: number) {
+  private verdict(user: string, stream: string, q: number, positions = false) {
     const owed = this.owedVerdicts.get(stream) ?? { user, qs: new Set<number>() };
     owed.qs.add(q);
     this.owedVerdicts.set(stream, owed);
-    this.soon();
+    this.soon(positions);
   }
 
   /** The verdicts owed, for what's kept on the server: each stream's taken up to there, with what wasn't taken as sent. */

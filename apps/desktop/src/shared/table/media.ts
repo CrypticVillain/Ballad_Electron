@@ -30,21 +30,25 @@ export type MediaKind = 'maps' | 'music';
 export const mediaKind = (name: string): MediaKind | null => (IMAGE_FILE.test(name) ? 'maps' : AUDIO_FILE.test(name) ? 'music' : null);
 
 // ── Room ────────────────────────────────────────────────────────────────────
-// The same numbers as the suite's migration 0038 (ballad.max_file_bytes and the rest), which is what holds them: these
-// are for saying so before an upload is refused, and for the GM's Online card.
+// The same numbers as the suite's migrations (ballad.max_file_bytes and the rest: made in 0038, lowered in 0043 to fit
+// the project's plan, 1 GB of files and 0.5 GB of database for every app of the suite together), which is what holds
+// them: these are for saying so before an upload is refused, and for the GM's Online card.
 
 /** The most one file may be (the bucket's own limit: 50 MB, sealed). */
 export const FILE_MOST = 50 * 1024 * 1024 - 4096;
-/** The most a table's files may come to, and all of one GM's tables' together. */
-export const TABLE_FILES_MOST = 2 * 1024 ** 3;
-export const GM_FILES_MOST = 10 * 1024 ** 3;
-/** All of one person's own files together (phase 5: their characters' portraits, maps and creatures, synced between their computers): 0038 max_own_file_bytes. */
-export const OWN_FILES_MOST = 1024 ** 3;
+/** The most a table's files may come to (250 MB), and all of one GM's tables' together (500 MB). */
+export const TABLE_FILES_MOST = 250 * 1024 ** 2;
+export const GM_FILES_MOST = 500 * 1024 ** 2;
+/** All of one person's own files together (phase 5: their characters' portraits, maps and creatures, synced between their computers): max_own_file_bytes, 100 MB. */
+export const OWN_FILES_MOST = 100 * 1024 ** 2;
+/** A table's sealed records together (its views, and the campaign as the referee keeps it), and a person's own: max_bytes and max_own_bytes, 32 MB each. */
+export const TABLE_RECORDS_MOST = 32 * 1024 ** 2;
+export const OWN_RECORDS_MOST = 32 * 1024 ** 2;
 /**
  * What one player's computer may put at a table (phase 6: a brought character's portrait, their token's picture, an
- * intent too big to go live), all of it together: 0038 max_player_file_bytes. It counts toward the table's room too.
+ * intent too big to go live), all of it together: max_player_file_bytes, 25 MB. It counts toward the table's room too.
  */
-export const PLAYER_FILES_MOST = 256 * 1024 ** 2;
+export const PLAYER_FILES_MOST = 25 * 1024 ** 2;
 /** A table's file a player's computer keeps that no view has referred to for this long is deleted (it comes again if it's shown again). */
 export const KEPT_UNUSED_FOR = 30 * 24 * 3_600_000;
 /** A file no view refers to any more is deleted after this long (a scene shown again next week isn't sent again). */

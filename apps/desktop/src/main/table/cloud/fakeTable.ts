@@ -50,6 +50,8 @@ export type CloudTable = {
   gmBack(): Promise<void>;
   gmAccount: Account;
   playerAccount: Account;
+  /** What the GM's computer said to the GM (a change the table didn't take, no room left). */
+  notes: string[];
   /** What each computer kept, as it last wrote it. */
   kept: { host: HostState | null; guest: GuestState | null };
   /** Everything said has been taken in, on both sides. */
@@ -69,6 +71,7 @@ export async function cloudTable(o: { gm: TableAccount; player: TableAccount; gm
   const playerUser = o.playerUser ?? o.player.id;
   const [{ account: gmAccount }, { account: playerAccount }] = await Promise.all([makeAccount(gmUser), makeAccount(playerUser)]);
   const kept: CloudTable['kept'] = { host: null, guest: null };
+  const notes: string[] = [];
   const gm = new FakeNet().add(o.gm, o.gmVault);
   const guests: TableGuest[] = [];
   const player = new FakeNet().add(o.player, o.playerVault, (t) => new CloudTransport(t, () => guests));
@@ -100,6 +103,7 @@ export async function cloudTable(o: { gm: TableAccount; player: TableAccount; gm
       (changes: TableChange[]) => void applyChanges(gm.vault, copy(changes)),
     ),
     show: (changes: TableChange[]) => void (gm.playing?.ownerId === o.gm.id && gm.window.push(copy(changes))),
+    note: (text: string) => void notes.push(text),
     watching: () => gm.playing?.worldId === o.worldId,
   };
   let host = await TableHost.start(hostDeps, o.worldId);
@@ -146,6 +150,7 @@ export async function cloudTable(o: { gm: TableAccount; player: TableAccount; gm
     guest,
     gmAccount,
     playerAccount,
+    notes,
     kept,
     settle,
     gmAway: () => {

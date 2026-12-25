@@ -41,10 +41,13 @@ export type StepResult = {
 export type Clock = { now?(): number; sleep?(ms: number): Promise<void>; log?(step: StepResult): void };
 
 export const DEFAULT_PLAN: Plan;
+/** Realtime messages a second the project's plan allows all its apps together (the Free plan's). */
+export const PLAN_RATE: number;
 export function parseEnv(text: string): Record<string, string>;
 export function looksSecret(key: string | null | undefined): boolean;
 export function runBursts(transport: Transport, plan?: Partial<Plan>, clock?: Clock): Promise<StepResult[]>;
 export function recommend(
   results: StepResult[],
   share?: number,
+  planRate?: number,
 ): { sustained: number | null; biggest: number | null; caps: { piece: number | null; perSecond: number | null; burst: number | null } };
