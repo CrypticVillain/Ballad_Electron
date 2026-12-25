@@ -30,7 +30,7 @@ export type MediaKind = 'maps' | 'music';
 export const mediaKind = (name: string): MediaKind | null => (IMAGE_FILE.test(name) ? 'maps' : AUDIO_FILE.test(name) ? 'music' : null);
 
 // ── Room ────────────────────────────────────────────────────────────────────
-// The same numbers as the suite's migrations (ballad.max_file_bytes and the rest: made in 0038, lowered in 0043 to fit
+// The same numbers as the suite's migrations (ballad.max_file_bytes and the rest: made in 0038, lowered in 0045 to fit
 // the project's plan, 1 GB of files and 0.5 GB of database for every app of the suite together), which is what holds
 // them: these are for saying so before an upload is refused, and for the GM's Online card.
 

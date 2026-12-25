@@ -4,7 +4,7 @@
  * computer (host.ts) and a player's (guest.ts) know only this:
  *
  *   supabase.ts     the real one, over Supabase's API and Realtime
- *                   (0040: a Co-GM runs the table; 0043: the directed topics, a quiet write, less room)
+ *                   (0040: a Co-GM runs the table; 0045: the directed topics, a quiet write, less room)
  *   fakeServer.ts   one in memory, for the tests (it keeps 0038's rules)
  *   wire.ts         the in-memory one over HTTP, for the end-to-end tests (two copies of Ballad)
  *
@@ -68,7 +68,7 @@ export type ChannelEvent = { event: string; payload: Record<string, unknown> };
  *   ballad-table:<space>:gm          the referees': only the GM's and the Co-GMs' computers hear it; anyone let in
  *                                    speaks on it (an intent, an ask, a want)
  *
- * Whose rules those are: the suite's migration 0043 (and fakeServer.ts, for the tests).
+ * Whose rules those are: the suite's migration 0045 (and fakeServer.ts, for the tests).
  */
 export const GM_TOPIC = 'gm';
 /** Which topics a computer listens on besides the table's own: its person's (`mine`), and the referees' (`gm`: a computer that may run the table). */

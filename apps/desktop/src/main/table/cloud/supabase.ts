@@ -1,6 +1,6 @@
 /**
  * supabase.ts — the table's server over Supabase's API (the suite's
- * migrations 0038, 0040 and 0043, `ballad` schema) and Realtime's private
+ * migrations 0038, 0040 and 0045, `ballad` schema) and Realtime's private
  * channels `ballad-table:<space>`, `ballad-table:<space>:<person>` and
  * `ballad-table:<space>:gm` (server.ts). No Electron in it. What comes back is checked for
  * its shape: a wrong answer is an error, never something half-read.
@@ -237,7 +237,7 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
       return ms;
     },
     channel: (space, hears = {}) => {
-      // The topics this computer listens on: the table's, and (0043) its person's own and the referees'.
+      // The topics this computer listens on: the table's, and (0045) its person's own and the referees'.
       const topics = [topicOf(space), ...(hears.mine ? [topicOf(space, me)] : []), ...(hears.gm ? [topicOf(space, GM_TOPIC)] : [])];
       const all = shared(client);
       const mine = new Map<string, Listening>();
@@ -293,7 +293,7 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
           if (!to || !mine.size) return;
           // A topic this computer may speak on but not hear (a player to the referees, the table's computer to one
           // person): Realtime lets nobody join a topic they can't hear, so it's said over its HTTP API, which checks
-          // 0043's rule for speaking with this account's token.
+          // 0045's rule for speaking with this account's token.
           let channel = saying.get(name);
           if (!channel) saying.set(name, (channel = client.channel(name, { config: { private: true } })));
           try {

@@ -1,6 +1,6 @@
 /**
  * A lighter table (docs/shared-table.md, phase 10), on a cloud in memory
- * (fakeServer.ts, with the topics as the suite's 0043 has them): what's for
+ * (fakeServer.ts, with the topics as the suite's 0045 has them): what's for
  * one person is heard by their computers alone, and what a player says to the
  * table's computer by those that may run it; a write that all went live tells
  * nobody, one that didn't is told of; "I'm here" every 30 s, away after 75 s,
@@ -111,7 +111,7 @@ test('what is for one person is heard by their computers alone, and what a playe
     assert.ok(sams.length >= 5 && sams.every((w) => !reached.has(JSON.stringify(w.payload))), 'nothing of Sam’s own is on a topic Ali hears');
     assert.equal((aliGuest.vault().tableLog as Record<string, unknown> | undefined)?.psst, undefined);
 
-    // The topics' rules (0043, as the cloud in memory keeps them): a player hears neither the referees' topic nor
+    // The topics' rules (0045, as the cloud in memory keeps them): a player hears neither the referees' topic nor
     // another's, and speaks on nobody's but their own and the referees'.
     const heard: string[] = [];
     const nosy = t.cloud.as(ALI_USER).channel(t.host.space, { mine: true, gm: true });
@@ -326,7 +326,7 @@ test('positions are published a little later than the rest, as where things are 
 test('a table whose records are full says so once, and goes on when there\'s room again', async () => {
   const t = await online();
   try {
-    // No room for another byte of records (0043: 32 MB a table; here, what it holds now).
+    // No room for another byte of records (0045: 32 MB a table; here, what it holds now).
     const held = () => [...t.cloud.records.get(t.host.space)!.values()].reduce((n, r) => n + r.sealed.length, 0);
     t.cloud.limits = { ...t.cloud.limits, records: held() };
     t.gm.saved([change('tableLog', 'gm1', { id: 'gm1', worldId: 'w1', accountId: GM.id, kind: 'chat', text: 'One line too many.' })]);

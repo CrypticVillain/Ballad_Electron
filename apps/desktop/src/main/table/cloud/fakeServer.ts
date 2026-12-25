@@ -5,7 +5,7 @@
  * writes records, a newcomer waits (reads and hears nothing) until let in, a
  * player reads the table's records and their own, a channel is heard only by
  * the people let in (checked as they join, as Realtime does). Phase 10: the
- * channel's topics as the suite's 0043 has them (the table's, one person's,
+ * channel's topics as the suite's 0045 has them (the table's, one person's,
  * the referees': who hears each and who speaks on it), every message counted
  * as Supabase counts it (`counted`), and a write that tells nobody (`quiet`).
  * It can be taken
@@ -75,7 +75,7 @@ export class FakeTableCloud {
   /** Tables deleted with files still there (0038's ballad.deleted_spaces): space → its GM. The nightly function empties them (`nightly`). */
   readonly deletedSpaces = new Map<string, string>();
   /**
-   * The room (0038's, as 0043 lowered it): the most a file may be (the bucket's limit), a table's files, all of one GM's
+   * The room (0038's, as 0045 lowered it): the most a file may be (the bucket's limit), a table's files, all of one GM's
    * tables' together, a person's own, a player's at a table; and the sealed records a table and a person may keep.
    */
   limits = { file: 50 * 1024 * 1024, table: TABLE_FILES_MOST, gm: GM_FILES_MOST, own: OWN_FILES_MOST, player: PLAYER_FILES_MOST, records: TABLE_RECORDS_MOST, ownRecords: OWN_RECORDS_MOST };
@@ -369,7 +369,7 @@ export class FakeTableCloud {
           written[key] = now + 1;
         }
         if (state) this.referees.get(id)!.state = copy(state);
-        // (0043: a quiet write tells nobody; the computer that wrote it says it live.)
+        // (0045: a quiet write tells nobody; the computer that wrote it says it live.)
         if (Object.keys(written).length && !quiet) this.tell(id, 'records');
         return { written, refused };
       },
@@ -494,7 +494,7 @@ export class FakeTableCloud {
           join: (heard, status) => {
             // (Checked as you join, as Realtime does: a newcomer, or somebody not at the table, hears nothing.)
             if (this.down || roleIn(id) === null) return status?.(false);
-            // (0043: your own topic is yours to hear; the referees', only the GM's and the Co-GMs'.)
+            // (0045: your own topic is yours to hear; the referees', only the GM's and the Co-GMs'.)
             const topics = new Set([TABLE_TOPIC, ...(hears.mine ? [user] : []), ...(hears.gm && isReferee(id) ? [GM_TOPIC] : [])]);
             me = { user, conn, topics, heard };
             const set = this.listening.get(id) ?? new Set<Listener>();
@@ -506,7 +506,7 @@ export class FakeTableCloud {
             const topic = to ?? TABLE_TOPIC;
             // (wire.ts says for a connection that listens elsewhere: still only somebody at the table.)
             if ((!me && !(conn.startsWith('say ') && roleIn(id) !== null)) || this.down || this.cut.has(user)) return;
-            // (0043, who speaks where: on the referees' topic, anyone let in; on one person's, they, the GM and the Co-GMs.
+            // (0045, who speaks where: on the referees' topic, anyone let in; on one person's, they, the GM and the Co-GMs.
             // Realtime refuses the rest; nobody hears it.)
             if (topic !== TABLE_TOPIC && (roleIn(id) === null || !(topic === GM_TOPIC || topic === user || isReferee(id)))) return;
             // (Over Realtime's rate: refused, as Realtime refuses it; the sender tries again later.)
