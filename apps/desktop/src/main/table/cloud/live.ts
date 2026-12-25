@@ -200,6 +200,25 @@ export const AWAY_AFTER = 25_000;
  */
 export const PRESENCE_EVERY = 30_000;
 export const PLAYER_AWAY_AFTER = 75_000;
+/**
+ * Nobody playing (phase 11): a table is idle when no computer at it has a Play window on it. "I'm here" is for the
+ * people playing (who's at the table, and whether its computer still runs it), and each one is a message to every
+ * computer there, so a copy of Ballad left open says it rarely:
+ *
+ *   IDLE_EVERY       the table's computer, idle, says it's here this often (marked `idle`), and so does a player's
+ *                    computer whose Play window isn't on the table (its presence marked `idle` too).
+ *   IDLE_AWAY_AFTER  one that said so, not heard from for this long (two beats and a half), is away; and a computer
+ *                    waiting to run the table takes an idle table over only after this much more silence.
+ *   IDLE_GRACE       the table's computer goes idle this long after the last Play window on the table closed (or
+ *                    was last heard from).
+ *   WAKE_WAIT        a Play window opens on an idle table: its computer says so at once, and the table's computer
+ *                    answers at once (and beats every 10 s again). Not heard within this, it counts as away (as if
+ *                    it had been quiet for AWAY_AFTER), and a waiting computer's usual wait starts.
+ */
+export const IDLE_EVERY = 5 * 60_000;
+export const IDLE_AWAY_AFTER = 12.5 * 60_000;
+export const IDLE_GRACE = 30_000;
+export const WAKE_WAIT = 12_000;
 /** How many of what went live to one audience the GM's computer keeps, to send again to somebody who missed it. */
 export const RECENT_MOST = 200;
 /** Every event the channel carries. */

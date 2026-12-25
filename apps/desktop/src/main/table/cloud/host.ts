@@ -82,7 +82,7 @@ import { fileKey, fileName, linkKeys, newPlayerKey, newRefereeKey, openFile, ope
 import { BATCH_MOST, CloudError, GM_TOPIC, measureClock, REFEREE_AUDIENCE, type RecordPut, type TableChannel, type TableServer } from './server';
 import { committed, partKey, partsOf, readLedger, type HeldRow, type PartRef, type PartRow, type PlayRow } from './ledger';
 import { campaignRecords } from './own';
-import { CAPS, Counts, fitsLive, FRAME_MOST, framed, FRESH, isLiveFrame, paced, PLAYER_AWAY_AFTER, RECENT_MOST } from './live';
+import { CAPS, Counts, fitsLive, FRAME_MOST, framed, FRESH, IDLE_AWAY_AFTER, IDLE_EVERY, IDLE_GRACE, isLiveFrame, paced, PLAYER_AWAY_AFTER, RECENT_MOST } from './live';
 import { bytesFit, FILE_MOST, manifestHolds, mediaIn, mediaKind, type Manifest, type MediaKind, type TableRoom } from '../../../shared/table/media';
 import { HostFiles, sha, type HostFilesState } from './files';
 import { STALE_AFTER } from './guest';
@@ -269,6 +269,14 @@ type Sent = { rid: string; version: number; json: string };
 const ROSTER = '\u0000roster';
 const PLAYER_KEY = '\u0000key';
 export const HERE_EVERY = 10_000;
+/** A computer that just joined an idle table is answered with "here" at most this often. */
+const HI_GAP = 5000;
+/** The look at whether the table's computer is quiet comes every second: not for this long, this computer slept. */
+const SLEPT = 15_000;
+/** One of a player's computers, as it last said it's at the table: when, whether its Play window is on it, and whether it said so as one that says it rarely (`idle`: live.ts IDLE_EVERY). */
+type Seen = { at: number; watching: boolean; idle?: boolean };
+/** How long after it was last heard a player's computer still counts as at the table. */
+const awayAfter = (p: Seen) => (p.idle ? IDLE_AWAY_AFTER : PLAYER_AWAY_AFTER);
 /** How often what's kept aside is sent again until the computer that runs the table answers. */
 const ASIDE_EVERY = 3000;
 
@@ -334,7 +342,7 @@ export class TableHost {
   private readonly counts = new Counts();
   private readonly times = new Map<string, number[]>();
   /** Who's at the table: when each of each player's computers (by its session) last said so (this computer's clock), and whether its Play window is open on it. */
-  private readonly presence = new Map<string, Map<string, { at: number; watching: boolean }>>();
+  private readonly presence = new Map<string, Map<string, Seen>>();
   /** Whether this computer runs the table now (phase 6), or waits while another of the GM's does; its term. */
   private role: 'referee' | 'standby' = 'standby';
   private term = 0;
@@ -490,7 +498,7 @@ export class TableHost {
     await this.upkeep().catch(() => {});
     await this.publish().catch(() => this.later());
     this.beat();
-    this.beating = setInterval(() => this.beat(), HERE_EVERY);
+    this.beating = setInterval(() => this.tick(), HERE_EVERY);
     this.beating.unref?.();
     // (Waiting: if the computer running the table goes quiet, this one may take over by itself.)
     this.heard = this.now();
@@ -506,10 +514,18 @@ export class TableHost {
   private async quiet() {
     // (What's kept aside for the computer that runs the table, not answered yet: again every few seconds.)
     if (!this.closed && this.role !== 'referee' && this.state.outbox?.length && this.now() - this.asideAt >= ASIDE_EVERY) void this.sendAside();
+    // (This computer slept, or was too busy to look for a while: the table's computer wasn't quiet, this one wasn't
+    // listening. Its wait starts again.)
+    const real = Date.now();
+    if (real - this.looked > SLEPT) this.heard = this.now();
+    this.looked = real;
     if (this.closed || this.role === 'referee' || this.taking || !(this.deps.takeOverQuiet?.() ?? false)) return;
     // (A Co-GM's computer whose grant from the GM has run out: nobody would take what it signs. It waits for the GM's.)
     if (this.deps.gm && !this.myGrant()) return;
-    const after = this.deps.quietAfter ?? (this.deps.gm ? CAPS.coGmQuiet : CAPS.quiet);
+    // (Play opened here on an idle table: its computer should answer now, and the usual wait starts.)
+    if (this.refIdle && (this.deps.watching?.() ?? false)) this.woken();
+    // (An idle table's computer says it's here rarely: its silence means nothing until that long has passed too.)
+    const after = (this.deps.quietAfter ?? (this.deps.gm ? CAPS.coGmQuiet : CAPS.quiet)) + (this.refIdle ? IDLE_AWAY_AFTER : 0);
     if (this.now() - this.heard < after) return;
     this.taking = true;
     try {
@@ -523,6 +539,16 @@ export class TableHost {
     }
   }
   private taking = false;
+  /** When this computer last looked whether the table's is quiet (the real clock: a long gap means it slept). */
+  private looked = Date.now();
+  /** Whether the table's computer last said the table is idle (nobody's Play window on it: it beats rarely, phase 11). */
+  private refIdle = false;
+  /** Somebody's Play window is on a table its computer called idle: it should say it's here at once; the usual wait starts now. */
+  private woken() {
+    if (!this.refIdle) return;
+    this.refIdle = false;
+    this.heard = this.now();
+  }
 
   /** (For tests: whether this computer would take over now, and does.) */
   async quietNow(): Promise<void> {
@@ -910,9 +936,11 @@ export class TableHost {
   private async hearHere(payload: unknown) {
     if (this.closed || !isLiveFrame(payload) || payload.a !== 'table' || payload.f === this.session) return;
     for (const sign of this.signers()) {
-      const data = (await openLiveFrame(payload, this.keys, this.space, 'here', sign).catch(() => undefined)) as { at?: unknown } | undefined;
+      const data = (await openLiveFrame(payload, this.keys, this.space, 'here', sign).catch(() => undefined)) as { at?: unknown; idle?: unknown; left?: unknown } | undefined;
       if (data && typeof data.at === 'number' && Math.abs(this.now() - data.at) <= FRESH) {
         this.heard = this.now();
+        // (Its Ballad quit, and said so: its silence from now on means what it means, the usual wait.)
+        this.refIdle = data.idle === true && data.left !== true;
         // (What's kept aside for the computer that runs the table: again, until it answers.)
         void this.sendAside();
         // (Waiting: what the table's computer wrote since, if anything, taken in: a write that went live isn't told of by the server.)
@@ -1350,7 +1378,8 @@ export class TableHost {
         if (await this.sendLive(written)) untold = false;
         // The campaign changed where no view for the table shows it (a hidden token moved), and a Co-GM is here: their
         // computer shows the GM's view, so it's told at once, on the referees' topic alone, rather than at the next "here".
-        if (quiet && play.length && !written.some((w) => w.audience === 'table' && w.change) && this.coGms().some((u) => this.personNow(u).here)) {
+        // (And while the table is idle: a waiting computer hears "here" only every few minutes then.)
+        if (quiet && play.length && !written.some((w) => w.audience === 'table' && w.change) && (this.idleSaid > 0 || this.coGms().some((u) => this.personNow(u).here))) {
           void this.channel?.send('records', {}, 'wrote', GM_TOPIC).catch(() => {});
         }
       } finally {
@@ -1682,15 +1711,45 @@ export class TableHost {
   beat(): void {
     // (Only the computer that runs the table says the GM is here: the other of theirs is only watching.)
     if (this.closed || !this.channel || this.role !== 'referee') return;
-    this.beaten = sealLiveFrame(this.deps.account, this.keys, this.epoch(), this.space, 'here', 'table', this.session, ++this.count, { at: this.now(), watching: this.deps.watching?.() ?? false })
+    const idle = this.idleNow();
+    // (Gone idle: said twice, a beat apart, so one lost on the way doesn't read as this computer gone.)
+    this.idleSaid = idle ? this.idleSaid + 1 : 0;
+    this.beatAt = this.now();
+    const said = { at: this.now(), watching: this.deps.watching?.() ?? false, ...(idle ? { idle: true } : {}) };
+    this.beaten = sealLiveFrame(this.deps.account, this.keys, this.epoch(), this.space, 'here', 'table', this.session, ++this.count, said)
       .then((frame) => this.channel?.send('here', frame, 'here'))
       .catch(() => {});
-    this.deps.loop?.toGuest('here', 'table', this.session, { at: this.now(), watching: this.deps.watching?.() ?? false });
+    this.deps.loop?.toGuest('here', 'table', this.session, said);
     // (The GM's word for its Co-GMs, signed a day ago or more: signed again while this computer is at the table.)
     const r = this.roster;
     if (this.gmsOwn && r && !r.by && r.members.some((m) => m.cogm) && !(typeof r.t === 'number' && this.now() - r.t < GRANT_RENEW)) void this.upkeep().catch(() => {});
   }
   private beaten: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Whether anybody's Play window is on the table (phase 11): this computer's, or a player's computer that said so
+   * lately. Nobody's, for IDLE_GRACE: the table is idle, and this computer says it's here only every IDLE_EVERY.
+   */
+  private idleNow(): boolean {
+    const now = this.now();
+    let playing = this.deps.watching?.() ?? false;
+    for (const theirs of this.presence.values()) for (const p of theirs.values()) if (p.watching && now - p.at < PLAYER_AWAY_AFTER) playing = true;
+    if (playing) this.playedAt = now;
+    return now - this.playedAt >= IDLE_GRACE;
+  }
+  /** When a Play window was last on the table, when this computer last said it's here, and how many times it has said the table is idle since it went idle. */
+  private playedAt = Number.NEGATIVE_INFINITY;
+  private beatAt = 0;
+  private idleSaid = 0;
+  /** Every HERE_EVERY: "here", unless the table is idle and it was said lately enough. */
+  private tick() {
+    if (this.idleNow() && this.idleSaid >= 2 && this.now() - this.beatAt < IDLE_EVERY) return;
+    this.beat();
+  }
+  /** (For tests: whether this computer takes the table to be idle.) */
+  get idle(): boolean {
+    return this.idleNow();
+  }
 
   // -- A player's computer, live (phase 3) ------------------------------------
 
@@ -1734,12 +1793,20 @@ export class TableHost {
    */
   private saw(user: string, session: string, data: Record<string, unknown>) {
     const before = this.personNow(user);
-    const theirs = this.presence.get(user) ?? new Map<string, { at: number; watching: boolean }>();
+    const theirs = this.presence.get(user) ?? new Map<string, Seen>();
     this.presence.set(user, theirs);
+    const watching = data.watching === true && data.left !== true;
     if (data.left === true) theirs.delete(session);
-    else theirs.set(session, { at: this.now(), watching: data.watching === true });
+    else theirs.set(session, { at: this.now(), watching, idle: data.idle === true && !watching });
     // (Computers not heard from in a long while: forgotten.)
-    for (const [k, v] of theirs) if (this.now() - v.at > 4 * PLAYER_AWAY_AFTER) theirs.delete(k);
+    for (const [k, v] of theirs) if (this.now() - v.at > 4 * awayAfter(v)) theirs.delete(k);
+    // A Play window on a table that was idle: its computer says it's here at once (and every 10 s again), and a
+    // computer waiting starts its usual wait for that. A computer that just joined an idle table is answered too (it
+    // would wait minutes for the next "here").
+    if (this.role === 'referee') {
+      const was = this.idleSaid > 0;
+      if ((watching && was) || (data.hi === true && data.left !== true && was && this.now() - this.beatAt > HI_GAP)) this.beat();
+    } else if (watching) this.woken();
     const after = this.personNow(user);
     if (before.here !== after.here || before.watching !== after.watching || before.computers !== after.computers) this.deps.told?.();
   }
@@ -1747,7 +1814,7 @@ export class TableHost {
   /** Whether a player is here (any computer of theirs said so lately), watching (any one's Play window), on how many computers. */
   private personNow(user: string): { here: boolean; watching: boolean; computers: number } {
     const now = this.now();
-    const fresh = [...(this.presence.get(user)?.values() ?? [])].filter((p) => now - p.at < PLAYER_AWAY_AFTER);
+    const fresh = [...(this.presence.get(user)?.values() ?? [])].filter((p) => now - p.at < awayAfter(p));
     return { here: fresh.length > 0, watching: fresh.some((p) => p.watching), computers: fresh.length };
   }
 
@@ -2288,6 +2355,22 @@ export class TableHost {
     this.files?.close();
     this.channel?.leave();
     this.channel = null;
+  }
+
+  /**
+   * Ballad quits here (or the account signs out): the computer that runs the table says it's going (`left`), so nobody
+   * waits out an idle table's long silence to learn it; then as close(). A crash says nothing: the silence tells.
+   */
+  async quit(): Promise<void> {
+    const channel = this.channel;
+    if (!this.closed && channel && this.role === 'referee') {
+      const said = { at: this.now(), watching: false, left: true };
+      this.deps.loop?.toGuest('here', 'table', this.session, said);
+      await sealLiveFrame(this.deps.account, this.keys, this.epoch(), this.space, 'here', 'table', this.session, ++this.count, said)
+        .then((frame) => channel.send('here', frame, 'here'))
+        .catch(() => {});
+    }
+    this.close();
   }
 
   /** Takes the campaign offline: its table goes, with everything published, for everyone. */

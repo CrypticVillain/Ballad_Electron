@@ -65,12 +65,13 @@ export type CloudTable = {
  * A GM (`gmUser` online; `gmLocal` on their computer) with a campaign (`worldId`) online, and a player (`playerUser`
  * online, `playerLocal` on theirs) who joined it with an invite link and was let in.
  */
-export async function cloudTable(o: { gm: TableAccount; player: TableAccount; gmVault: VaultFile; playerVault: VaultFile; worldId: string; gmUser?: string; playerUser?: string; admit?: boolean; media?: TableMedia; now?: () => number }): Promise<CloudTable> {
+export async function cloudTable(o: { gm: TableAccount; player: TableAccount; gmVault: VaultFile; playerVault: VaultFile; worldId: string; gmUser?: string; playerUser?: string; admit?: boolean; media?: TableMedia; now?: () => number; /** Both Play windows are on the table (it's being played: phase 11), whatever the computers' own say. */ playing?: boolean | (() => boolean) }): Promise<CloudTable> {
   const cloud = new FakeTableCloud();
   const gmUser = o.gmUser ?? o.gm.id;
   const playerUser = o.playerUser ?? o.player.id;
   const [{ account: gmAccount }, { account: playerAccount }] = await Promise.all([makeAccount(gmUser), makeAccount(playerUser)]);
   const kept: CloudTable['kept'] = { host: null, guest: null };
+  const played = () => (typeof o.playing === 'function' ? o.playing() : o.playing);
   const notes: string[] = [];
   const gm = new FakeNet().add(o.gm, o.gmVault);
   const guests: TableGuest[] = [];
@@ -104,7 +105,7 @@ export async function cloudTable(o: { gm: TableAccount; player: TableAccount; gm
     ),
     show: (changes: TableChange[]) => void (gm.playing?.ownerId === o.gm.id && gm.window.push(copy(changes))),
     note: (text: string) => void notes.push(text),
-    watching: () => gm.playing?.worldId === o.worldId,
+    watching: () => played() ?? gm.playing?.worldId === o.worldId,
   };
   let host = await TableHost.start(hostDeps, o.worldId);
   let hostOn = true;
@@ -122,7 +123,7 @@ export async function cloudTable(o: { gm: TableAccount; player: TableAccount; gm
         // (The player's own character, as the GM's computer has it: theirs here too, the newer winning.)
         player.side.mirror(gmUser, changes);
       },
-      watching: () => player.playing?.ownerId === gmUser,
+      watching: () => played() ?? player.playing?.ownerId === gmUser,
       ...(o.media ? { store: memoryStore(o.media.player, undefined, o.media.web), ownMedia: { read: async (_kind: string, name: string) => o.media!.own?.get(name) ?? null } } : {}),
       ...(o.now ? { now: o.now } : {}),
     },

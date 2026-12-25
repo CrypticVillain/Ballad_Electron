@@ -307,7 +307,8 @@ test('catching up: a player who was away gets what changed from where they were;
 
 test('the GM away: a player sees the last published state, and that the GM isn\'t here; back, it\'s said', async () => {
   let clock = Date.now();
-  const t = await online();
+  // (The table is being played: its computer says it's here every 10 s, and is away after 25 s without.)
+  const t = await online({ playing: true });
   try {
     const shown: unknown[] = [];
     const g = new TableGuest({ server: t.cloud.as(SAM_USER), account: t.playerAccount, name: 'Sam', local: SAM.id, keep: () => {}, show: (c) => shown.push(...c), now: () => clock }, JSON.parse(JSON.stringify(t.kept.guest)));

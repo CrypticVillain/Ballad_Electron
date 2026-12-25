@@ -109,6 +109,8 @@ const TEST_QUIET = !app.isPackaged && Number(process.env.BALLAD_TEST_QUIET_MS) >
 const quietSetting = (vault: () => VaultFile | null, worldId: string) => () => takesOverQuiet((vault()?.worlds?.[worldId] as { tabletop?: { table?: unknown } } | undefined)?.tabletop?.table);
 /** How often the account is looked at for what another computer changed (besides a moment after anything changes here). */
 const OWN_EVERY = 60_000;
+/** How long quitting waits for "this computer is going" to reach the tables it's at. */
+const GOODBYE_MOST = 600;
 const local = new LocalTransport();
 
 const nameOf = (id: string) => {
@@ -612,7 +614,19 @@ export function startOnline(): void {
   setOnlineMedia(fileFor);
   onAccount(() => void restartOnline());
   void restartOnline();
-  app.on('before-quit', () => stopAll());
+  // Quitting: each table hears that this computer is going (an idle table says "here" only every few minutes, so its
+  // silence would take that long to tell), given a moment to get out; then everything stops.
+  let leaving = false;
+  app.on('before-quit', (event) => {
+    if (leaving || (!host?.referee && ![...coGms.values()].some((x) => x.host.referee) && ![...guests.values()].some((g) => g.connected))) return stopAll();
+    leaving = true;
+    event.preventDefault();
+    const byes = [host?.quit(), ...[...coGms.values()].map((x) => x.host.quit()), ...[...guests.values()].map((g) => g.quit())];
+    void Promise.race([Promise.allSettled(byes), new Promise((r) => setTimeout(r, GOODBYE_MOST))]).then(() => {
+      stopAll();
+      app.quit();
+    });
+  });
 }
 
 const why = (e: unknown): string => {
