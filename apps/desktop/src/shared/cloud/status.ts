@@ -28,12 +28,14 @@ export type CloudStatus = {
   /** The local account (main/accounts.ts) the sign-in is linked to; null when nobody's signed in. */
   linked: string | null;
   key: KeyState;
+  /** A new recovery key can be made here now: this computer holds the account's root key (suiteKey.ts). False on one unlocked before there was a root key, until the recovery key is typed into it once. */
+  rootKey: boolean;
   /** When the account is to be deleted (ms), as it last said; null: it isn't. */
   deletion: number | null;
   /** Why you're signed out, when it wasn't you who signed out here. */
   note: 'ended' | 'deleted' | 'deleting' | null;
 };
-export const NO_CLOUD: CloudStatus = { available: false, email: null, name: '', linked: null, key: 'checking', deletion: null, note: null };
+export const NO_CLOUD: CloudStatus = { available: false, email: null, name: '', linked: null, key: 'checking', rootKey: false, deletion: null, note: null };
 
 /** Why something asked for wasn't done, for the page to say in its words (cloudWhy). */
 export type CloudWhy =

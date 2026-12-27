@@ -30,6 +30,15 @@
  *                        key stops working, and your computers go on as they
  *                        are
  *
+ * The recovery key is the account's, one for every Monospace app
+ * (shared/cloud/suiteKey.ts; the suite's 0046_account_key.sql): it seals the
+ * account's root key, which seals Ballad's account key, Nocturne's and
+ * Libretto's. So a computer of an account that has a recovery key from any
+ * of them is unlocked with that one, and Ballad's own key, if it has none
+ * yet, is made then with nothing new to write down. A new recovery key is
+ * every app's at once. (Where the cloud keeps no root key, an older one,
+ * Ballad's key is sealed with a recovery key of its own, as it was.)
+ *
  * With the account key come the account's two key pairs, their private
  * halves sealed with it: one that keys are sealed to (a player's own view
  * of the table is sealed to them), and one to sign with (who sent what).
@@ -44,6 +53,7 @@ import { BrowserWindow, shell } from 'electron';
 import http from 'node:http';
 import { fromBase64, heldAccount, isSigner, makeAccount, newSecret, openToMe, randomBytes, sealToPerson, showSecret, toBase64, typedSecret, unwrapAccountKey, wrapAccountKey, fromBytea, toBytea, KEY_BYTES, type Account, type Bytes, type StoredAccount } from '../../shared/cloud/seal';
 import type { CloudAnswer, CloudStatus, CloudWhy, KeyState } from '../../shared/cloud/status';
+import { beginRootKey, hexOf, keepAppKey, readSuiteState, rootWithRecoveryKey, setRecoveryKey, type HeldRoot, type SuiteServer, type SuiteState } from '../../shared/cloud/suiteKey';
 import { iconImage } from '../appIcon';
 import { showWindow } from '../window';
 import { sure } from './ask';
@@ -58,7 +68,7 @@ export const yes = <T>(value: T): { ok: true; value: T } => ({ ok: true, value }
 
 // ── Who's signed in ──────────────────────────────────────────────────────
 
-type HeldKey = { userId: string; keyId: string; key: string; publicKey: string; sealedPrivate: string; signPublic: string; sealedSign: string };
+type HeldKey = { userId: string; keyId: string; key: string; publicKey: string; sealedPrivate: string; signPublic: string; sealedSign: string; rootId?: string; root?: string };
 
 const session = new Secret<Record<string, string>>('session');
 const heldKey = new Secret<HeldKey>('key');
@@ -66,6 +76,10 @@ const identity = new IdentityFile(() => cloudFile('account.json'));
 let signedIn: SupabaseClient | null = null;
 let account: Account | null = null;
 let key: KeyState = 'checking';
+/** The account's root key, which seals every Monospace app's key (suiteKey.ts). Null: this computer was unlocked without it. */
+let heldRoot: HeldRoot | null = null;
+/** Whether the cloud keeps a root key for accounts (an older one doesn't: Ballad's key is then sealed with a recovery key of its own). Null: not asked yet. */
+let suiteThere: boolean | null = null;
 let note: CloudStatus['note'] = null;
 /** When the account is to be deleted, as it last said, and whose account that is. */
 let deletion: { userId: string; at: number | null } | null = null;
@@ -85,6 +99,7 @@ export function cloudStatus(): CloudStatus {
     name: me?.name ?? '',
     linked: me?.linked ?? null,
     key: me ? key : 'checking',
+    rootKey: !!me && (!!heldRoot || suiteThere === false),
     deletion: deletion && (!me || deletion.userId === me.userId) ? deletion.at : null,
     note,
   };
@@ -116,6 +131,7 @@ async function forget(why: CloudStatus['note']): Promise<void> {
   const was = signedIn;
   signedIn = null;
   account = null;
+  heldRoot = null;
   key = 'checking';
   note = why;
   making = null;
@@ -150,11 +166,59 @@ async function isPair(mine: Account): Promise<boolean> {
   return !!back && toBase64(back) === toBase64(test);
 }
 
-async function hold(mine: Account, stored: StoredAccount): Promise<void> {
+/** This computer has the account's key from now on (and its root key, where it was opened with the recovery key). */
+async function hold(mine: Account, stored: StoredAccount, root: HeldRoot | null = heldRoot): Promise<void> {
   account = mine;
   key = 'ready';
-  await heldKey.write({ userId: mine.userId, keyId: mine.keyId, key: toBase64(mine.accountKey), publicKey: toBase64(stored.publicKey), sealedPrivate: toBase64(stored.sealedPrivate), signPublic: toBase64(stored.signing!.signPublic), sealedSign: toBase64(stored.signing!.sealedSign) });
+  heldRoot = root;
+  await heldKey.write({ userId: mine.userId, keyId: mine.keyId, key: toBase64(mine.accountKey), publicKey: toBase64(stored.publicKey), sealedPrivate: toBase64(stored.sealedPrivate), signPublic: toBase64(stored.signing!.signPublic), sealedSign: toBase64(stored.signing!.sealedSign), ...(root ? { rootId: root.rootId, root: toBase64(root.root) } : {}) });
 }
+/** The root key this computer held isn't the account's any more: it's forgotten here. */
+async function dropRoot(): Promise<void> {
+  heldRoot = null;
+  const held = await heldKey.read();
+  if (!held?.root) return;
+  const rest = { ...held };
+  delete rest.root;
+  delete rest.rootId;
+  await heldKey.write(rest);
+}
+
+/** The suite's functions for the account's one recovery key (its supabase/migrations/0046_account_key.sql), asked as this account. */
+function suiteServer(mine: SupabaseClient): SuiteServer {
+  const ask = async (name: string, args: Record<string, unknown>): Promise<unknown> => {
+    const { data, error } = await mine.rpc(name as never, args as never);
+    if (error) throw failure(error);
+    return data;
+  };
+  const listed = (keys: { app: string; keyId: string; wrapped: Bytes }[]) => keys.map((one) => ({ app: one.app, key_id: one.keyId, wrapped: hexOf(one.wrapped) }));
+  return {
+    state: async () => {
+      const state = readSuiteState(await ask('account_key_state', {}));
+      if (!state) throw failure({ message: 'The account’s key isn’t as it should be.' });
+      return state;
+    },
+    begin: async (rootId, wrappedRoot, proofHash, apps) => ((await ask('begin_account_key', { p_root_id: rootId, p_wrapped_root: toBytea(wrappedRoot), p_proof_hash: toBytea(proofHash), p_apps: listed(apps) })) === 'ok' ? 'ok' : 'exists'),
+    keepApp: async (rootId, proof, app, keyId, wrapped) => (await ask('keep_app_key', { p_root_id: rootId, p_proof: toBytea(proof), p_app: app, p_key_id: keyId, p_wrapped: toBytea(wrapped) })) === true,
+    setRecovery: async (rootId, proof, wrappedRoot, copies) => (await ask('set_recovery_key', { p_root_id: rootId, p_proof: toBytea(proof), p_wrapped_root: toBytea(wrappedRoot), p_copies: listed(copies) })) === true,
+  };
+}
+/** How the account's key stands for the suite. Null: this cloud keeps no root key (an older one), and Ballad's key is its own. */
+async function suiteState(mine: SupabaseClient): Promise<SuiteState | null> {
+  const { data, error } = await mine.rpc('account_key_state' as never);
+  if (error) {
+    // (PGRST202: the cloud has no such function.)
+    if ((error as { code?: string }).code !== 'PGRST202') throw failure(error);
+    suiteThere = false;
+    return null;
+  }
+  const state = readSuiteState(data);
+  if (!state) throw failure({ message: 'The account’s key isn’t as it should be.' });
+  suiteThere = true;
+  return state;
+}
+/** Why something here failed, as the page is told it. */
+const whyOf = (error: unknown): { ok: false; why: CloudWhy; message: string } => no(error instanceof Error && 'why' in error ? (error.why as CloudWhy) : 'other', (error as Error).message);
 
 async function storedAccount(mine: SupabaseClient, userId: string): Promise<StoredAccount | 'none'> {
   const { data, error } = await db(mine).from('accounts').select('key_id, wrapped_key, public_key, sealed_private, sign_public, sealed_sign').eq('user_id', userId).maybeSingle();
@@ -178,6 +242,8 @@ export async function startAccount(): Promise<void> {
   if (me && held && held.userId === me.userId) {
     const [k, publicKey, sealedPrivate, signPublic, sealedSign] = [keyFrom(held.key), fromBase64(held.publicKey), fromBase64(held.sealedPrivate), fromBase64(held.signPublic), fromBase64(held.sealedSign)];
     account = k && publicKey && sealedPrivate && signPublic && sealedSign ? await heldAccount(me.userId, k, { keyId: held.keyId, publicKey, sealedPrivate, signing: { signPublic, sealedSign } }) : null;
+    const root = account && held.rootId && held.root ? keyFrom(held.root) : null;
+    heldRoot = root && held.rootId ? { rootId: held.rootId, root } : null;
     if (account) key = 'ready';
   }
   changed();
@@ -190,12 +256,17 @@ export async function checkKey(): Promise<void> {
   const me = who();
   if (!mine || !me) return;
   const stored = await storedAccount(mine, me.userId);
+  const suite = await suiteState(mine);
   if (who()?.userId !== me.userId) return;
   if (stored !== 'none' && account?.keyId === stored.keyId) key = 'ready';
   else if (account) {
     // The account's key was deleted on another computer of yours: nothing's sent again without being asked.
     return signOut('deleted');
-  } else key = stored === 'none' ? 'new' : 'locked';
+  }
+  // Ballad has no key here, but another of the account's apps has: its recovery key is the account's, and is asked for.
+  else key = stored !== 'none' || suite?.apps.length ? 'locked' : 'new';
+  // (Another root key is the account's now: the one this computer held opens nothing more.)
+  if (heldRoot && suite && suite.root?.rootId !== heldRoot.rootId) await dropRoot();
   changed();
 }
 
@@ -206,8 +277,10 @@ export async function beginKey(): Promise<CloudAnswer<string>> {
   const me = who();
   if (!signedInClient() || !me) return no('signed-out');
   if (key !== 'new' && key !== 'ready') return no(key === 'locked' ? 'has-key' : 'not-ready');
+  // (A new one is sealed around the root key, which this computer has once the recovery key's been typed here: unlock().)
+  if (key === 'ready' && suiteThere !== false && !heldRoot) return no('not-ready');
   // In place of the one they have: asked by the system, not only by the page (ask.ts).
-  if (key === 'ready' && !(await sure('Make a new recovery key?', 'The recovery key you have now stops working once you’ve kept the new one. Your computers that are already unlocked go on as they are.', 'Make A New Key'))) return no('declined');
+  if (key === 'ready' && !(await sure('Make a new recovery key?', 'The recovery key you have now stops working, in every Monospace app, once you’ve kept the new one. Your computers that are already unlocked go on as they are.', 'Make A New Key'))) return no('declined');
   const first = key === 'new' ? await makeAccount(me.userId) : null;
   making = { first, secret: first?.recoveryKey ?? newSecret() };
   return yes(showSecret(making.secret));
@@ -224,6 +297,22 @@ export async function finishKey(lastFour: unknown): Promise<CloudAnswer> {
   const { first, secret } = making;
   if (first) {
     const { stored } = first;
+    // The account's root key first, sealed with this recovery key: if another computer of yours began one just now, its recovery key is the one.
+    let root: HeldRoot | null = null;
+    const suite = suiteThere === false ? null : suiteServer(mine);
+    if (suite) {
+      try {
+        root = (await beginRootKey(suite, me.userId, secret)) || null;
+      } catch (error) {
+        return whyOf(error);
+      }
+      if (!root) {
+        making = null;
+        key = 'locked';
+        changed();
+        return no('has-key');
+      }
+    }
     const { data, error } = await db(mine).rpc('create_account' as never, { p_key_id: stored.keyId, p_wrapped: toBytea(stored.wrapped), p_public: toBytea(stored.publicKey), p_sealed_private: toBytea(stored.sealedPrivate), p_sign_public: toBytea(stored.signing!.signPublic), p_sealed_sign: toBytea(stored.signing!.sealedSign) } as never);
     if (error) return no(failure(error).why, error.message);
     making = null;
@@ -233,20 +322,38 @@ export async function finishKey(lastFour: unknown): Promise<CloudAnswer> {
       changed();
       return no('has-key');
     }
-    await hold(first.account, stored);
+    // (Not kept just now, it's put under the root key the next time the recovery key is typed anywhere: it's sealed with the same one.)
+    if (suite && root) await keepAppKey(suite, me.userId, root, 'ballad', stored.keyId, first.account.accountKey).catch(() => false);
+    await hold(first.account, stored, root);
   } else {
     if (!account) return no('not-ready');
-    const wrapped = await wrapAccountKey(account.accountKey, secret, me.userId, account.keyId);
-    const { data, error } = await db(mine).rpc('rewrap_account' as never, { p_key_id: account.keyId, p_wrapped: toBytea(wrapped) } as never);
-    if (error) return no(failure(error).why, error.message);
-    making = null;
-    if ((data as unknown) !== true) return no('gone');
+    if (heldRoot) {
+      // The account's: the root key is sealed with it, and each app's own copy of its key.
+      let set: boolean;
+      try {
+        set = await setRecoveryKey(suiteServer(mine), me.userId, heldRoot, secret);
+      } catch (error) {
+        return whyOf(error);
+      }
+      making = null;
+      if (!set) return no('gone');
+    } else {
+      const wrapped = await wrapAccountKey(account.accountKey, secret, me.userId, account.keyId);
+      const { data, error } = await db(mine).rpc('rewrap_account' as never, { p_key_id: account.keyId, p_wrapped: toBytea(wrapped) } as never);
+      if (error) return no(failure(error).why, error.message);
+      making = null;
+      if ((data as unknown) !== true) return no('gone');
+    }
   }
   changed();
   return yes(null);
 }
 
-/** Opens the account's key with the recovery key typed. */
+/**
+ * Opens the account's key with the recovery key typed: the account's root key, and with it Ballad's key. An account
+ * that has a recovery key from another Monospace app and no key of Ballad's yet gets Ballad's now, under the same
+ * root key. (Also asked of a computer that's unlocked already and hasn't the root key, before a new recovery key is made.)
+ */
 export async function unlock(typed: unknown): Promise<CloudAnswer> {
   const mine = signedInClient();
   const me = who();
@@ -254,21 +361,53 @@ export async function unlock(typed: unknown): Promise<CloudAnswer> {
   const secret = typedSecret(typed);
   if (!secret) return no('wrong-key');
   try {
-    const stored = await storedAccount(mine, me.userId);
+    let stored = await storedAccount(mine, me.userId);
+    const suite = (await suiteState(mine)) ? suiteServer(mine) : null;
+    const opened = suite ? await rootWithRecoveryKey(suite, me.userId, secret) : 'nothing';
+    const root = typeof opened === 'object' ? opened.held : null;
+    if (suite && root && stored === 'none') {
+      // Ballad has no key on this account yet: one is made now, under the account's root key, with nothing new to write down.
+      const first = await makeAccount(me.userId);
+      // (Its own copy is sealed with the account's recovery key, not the new one makeAccount() made for it.)
+      first.stored.wrapped = await wrapAccountKey(first.account.accountKey, secret, me.userId, first.stored.keyId);
+      const { data, error } = await db(mine).rpc('create_account' as never, { p_key_id: first.stored.keyId, p_wrapped: toBytea(first.stored.wrapped), p_public: toBytea(first.stored.publicKey), p_sealed_private: toBytea(first.stored.sealedPrivate), p_sign_public: toBytea(first.stored.signing!.signPublic), p_sealed_sign: toBytea(first.stored.signing!.sealedSign) } as never);
+      if (error) throw failure(error);
+      if ((data as unknown) === 'ok') {
+        await keepAppKey(suite, me.userId, root, 'ballad', first.stored.keyId, first.account.accountKey);
+        await hold(first.account, first.stored, root);
+        changed();
+        return yes(null);
+      }
+      // (Another computer of yours made it just then: that one is opened.)
+      stored = await storedAccount(mine, me.userId);
+    }
     if (stored === 'none') {
+      if (opened === 'wrong') return no('wrong-key');
       key = 'new';
       changed();
       return no('gone');
     }
-    const opened = await unwrapAccountKey(stored, secret, me.userId);
-    const found = opened && (await heldAccount(me.userId, opened, stored));
-    if (!found) return no('wrong-key');
+    // Ballad's key: from under the root key; or from its own copy, sealed with a recovery key (an older cloud's, or
+    // one Ballad made for itself before the account had one); or, on a computer that's unlocked, the one it holds.
+    const under = typeof opened === 'object' && opened.keys.ballad?.keyId === stored.keyId ? opened.keys.ballad.key : null;
+    const own = under ?? (await unwrapAccountKey(stored, secret, me.userId));
+    const mineKey = own ?? (root && account?.keyId === stored.keyId ? account.accountKey : null);
+    const found = mineKey && (await heldAccount(me.userId, mineKey, stored));
+    if (!mineKey || !found) return no('wrong-key');
     if (!(await isPair(found)) || !(await isSigner(found))) return no('other', 'The account’s keys don’t belong together.');
-    await hold(found, stored);
+    if (suite && root && !under) {
+      // Ballad's key had a recovery key of its own: it goes under the root key, and its own copy is sealed with the account's.
+      await keepAppKey(suite, me.userId, root, 'ballad', stored.keyId, mineKey);
+      if (!own) {
+        const { error } = await db(mine).rpc('rewrap_account' as never, { p_key_id: stored.keyId, p_wrapped: toBytea(await wrapAccountKey(mineKey, secret, me.userId, stored.keyId)) } as never);
+        if (error) throw failure(error);
+      }
+    }
+    await hold(found, stored, root ?? heldRoot);
     changed();
     return yes(null);
   } catch (error) {
-    return no(error instanceof Error && 'why' in error ? (error.why as CloudWhy) : 'other', (error as Error).message);
+    return whyOf(error);
   }
 }
 

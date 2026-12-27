@@ -102,15 +102,20 @@ export function MonospaceAccount({ accountId }: { accountId: string }) {
           {status.key === 'ready' && <OwnRoom />}
           {status.key === 'new' && (
             <div className="flex flex-col gap-1.5">
-              <p className="text-[13px] text-muted-foreground">Make your recovery key: you’ll need it to use your Monospace account in Ballad on another computer.</p>
+              <p className="text-[13px] text-muted-foreground">Make your recovery key: you’ll need it to use your Monospace account on another computer, in Ballad and every other Monospace app.</p>
               <Button type="button" variant="outline" className="self-start" onClick={() => setKeyOpen(true)}>
                 <KeyRoundIcon /> Make Your Recovery Key…
               </Button>
             </div>
           )}
-          {status.key === 'locked' && (
+          {/* Locked: the recovery key unlocks this computer. Ready without the account's root key (unlocked before there was one): typed once, a new one can be made here. */}
+          {(status.key === 'locked' || (status.key === 'ready' && !status.rootKey)) && (
             <div className="flex flex-col gap-1.5">
-              <p className="text-[13px] text-muted-foreground">Another computer made your account’s key. Type its recovery key to use it here.</p>
+              <p className="text-[13px] text-muted-foreground">
+                {status.key === 'locked'
+                  ? 'Type your Monospace recovery key to use your account here: the one you kept when you first set up Ballad, Nocturne or Libretto.'
+                  : 'Your recovery key is your Monospace account’s, the same in every Monospace app. To make a new one, type the one you have here first.'}
+              </p>
               <div className="flex gap-2">
                 <Input
                   aria-label="Recovery key"
@@ -119,7 +124,7 @@ export function MonospaceAccount({ accountId }: { accountId: string }) {
                   onKeyDown={(e) => {
                     if (e.key !== 'Enter') return;
                     e.preventDefault();
-                    void run(() => window.api.cloud.unlock(recovery), 'Unlocked');
+                    void run(() => window.api.cloud.unlock(recovery), status.key === 'locked' ? 'Unlocked' : 'That’s your recovery key');
                   }}
                   placeholder="XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX"
                   maxLength={60}
@@ -127,14 +132,14 @@ export function MonospaceAccount({ accountId }: { accountId: string }) {
                   autoComplete="off"
                   spellCheck={false}
                 />
-                <Button type="button" disabled={busy || !recovery.trim()} onClick={() => void run(() => window.api.cloud.unlock(recovery), 'Unlocked')}>
-                  Unlock
+                <Button type="button" disabled={busy || !recovery.trim()} onClick={() => void run(() => window.api.cloud.unlock(recovery), status.key === 'locked' ? 'Unlocked' : 'That’s your recovery key')}>
+                  {status.key === 'locked' ? 'Unlock' : 'Confirm'}
                 </Button>
               </div>
             </div>
           )}
           <div className="flex flex-wrap gap-2 pt-1">
-            {status.key === 'ready' && (
+            {status.key === 'ready' && status.rootKey && (
               <Button type="button" size="sm" variant="outline" onClick={() => setKeyOpen(true)}>
                 <KeyRoundIcon /> Make A New Recovery Key…
               </Button>
@@ -356,7 +361,7 @@ function RecoveryKey({ open, first, onClose }: { open: boolean; first: boolean; 
         <DialogHeader>
           <DialogTitle>{first ? 'Your Recovery Key' : 'A New Recovery Key'}</DialogTitle>
           <DialogDescription>
-            Write it down, or keep it in your password manager. You’ll need it to use your Monospace account in Ballad on another computer, and it’s shown only now.
+            Write it down, or keep it in your password manager. It’s your Monospace account’s, the same in every Monospace app: you’ll need it to use your account on another computer, and it’s shown only now.
             {!first && ' The one you have now stops working once you’ve kept this one.'}
           </DialogDescription>
         </DialogHeader>
