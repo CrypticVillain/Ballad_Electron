@@ -254,7 +254,7 @@ test('a file for one player alone is sealed for them: another player can\'t read
   }
 });
 
-test('room: an upload past the table\'s limit, or the GM\'s tables\' together, isn\'t made; the table plays on without it, and the GM sees why', async () => {
+test('room: an upload past the table\'s limit, or the GM\'s storage, isn\'t made; the table plays on without it, and the GM sees why', async () => {
   const t = await table({ limits: { table: 0 } });
   try {
     // (The limits came after the first files: a new one doesn't fit.)
@@ -275,8 +275,14 @@ test('room: an upload past the table\'s limit, or the GM\'s tables\' together, i
     assert.deepEqual(room.refused, ['Handout: The Big Picture']);
     assert.equal(room.biggest.length, 3);
     assert.match(room.biggest[0]!.name, /^(Map|Handout|Track|Portrait)/);
-    // The server holds it too, whatever a computer says: past the GM's tables' limit, a file isn't taken.
-    Object.assign(t.cloud.limits, { table: 1e9, gm: t.cloud.ownerBytes(GM_USER) + 100 });
+    // Room again (the GM emptied their trash): what didn't fit goes, without taking the table offline.
+    t.cloud.limits.table = 1e9;
+    t.host.roomAgain();
+    await t.settle();
+    assert.deepEqual((await t.host.room())!.refused, []);
+    assert.equal((await t.guest.file(big, 2000)).where, 'table', 'and the players have it');
+    // The server holds it too, whatever a computer says: past the GM's storage, a file isn't taken.
+    t.cloud.limits.account = t.cloud.storageUsed(GM_USER) + 100;
     assert.equal(await t.cloud.as(GM_USER).putFile(t.host.space, { audience: 'table', name: 'f'.repeat(32) }, new Uint8Array(200) as Bytes), 'full');
     await assert.rejects(t.cloud.as(SAM_USER).putFile(t.host.space, { audience: 'table', name: 'e'.repeat(32) }, new Uint8Array(20) as Bytes), /GM/, 'a player uploads nothing');
   } finally {
@@ -284,7 +290,7 @@ test('room: an upload past the table\'s limit, or the GM\'s tables\' together, i
   }
 });
 
-test('what no view refers to any more goes after a while; everything when the table goes offline, or the nightly function does it', async () => {
+test('what no view refers to any more goes after a while; everything when the table goes offline', async () => {
   let clock = Date.now();
   const t = await table({ now: () => clock });
   try {
@@ -303,22 +309,17 @@ test('what no view refers to any more goes after a while; everything when the ta
     // Offline for good: every file goes, with the table.
     await t.host.stop();
     assert.equal(t.cloud.files.size, 0);
-    assert.equal(t.cloud.deletedSpaces.size, 0);
   } finally {
     t.close();
   }
 });
 
-test('a table deleted with its files still there (the GM\'s computer couldn\'t): written down, counted, and emptied by the nightly function', async () => {
+test('a table deleted with its files still there (the GM\'s computer couldn\'t): they go with it, and their room is free', async () => {
   const t = await table();
   try {
-    const space = t.host.space;
-    await t.cloud.as(GM_USER).deleteSpace(space);
-    assert.equal(t.cloud.deletedSpaces.get(space), GM_USER);
-    assert.ok(t.cloud.ownerBytes(GM_USER) > 0, 'they count toward the GM until they’re gone');
-    assert.equal(t.cloud.nightly(), 1);
+    await t.cloud.as(GM_USER).deleteSpace(t.host.space);
     assert.equal(t.cloud.files.size, 0);
-    assert.equal(t.cloud.ownerBytes(GM_USER), 0);
+    assert.equal(t.cloud.storageUsed(GM_USER), 0);
   } finally {
     t.close();
   }

@@ -2519,10 +2519,15 @@ export class TableHost {
     this.close();
   }
 
+  /** There may be room again in the GM's storage: files that didn't fit are tried once more. */
+  roomAgain(): void {
+    this.files?.roomAgain();
+  }
+
   /** Takes the campaign offline: its table goes, with everything published, for everyone. */
   async stop(): Promise<void> {
     this.close();
-    // Its files first (the database can't delete them; if this can't either, the suite's nightly function does).
+    // Its files first (at once, so their room is free; what this can't, the suite's hourly cleanup deletes).
     await this.files?.deleteAll().catch(() => {});
     await this.deps.server.deleteSpace(this.space);
     this.deps.keep(null);

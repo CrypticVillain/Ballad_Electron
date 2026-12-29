@@ -481,7 +481,7 @@ test('a Co-GM\'s files: put at the table from their computer when it runs it, in
     await samDoes(t, [scene(co.box.vault, cellar)]);
     await co.host.settle();
     assert.equal(tableFiles().length, 1, 'uploaded once, sealed');
-    assert.ok(t.cloud.ownerBytes(GM_USER) > 2000, 'it counts toward the GM\'s room');
+    assert.ok(t.cloud.storageUsed(GM_USER) > 2000, 'it counts toward the GM\'s storage');
     await kit.g.pull();
     await kit.g.files!.settle();
     assert.deepEqual(kitFiles.get(`maps/${cellar}`), own.get(cellar), 'Kit\'s computer fetches it, and it\'s the map');

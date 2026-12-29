@@ -16,13 +16,17 @@
  * Patterned on Libretto's main/cloud/fakeServer.ts (December 2026). The real
  * one is tested by the suite's supabase/tests/ballad_security.test.sql.
  */
+import { randomUUID } from 'node:crypto';
 import { tokenHash, type Bytes } from '../../../shared/cloud/seal';
-import { GM_FILES_MOST, OWN_FILES_MOST, OWN_RECORDS_MOST, PLAYER_FILES_MOST, TABLE_FILES_MOST, TABLE_RECORDS_MOST } from '../../../shared/table/media';
+import { OWN_RECORDS_MOST, PLAYER_FILES_MOST, TABLE_FILES_MOST, TABLE_RECORDS_MOST } from '../../../shared/table/media';
+import type { AppStorage } from '../../../shared/cloud/storage';
 import { RateLimited, ROLL } from './live';
 import { CloudError, GM_TOPIC, REFEREE_AUDIENCE, type ChannelEvent, type Hears, type FileAt, type MemberRow, type OwnRow, type RecordRow, type RefereeRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
 
 type Member = { role: TableRole; admitted: boolean; hello: Bytes | null; cogm?: boolean };
 type Space = { owner: string; epoch: number; cogmRemoves?: boolean; members: Map<string, Member>; keys: Map<string, Bytes> };
+/** A file in somebody's cloud trash (0051): `name`, its own in their account. */
+type InTrash = { id: string; app: string; name: string; size: number; title: string | null; sealed: Bytes; note: Bytes | null; at: number; asked: boolean; taken: string | null };
 type Invite = { space: string; hash: string; card: Bytes; uses: number; most: number | null; expires: number | null };
 type Row = RecordRow & { tx: number };
 /**
@@ -72,15 +76,18 @@ export class FakeTableCloud {
   /** Each person's own records (phase 5), by person, then id; and their own files, by person, then name. */
   readonly own = new Map<string, Map<string, OwnRow & { tx: number }>>();
   readonly ownFiles = new Map<string, Map<string, Bytes>>();
-  /** Tables deleted with files still there (0038's ballad.deleted_spaces): space → its GM. The nightly function empties them (`nightly`). */
-  readonly deletedSpaces = new Map<string, string>();
-  /**
-   * The room (0038's, as 0045 lowered it): the most a file may be (the bucket's limit), a table's files, all of one GM's
-   * tables' together, a person's own, a player's at a table; and the sealed records a table and a person may keep.
-   */
+  /** Each person's cloud trash (every app's), and how long they keep it: for every app, and those with a time of their own. */
+  readonly trashed = new Map<string, InTrash[]>();
+  readonly keep = new Map<string, { days: number; apps: Map<string, number> }>();
+  /** How long a person's own file has been there, in seconds, by "<person>/<name>", when a test says so. */
+  readonly ages = new Map<string, number>();
   /** Whether the database has 0047 (a Co-GM whose computer runs the table deletes its files): false, as before it. */
   coGmDeletes = true;
-  limits = { file: 50 * 1024 * 1024, table: TABLE_FILES_MOST, gm: GM_FILES_MOST, own: OWN_FILES_MOST, player: PLAYER_FILES_MOST, records: TABLE_RECORDS_MOST, ownRecords: OWN_RECORDS_MOST };
+  /**
+   * The room: the most a file may be, a table's files (0052), all of a person's cloud storage (0051: their tables', their
+   * own and their trash together), a player's at a table; and the sealed records a table and a person may keep (0045).
+   */
+  limits = { file: 50 * 1024 * 1024, table: TABLE_FILES_MOST, account: 5 * 1024 ** 3, player: PLAYER_FILES_MOST, records: TABLE_RECORDS_MOST, ownRecords: OWN_RECORDS_MOST };
   /** Who's on each table's channel. */
   readonly listening = new Map<string, Set<Listener>>();
   /** Every call, as `<user> <call>`. */
@@ -185,19 +192,10 @@ export class FakeTableCloud {
     for (const [k, b] of this.files) if (k.startsWith(prefix)) n += b.length;
     return n;
   }
-  /** All of one GM's tables' files, the deleted ones' that are still there included (0038 owner_file_bytes). */
-  ownerBytes(owner: string): number {
-    const spaces = [...this.spaces].filter(([, s]) => s.owner === owner).map(([id]) => id);
-    return [...spaces, ...[...this.deletedSpaces].filter(([, o]) => o === owner).map(([id]) => id)].reduce((n, id) => n + this.fileBytes(id), 0);
-  }
-  /** The suite's nightly function (delete-due-accounts, emptyBalladSpaces): the files of deleted tables removed, and the list forgotten. How many tables. */
-  nightly(): number {
-    const done = [...this.deletedSpaces.keys()];
-    for (const space of done) {
-      for (const k of [...this.files.keys()]) if (k.startsWith(`${space}/`)) this.files.delete(k);
-      this.deletedSpaces.delete(space);
-    }
-    return done.length;
+  /** A person's cloud storage used (0051 files.room): their tables' files, their own, and their trash. */
+  storageUsed(user: string): number {
+    const sum = (list: Iterable<number>) => [...list].reduce((n, x) => n + x, 0);
+    return sum([...this.spaces].filter(([, s]) => s.owner === user).map(([id]) => this.fileBytes(id))) + sum([...(this.ownFiles.get(user)?.values() ?? [])].map((b) => b.length)) + sum((this.trashed.get(user) ?? []).map((t) => t.size));
   }
 
   /** A table's channel as one person's connection (`conn`: what's said on it never comes back to it), for wire.ts. */
@@ -245,6 +243,8 @@ export class FakeTableCloud {
       const hash = await tokenHash(token);
       return [...this.invites].find(([, i]) => i.hash === hash && (i.expires === null || i.expires > Date.now()) && (i.most === null || i.uses < i.most)) ?? null;
     };
+    const trash = () => this.trashed.get(user) ?? [];
+    const keeping = () => this.keep.get(user) ?? { days: 7, apps: new Map<string, number>() };
     const server: TableServer = {
       me: user,
       spaces: async () => [...this.spaces].flatMap(([id, s]) => (s.members.has(user) ? [{ id, owner: s.owner, epoch: s.epoch, role: s.members.get(user)!.role, admitted: s.members.get(user)!.admitted, cogm: s.members.get(user)!.cogm === true }] : [])),
@@ -256,8 +256,8 @@ export class FakeTableCloud {
       deleteSpace: async (id) => {
         if (this.spaces.get(id)?.owner !== user) return false;
         this.tell(id, 'people');
-        // (Files can't be deleted with the table's rows: it's written down, and they count toward its GM until the nightly function removes them.)
-        if (this.fileBytes(id) > 0 || [...this.files.keys()].some((k) => k.startsWith(`${id}/`))) this.deletedSpaces.set(id, user);
+        // (0052: its files go with it.)
+        for (const k of [...this.files.keys()]) if (k.startsWith(`${id}/`)) this.files.delete(k);
         this.spaces.delete(id);
         this.records.delete(id);
         this.referees.delete(id);
@@ -443,11 +443,11 @@ export class FakeTableCloud {
       },
       putOwnFile: async (name, sealed) => {
         if (!/^[0-9a-f]{32}$/.test(name)) throw new CloudError('other', 'Not a file’s place');
-        if (sealed.length > this.limits.file) throw new CloudError('other', 'The object exceeded the maximum allowed size');
+        if (sealed.length > this.limits.file) return 'full';
         const files = this.ownFiles.get(user) ?? new Map<string, Bytes>();
         this.ownFiles.set(user, files);
         if (files.has(name)) return 'exists';
-        if ([...files.values()].reduce((n, b) => n + b.length, 0) + sealed.length > this.limits.own) return 'full';
+        if (this.storageUsed(user) + sealed.length > this.limits.account) return 'full';
         files.set(name, copy(sealed));
         return 'ok';
       },
@@ -458,7 +458,72 @@ export class FakeTableCloud {
       deleteOwnFiles: async (names) => {
         for (const name of names) this.ownFiles.get(user)?.delete(name);
       },
-      ownFiles: async () => [...(this.ownFiles.get(user) ?? [])].map(([name, b]) => ({ name, size: b.length })),
+      ownFiles: async () => [...(this.ownFiles.get(user) ?? [])].map(([name, b]) => ({ name, size: b.length, age: this.ages.get(`${user}/${name}`) ?? 0 })),
+      trashOwnFiles: async (list) => {
+        for (const { name, note } of list) {
+          const sealed = this.ownFiles.get(user)?.get(name);
+          if (note.length > 4096) throw new CloudError('other', 'That note is too long');
+          if (!sealed) continue;
+          this.ownFiles.get(user)!.delete(name);
+          if ((keeping().apps.get('ballad') ?? keeping().days) > 0) this.trashed.set(user, [...trash(), { id: randomUUID(), app: 'ballad', name: `${user}/own/${name}`, size: sealed.length, title: null, sealed, note: copy(note), at: Date.now(), asked: false, taken: null }]);
+        }
+      },
+      ownFileRestored: async (id) => {
+        const t = trash().find((x) => x.id === id);
+        if (!t) return 'gone';
+        this.trashed.set(user, trash().filter((x) => x !== t));
+        const files = this.ownFiles.get(user) ?? new Map<string, Bytes>();
+        this.ownFiles.set(user, files);
+        files.set(t.name.split('/')[2]!, t.sealed);
+        return 'kept';
+      },
+      trashedFile: async (id) => {
+        const t = trash().find((x) => x.id === id && x.app === 'ballad');
+        return t ? copy(t.sealed) : null;
+      },
+      storage: async () => {
+        const part = (app: string, bytes: number, files: number): AppStorage => {
+          const mine = trash().filter((t) => t.app === app);
+          return { app, moved: app === 'ballad', bytes, files, trashBytes: mine.reduce((n, t) => n + t.size, 0), trashFiles: mine.length, movingBytes: 0, addedBytes: bytes, addedFiles: files, keepDays: keeping().apps.get(app) ?? null, oldBytes: 0 };
+        };
+        const own = [...(this.ownFiles.get(user)?.values() ?? [])];
+        const tables = [...this.files].filter(([k]) => this.spaces.get(k.split('/')[0]!)?.owner === user).map(([, b]) => b);
+        const ballad = [...own, ...tables];
+        const apps = [part('ballad', ballad.reduce((n, b) => n + b.length, 0), ballad.length), ...['harmony', 'libretto', 'nocturne', 'overture', 'transpose'].map((a) => part(a, 0, 0))];
+        return { plan: { name: 'Testing', bytes: this.limits.account }, used: this.storageUsed(user), files: ballad.length + trash().length, keepDays: keeping().days, apps };
+      },
+      trash: async () => [...trash()].reverse().map((t) => ({ id: t.id, app: t.app, size: t.size, title: t.title, note: t.note && copy(t.note), deleted: t.at, goes: t.at + (keeping().apps.get(t.app) ?? keeping().days) * 86_400_000, restoring: t.asked })),
+      keepPreview: async (days, app) => {
+        const going = trash().filter((t) => !t.asked && (app ? t.app === app : !keeping().apps.has(t.app)) && t.at + (days ?? keeping().days) * 86_400_000 <= Date.now());
+        return { files: going.length, bytes: going.reduce((n, t) => n + t.size, 0) };
+      },
+      setKeep: async (days, app) => {
+        const now = keeping();
+        if (!app) now.days = days!;
+        else if (days === null) now.apps.delete(app);
+        else now.apps.set(app, days);
+        this.keep.set(user, now);
+        this.trashed.set(user, trash().filter((t) => t.asked || t.at + (now.apps.get(t.app) ?? now.days) * 86_400_000 > Date.now()));
+      },
+      emptyTrash: async (app, ids) => {
+        const going = trash().filter((t) => !t.asked && (!app || t.app === app) && (!ids || ids.includes(t.id)));
+        this.trashed.set(user, trash().filter((t) => !going.includes(t)));
+        return { files: going.length, bytes: going.reduce((n, t) => n + t.size, 0) };
+      },
+      askRestore: async (ids) => {
+        for (const t of trash()) if (ids.includes(t.id)) t.asked = true;
+      },
+      cancelRestore: async (ids) => {
+        for (const t of trash()) if (ids.includes(t.id)) [t.asked, t.taken] = [false, null];
+      },
+      takeRestores: async (device) => {
+        const mine = trash().filter((t) => t.app === 'ballad' && t.asked && (t.taken === null || t.taken === device));
+        for (const t of mine) t.taken = device;
+        return mine.map((t) => ({ id: t.id, name: t.name, size: t.size, note: t.note && copy(t.note) }));
+      },
+      leaveRestores: async (ids, device) => {
+        for (const t of trash()) if (ids.includes(t.id) && t.taken === device) t.taken = null;
+      },
       putFile: async (id, at, sealed) => {
         const s = this.spaces.get(id);
         const role = roleIn(id);
@@ -468,10 +533,10 @@ export class FakeTableCloud {
         fileAt(id, at);
         const audienceOk = at.audience === 'table' || (s.members.get(at.audience)?.role === 'player' && s.members.get(at.audience)!.admitted);
         if (!audienceOk) throw new CloudError('denied', 'Not an audience at this table');
-        if (sealed.length > this.limits.file) throw new CloudError('other', 'The object exceeded the maximum allowed size');
+        if (sealed.length > this.limits.file) return 'full';
         const key = `${id}/${at.audience}/${at.name}`;
         if (this.files.has(key)) return 'exists';
-        if (this.fileBytes(id) + sealed.length > this.limits.table || this.ownerBytes(s.owner) + sealed.length > this.limits.gm) return 'full';
+        if (this.fileBytes(id) + sealed.length > this.limits.table || this.storageUsed(s.owner) + sealed.length > this.limits.account) return 'full';
         if (!referee && this.folderBytes(`${id}/${user}/`) + sealed.length > this.limits.player) return 'full';
         this.files.set(key, copy(sealed));
         return 'ok';
@@ -502,7 +567,10 @@ export class FakeTableCloud {
       },
       room: async (id) => {
         const s = refereeOf(id);
-        return { used: this.fileBytes(id), most: this.limits.table, gmUsed: this.ownerBytes(s.owner), gmMost: this.limits.gm };
+        const used = this.fileBytes(id);
+        const all = this.storageUsed(s.owner);
+        // (0052: a Co-GM is told only what's left of the GM's storage.)
+        return s.owner === user ? { used, most: this.limits.table, gmUsed: all, gmMost: this.limits.account } : { used, most: this.limits.table, gmUsed: used, gmMost: used + Math.max(0, this.limits.account - all) };
       },
       pullRecords: async (id, cursor) => {
         const role = roleIn(id);

@@ -16,8 +16,8 @@ import type { TableChange } from '../../../shared/ipc';
 import { applyChanges, type VaultFile } from '../transport';
 import { FakeTableCloud } from './fakeServer';
 import { OWN_FULL_NOTE } from '../../../shared/table/online';
-import { canon, CONFLICT_LABEL, freshOwn, OWN_FULL_RETRY, OwnSync, owned, type JoinedTable, type OwnFiles, type OwnState } from './own';
-import type { TableServer } from './server';
+import { canon, CONFLICT_LABEL, freshOwn, OWN_FULL_RETRY, OwnSync, owned, type JoinedTable, type OwnDeps, type OwnFiles, type OwnState } from './own';
+import { CloudError, type TableServer } from './server';
 
 const SAM_USER = '22222222-2222-4222-8222-222222222222';
 const png = (n = 2000) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...randomBytes(n)]);
@@ -55,7 +55,7 @@ function laptopVault(local: string): VaultFile {
 /** One of Sam's computers: its vault (its own local account), its files, and its sync. */
 type Computer = { local: string; vault: VaultFile; files: Map<string, Uint8Array>; sync: OwnSync; tables: JoinedTable[]; joined: string[]; left: string[]; kept: OwnState | null };
 
-function computer(cloud: FakeTableCloud, account: Account, local: string, vault: VaultFile, files = new Map<string, Uint8Array>(), server: TableServer = cloud.as(account.userId)): Computer {
+function computer(cloud: FakeTableCloud, account: Account, local: string, vault: VaultFile, files = new Map<string, Uint8Array>(), server: TableServer = cloud.as(account.userId), more: Partial<OwnDeps> = {}): Computer {
   const c: Computer = { local, vault, files, tables: [], joined: [], left: [], kept: null, sync: null as never };
   const store: OwnFiles = {
     read: async (kind, name) => files.get(`${kind}/${name}`) ?? null,
@@ -80,7 +80,10 @@ function computer(cloud: FakeTableCloud, account: Account, local: string, vault:
         c.tables = c.tables.filter((t) => t.id !== space);
       },
       keep: (s) => (c.kept = copy(s)),
+      putBack: (changes) => void applyChanges(c.vault, copy(changes)),
+      device: local,
       now: () => Date.parse(at(100)),
+      ...more,
     },
     freshOwn(),
   );
@@ -355,4 +358,244 @@ test('the account’s own records full: said once, tried again only every few mi
   clock += 60_000;
   await sync.run();
   assert.deepEqual([sync.recordsFull, notes.length], [true, 2]);
+});
+
+// ── The cloud trash (docs/cloudflare-files.md) ──────────────────────────────
+
+/** Sam's two computers, synced, on a clock the test moves. */
+async function synced() {
+  const cloud = new FakeTableCloud();
+  const { account } = await makeAccount(SAM_USER);
+  const clock = { now: Date.parse(at(100)) };
+  const more: Partial<OwnDeps> = { now: () => clock.now };
+  const laptop = computer(cloud, account, 'sam-laptop', laptopVault('sam-laptop'), new Map([[`maps/${portrait}`, png()], [`maps/${mapPicture}`, png(5000)]]), undefined, more);
+  const desktop = computer(cloud, account, 'sam-desktop', { version: 6 }, undefined, undefined, more);
+  await laptop.sync.run();
+  await desktop.sync.run();
+  const files = () => cloud.ownFiles.get(SAM_USER)?.size ?? 0;
+  const trash = () => cloud.trashed.get(SAM_USER) ?? [];
+  /** An hour on, both look the account's files over. */
+  const hour = async () => {
+    clock.now += 3_600_001;
+    await laptop.sync.run();
+    await desktop.sync.run();
+  };
+  return { cloud, account, laptop, desktop, clock, files, trash, hour };
+}
+const purge = (c: Computer, collection: string, id: string) => delete (c.vault[collection] as Record<string, unknown>)[id];
+/** A record as it was, but for when it was changed. */
+const undated = (r: Record<string, unknown> | undefined) => r && { ...r, updatedAt: '' };
+
+test('a map deleted for good: its picture goes to the cloud trash with a sealed note, and Restore puts both back, on both computers', async () => {
+  const t = await synced();
+  const was = copy(rec(t.laptop.vault, 'maps', 'm1'));
+  const bytes = t.laptop.files.get(`maps/${mapPicture}`)!;
+  assert.equal(t.files(), 2);
+  purge(t.laptop, 'maps', 'm1');
+  t.laptop.files.delete(`maps/${mapPicture}`);
+  await t.laptop.sync.run();
+  assert.deepEqual([t.files(), t.trash().length], [1, 1], 'at once, not in an hour');
+  await t.desktop.sync.run();
+  assert.equal(rec(t.desktop.vault, 'maps', 'm1'), undefined);
+  t.desktop.files.clear();
+  await t.hour();
+  assert.deepEqual([t.files(), t.trash().length], [1, 1], 'nobody puts it back unasked');
+  // The server sees a file and a note, not what they were.
+  const [x] = t.trash();
+  assert.equal(x!.title, null);
+  assert.ok(x!.note!.length <= 4096);
+  for (const word of ['Kael', 'Sketch', 'maps', 'kael']) assert.ok(!Buffer.from(x!.note!).toString('latin1').includes(word), word);
+  // Ballad does, on any of Sam's computers.
+  const list = await t.cloud.as(SAM_USER).trash();
+  assert.deepEqual([...(await t.desktop.sync.names(list)).values()], [{ collection: 'maps', name: 'Kael’s Sketch' }]);
+  const saved = (await t.desktop.sync.copyOf(list[0]!))!;
+  assert.equal(saved.name, 'Kael’s Sketch.png');
+  assert.deepEqual(Buffer.from(saved.bytes), Buffer.from(bytes));
+  // Asked back (on the website, say): whichever computer hears puts it back; the other has it as anything of Sam's.
+  await t.cloud.as(SAM_USER).askRestore([x!.id]);
+  await t.desktop.sync.run();
+  assert.deepEqual(undated(rec(t.desktop.vault, 'maps', 'm1')), undated(was));
+  assert.deepEqual(Buffer.from(t.desktop.files.get(`maps/${mapPicture}`)!), Buffer.from(bytes));
+  assert.deepEqual([t.files(), t.trash().length], [2, 0]);
+  await t.laptop.sync.run();
+  assert.deepEqual(undated(rec(t.laptop.vault, 'maps', 'm1')), undated(was));
+  assert.deepEqual(Buffer.from(t.laptop.files.get(`maps/${mapPicture}`)!), Buffer.from(bytes));
+  await t.hour();
+  assert.deepEqual([t.files(), t.trash().length], [2, 0], 'and it stays');
+});
+
+test('a restore waits for somewhere to go: a map whose character is gone, until the character is back', async () => {
+  const t = await synced();
+  for (const [c, id] of [['pcs', 'kael'], ['maps', 'm1'], ['monsters', 'o1'], ['books', 'j1'], ['parts', 'p1'], ['scenes', 'e1']] as const) purge(t.laptop, c, id);
+  await t.laptop.sync.run();
+  assert.deepEqual([t.files(), t.trash().length], [0, 2], 'the portrait and the map');
+  const list = await t.cloud.as(SAM_USER).trash();
+  const names = await t.laptop.sync.names(list);
+  const idOf = (c: string) => [...names].find(([, x]) => x.collection === c)![0];
+  await t.cloud.as(SAM_USER).askRestore([idOf('maps')]);
+  await t.laptop.sync.run();
+  assert.equal(rec(t.laptop.vault, 'maps', 'm1'), undefined);
+  assert.equal(t.trash().length, 2, 'it waits, in the trash');
+  assert.deepEqual([[...t.laptop.sync.nowhere], t.trash().map((x) => x.taken)], [[idOf('maps')], [null, null]], 'handed back: it can be canceled, or another computer may have the character');
+  // The character too: both go back, the character first.
+  await t.cloud.as(SAM_USER).askRestore([idOf('pcs')]);
+  await t.laptop.sync.run();
+  assert.equal(rec(t.laptop.vault, 'pcs', 'kael')!.name, 'Kael');
+  assert.equal(rec(t.laptop.vault, 'pcs', 'kael')!.ownerAccountId, 'sam-laptop');
+  assert.ok(rec(t.laptop.vault, 'maps', 'm1'));
+  assert.deepEqual([t.files(), t.trash().length], [2, 0]);
+});
+
+test('a record too long for its note: put back whole by the computer that deleted it, and at least named by another', async () => {
+  const t = await synced();
+  const text = randomBytes(9000).toString('base64');
+  Object.assign(rec(t.laptop.vault, 'maps', 'm1')!, { notes: text, updatedAt: at(101) });
+  await t.laptop.sync.run();
+  await t.desktop.sync.run();
+  purge(t.laptop, 'maps', 'm1');
+  await t.laptop.sync.run();
+  const [x] = t.trash();
+  assert.ok(x!.note!.length <= 4096);
+  assert.equal((await t.desktop.sync.names(await t.cloud.as(SAM_USER).trash())).get(x!.id)!.name, 'Kael’s Sketch');
+  await t.cloud.as(SAM_USER).askRestore([x!.id]);
+  await t.laptop.sync.run();
+  assert.equal(rec(t.laptop.vault, 'maps', 'm1')!.notes, text);
+  assert.equal(t.trash().length, 0);
+});
+
+test('tidying: a portrait changed for another goes for good, not to the trash; a file two records show stays while one does; a stray only after a week', async () => {
+  const t = await synced();
+  const next = `${randomUUID()}.png`;
+  t.laptop.files.set(`maps/${next}`, png(3000));
+  Object.assign(rec(t.laptop.vault, 'pcs', 'kael')!, { image: next, updatedAt: at(101) });
+  await t.laptop.sync.run();
+  assert.deepEqual([t.files(), t.trash().length], [2, 0], 'the new one, and the map');
+  await t.desktop.sync.run();
+  assert.ok(t.desktop.files.has(`maps/${next}`));
+  // Kael's picture is his map's too: the map deleted, it stays.
+  Object.assign(rec(t.laptop.vault, 'pcs', 'kael')!, { image: mapPicture, updatedAt: at(102) });
+  await t.laptop.sync.run();
+  purge(t.laptop, 'maps', 'm1');
+  await t.laptop.sync.run();
+  assert.deepEqual([t.files(), t.trash().length], [1, 0]);
+  // Something nobody's record shows: another computer's, its record on the way, for all anyone knows.
+  const stray = 'f'.repeat(32);
+  await t.cloud.as(SAM_USER).putOwnFile(stray, png(10));
+  t.cloud.ages.set(`${SAM_USER}/${stray}`, 6 * 86_400);
+  await t.hour();
+  assert.equal(t.files(), 2);
+  t.cloud.ages.set(`${SAM_USER}/${stray}`, 8 * 86_400);
+  await t.hour();
+  assert.deepEqual([t.files(), t.trash().length], [1, 0]);
+});
+
+test('nothing is tidied while the account holds something this Ballad can\'t read, or while a computer hasn\'t a file it changed the record of', async () => {
+  const t = await synced();
+  // The desktop never got the portrait (the connection dropped, say), and changes Kael: the portrait isn't "replaced".
+  t.desktop.files.delete(`maps/${portrait}`);
+  t.desktop.sync.state.files = {};
+  Object.assign(rec(t.desktop.vault, 'pcs', 'kael')!, { hp: 12, updatedAt: at(101) });
+  await t.desktop.sync.run();
+  await t.hour();
+  assert.equal(t.files(), 2);
+  assert.ok(t.desktop.files.has(`maps/${portrait}`), 'and it comes, with the hourly look');
+  // A newer Ballad's record.
+  t.cloud.own.get(SAM_USER)!.set('e'.repeat(32), { id: 'e'.repeat(32), sealed: new Uint8Array(40), version: 1, tx: 1e6 });
+  purge(t.laptop, 'maps', 'm1');
+  await t.laptop.sync.run();
+  assert.deepEqual([t.files(), t.trash().length], [2, 0]);
+  // Readable again (deleted, updated): what waited goes, with its note.
+  t.cloud.own.get(SAM_USER)!.delete('e'.repeat(32));
+  t.laptop.sync.state.odd = [];
+  await t.hour();
+  assert.deepEqual([t.files(), t.trash().length], [1, 1]);
+});
+
+test('what a computer kept from before it knew its files: read once more, and nothing goes that\'s in use; a file lost in the cloud goes again', async () => {
+  const t = await synced();
+  for (const k of Object.values(t.laptop.sync.state.known)) delete k.f;
+  await t.hour();
+  assert.deepEqual([t.files(), t.trash().length], [2, 0]);
+  assert.ok(Object.values(t.laptop.sync.state.known).every((k) => k.f));
+  t.cloud.ownFiles.get(SAM_USER)!.clear();
+  await t.hour();
+  assert.equal(t.files(), 2);
+});
+
+test('no room: said how many didn\'t fit, the records sync without them, and they go once there\'s room; another trouble with the files doesn\'t stop the records', async () => {
+  const cloud = new FakeTableCloud();
+  const { account } = await makeAccount(SAM_USER);
+  cloud.limits.account = 1000;
+  const clock = { now: Date.parse(at(100)) };
+  const own = cloud.as(account.userId);
+  let broken = false;
+  const server = new Proxy(own, { get: (o, k: keyof TableServer) => (k === 'putOwnFile' && broken ? () => Promise.reject(new CloudError('other', 'Not set up')) : o[k]) });
+  const laptop = computer(cloud, account, 'sam-laptop', laptopVault('sam-laptop'), new Map([[`maps/${portrait}`, png()], [`maps/${mapPicture}`, png(5000)]]), server, { now: () => clock.now });
+  await laptop.sync.run();
+  assert.deepEqual([laptop.sync.ok, laptop.sync.left], [true, 2]);
+  assert.equal(cloud.own.get(SAM_USER)!.size, 6);
+  cloud.limits.account = 1e6;
+  laptop.sync.roomAgain();
+  await laptop.sync.run();
+  assert.deepEqual([cloud.ownFiles.get(SAM_USER)!.size, laptop.sync.left], [2, 0]);
+  // The file store isn't there.
+  broken = true;
+  const next = `${randomUUID()}.png`;
+  laptop.files.set(`maps/${next}`, png(3000));
+  Object.assign(rec(laptop.vault, 'pcs', 'kael')!, { image: next, hp: 5, updatedAt: at(101) });
+  await laptop.sync.run();
+  assert.equal(laptop.sync.ok, true);
+  const puts = () => cloud.calls.filter((c) => c.endsWith(' pushOwn')).length;
+  const before = puts();
+  clock.now += 60_000;
+  await laptop.sync.run();
+  assert.equal(puts(), before, 'not sent over and over for it');
+  broken = false;
+  clock.now += 11 * 60_000;
+  await laptop.sync.run();
+  assert.equal(puts(), before + 1);
+  const desktop = computer(cloud, account, 'sam-desktop', { version: 6 });
+  await desktop.sync.run();
+  assert.ok(desktop.files.has(`maps/${next}`));
+});
+
+test('a campaign\'s map deleted for good goes to the trash from the computer that has it, after a while, and comes back into the campaign', async () => {
+  const cloud = new FakeTableCloud();
+  const { account } = await makeAccount(SAM_USER);
+  const clock = { now: Date.parse(at(100)) };
+  let online = ['w9'];
+  const dungeon = `${randomUUID()}.png`;
+  const vault = laptopVault('sam-laptop');
+  Object.assign(rec(vault, 'maps', 'gm')!, { image: dungeon });
+  const laptop = computer(cloud, account, 'sam-laptop', vault, new Map([[`maps/${dungeon}`, png(4000)]]), undefined, { now: () => clock.now, campaigns: () => online, online: () => online });
+  await laptop.sync.run();
+  const files = () => cloud.ownFiles.get(SAM_USER)?.size ?? 0;
+  const trash = () => cloud.trashed.get(SAM_USER) ?? [];
+  assert.equal(files(), 1);
+  // Taken offline: it stays, for Sam's other computers.
+  online = [];
+  clock.now += 3_600_001;
+  await laptop.sync.run();
+  assert.equal(files(), 1);
+  purge(laptop, 'maps', 'gm');
+  for (let i = 0; i < 2; i++) {
+    assert.equal(files(), 1);
+    clock.now += 3_600_001;
+    await laptop.sync.run();
+  }
+  assert.deepEqual([files(), trash().length], [0, 1]);
+  await cloud.as(SAM_USER).askRestore([trash()[0]!.id]);
+  await laptop.sync.run();
+  assert.equal(rec(laptop.vault, 'maps', 'gm')!.name, 'The Dungeon');
+  assert.deepEqual([files(), trash().length], [1, 0]);
+  // The whole campaign deleted: its map can't come back without it, and says so by waiting.
+  for (const [c, id] of [['maps', 'gm'], ['worlds', 'w9']] as const) purge(laptop, c, id);
+  for (let i = 0; i < 2; i++) {
+    clock.now += 3_600_001;
+    await laptop.sync.run();
+  }
+  assert.deepEqual([files(), trash().length], [0, 1]);
+  await cloud.as(SAM_USER).askRestore([trash()[0]!.id]);
+  await laptop.sync.run();
+  assert.equal(trash().length, 1);
 });

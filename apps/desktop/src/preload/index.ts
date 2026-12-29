@@ -84,6 +84,15 @@ const api: BalladBridge = {
     endDeletion: () => ipcRenderer.invoke(IPC.cloudEndDeletion),
     cancelDeletion: () => ipcRenderer.invoke(IPC.cloudCancelDeletion),
   },
+  storage: {
+    get: () => ipcRenderer.invoke(IPC.tableOnline, 'storage'),
+    keepPreview: (days, app) => ipcRenderer.invoke(IPC.tableOnline, 'keepPreview', days, app),
+    setKeep: (days, app) => ipcRenderer.invoke(IPC.tableOnline, 'setKeep', days, app),
+    emptyTrash: (app, ids) => ipcRenderer.invoke(IPC.tableOnline, 'emptyTrash', app, ids ?? null),
+    restore: (ids) => ipcRenderer.invoke(IPC.tableOnline, 'restoreFiles', ids),
+    cancelRestore: (ids) => ipcRenderer.invoke(IPC.tableOnline, 'cancelRestore', ids),
+    saveCopy: (id) => ipcRenderer.invoke(IPC.tableOnline, 'saveTrashed', id),
+  },
   table: {
     campaigns: () => ipcRenderer.invoke(IPC.tableCampaigns),
     open: (ownerId, worldId) => ipcRenderer.invoke(IPC.tableOpen, ownerId, worldId),

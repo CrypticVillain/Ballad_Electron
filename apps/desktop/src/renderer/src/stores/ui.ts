@@ -34,6 +34,8 @@ export type AccountDialog = { kind: 'add' } | { kind: 'settings'; id: string } |
 type UiState = {
   search: boolean;
   settings: boolean;
+  /** The section Settings opens on, when something asked for one (openSettings). */
+  settingsTab: string | null;
   /** The Help sheet: every shortcut (Shift+/). */
   help: boolean;
   world: WorldDialog;
@@ -60,6 +62,8 @@ type UiState = {
   lastThrow: { id: number; roll: Roll; parts?: ThrownPart[]; /** Rolled already (a card's): not a roll of this tray's. */ shown?: true } | null;
   setSearch: (open: boolean) => void;
   setSettings: (open: boolean) => void;
+  /** Settings, open on a section of it. */
+  openSettings: (tab: string) => void;
   setHelp: (open: boolean) => void;
   openWorldDialog: (dialog: WorldDialog) => void;
   openAccount: (dialog: AccountDialog) => void;
@@ -82,6 +86,7 @@ export type ThrownPart = { label: string; total: number; detail: string; natural
 export const useUi = create<UiState>((set) => ({
   search: false,
   settings: false,
+  settingsTab: null,
   help: false,
   world: null,
   account: null,
@@ -97,7 +102,8 @@ export const useUi = create<UiState>((set) => ({
   lastThrow: null,
   sheetUnlocked: false,
   setSearch: (search) => set({ search }),
-  setSettings: (settings) => set({ settings }),
+  setSettings: (settings) => set({ settings, settingsTab: null }),
+  openSettings: (settingsTab) => set({ settings: true, settingsTab }),
   setHelp: (help) => set({ help }),
   openWorldDialog: (world) => set({ world }),
   openAccount: (account) => set({ account }),

@@ -83,6 +83,7 @@ export const IPC = {
   cloudCancelDeletion: 'cloud:cancel-deletion',
 } as const;
 
+import type { Amount, StorageHere } from './cloud/storage';
 import type { CloudAnswer, CloudStatus } from './cloud/status';
 import type { JoinedCampaign, JoinOffer, OnlineCampaign, OnlineHere, OwnSyncHere } from './table/online';
 import type { Appearance, SuiteAppearance } from './themes/appearance';
@@ -232,6 +233,24 @@ export type BalladApi = {
     deleteAccount(code: string): Promise<CloudAnswer<number>>;
     endDeletion(): Promise<void>;
     cancelDeletion(): Promise<CloudAnswer>;
+  };
+  /**
+   * The Monospace account's cloud storage (main/table/online.ts, docs/cloudflare-files.md): what every app takes of it,
+   * and the trash. For the open account, when it's the linked one. Each change answers with how things stand after it.
+   */
+  storage: {
+    get(): Promise<OnlineAnswer<StorageHere>>;
+    /** What a shorter keep time would delete at once. */
+    keepPreview(days: number | null, app: string | null): Promise<OnlineAnswer<Amount>>;
+    /** How long deleted files are kept, for every app (`app` null), or one (`days` null: as every app). */
+    setKeep(days: number | null, app: string | null): Promise<OnlineAnswer<StorageHere>>;
+    /** Deletes the trash for good: every app's, one's, or some files of it. */
+    emptyTrash(app: string | null, ids?: string[]): Promise<OnlineAnswer<StorageHere>>;
+    /** Puts files back: Ballad's now, another app's when it's next open. */
+    restore(ids: string[]): Promise<OnlineAnswer<StorageHere>>;
+    cancelRestore(ids: string[]): Promise<OnlineAnswer<StorageHere>>;
+    /** Saves one of Ballad's files in the trash somewhere on this computer (false: canceled). */
+    saveCopy(id: string): Promise<OnlineAnswer<boolean>>;
   };
   /** Play's table (main/table.ts: a server's part, on this computer). */
   table: {

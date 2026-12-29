@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { relativeTime } from '@/lib/dates';
 import { deletions, purgePlan, restorePlan, type Deletion } from '@/lib/trash';
+import { useAccounts } from '@/stores/accounts';
+import { useCloud } from '@/stores/cloud';
 import { useUi } from '@/stores/ui';
 import { useVault } from '@/stores/vault';
 
@@ -25,6 +27,10 @@ export function TrashDialog() {
   const worlds = useMemo(() => [...new Set(all.map((d) => d.worldId).filter((w): w is string => Boolean(w)))], [all]);
   const shown = world ? all.filter((d) => d.worldId === world) : all;
   const nameOfWorld = (id: string | null) => (id ? vault.worlds[id]?.name || 'Untitled' : '');
+  // (Linked: what a deleted map or character showed may be in the cloud, and goes to its trash.)
+  const cloud = useCloud();
+  const active = useAccounts((s) => s.activeId);
+  const inCloud = cloud.key === 'ready' && cloud.linked === active ? ' If pictures or music in it were in your cloud storage, they wait in the cloud trash a while (Settings, Storage).' : '';
   const close = () => useUi.getState().setTrash(false);
 
   const restore = (d: Deletion) => {
@@ -38,9 +44,9 @@ export function TrashDialog() {
     for (const ref of refs) useVault.getState().purge(ref.collection, ref.id);
   };
   const forever = (d: Deletion) =>
-    void confirmDelete(`Delete ${label(d)} forever?`, 'It can’t be brought back.', 'Delete Forever').then((ok) => ok && purge([d]));
+    void confirmDelete(`Delete ${label(d)} forever?`, `It can’t be brought back from here.${inCloud}`, 'Delete Forever').then((ok) => ok && purge([d]));
   const empty = () =>
-    void confirmDelete(world ? `Empty the Trash of ${nameOfWorld(world)}?` : 'Empty the Trash?', `${shown.length === 1 ? 'The one thing' : `All ${shown.length} things`} in it go for good. This can’t be undone.`, 'Empty Trash').then((ok) => ok && purge(shown));
+    void confirmDelete(world ? `Empty the Trash of ${nameOfWorld(world)}?` : 'Empty the Trash?', `${shown.length === 1 ? 'The one thing' : `All ${shown.length} things`} in it go for good. This can’t be undone.${inCloud}`, 'Empty Trash').then((ok) => ok && purge(shown));
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>

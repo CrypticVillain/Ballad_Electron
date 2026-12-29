@@ -74,6 +74,7 @@ export class HostFiles {
   /** Files a player's computer couldn't fetch from their catalog address (phase 6), by "<audience> <name>": uploaded after all. */
   private readonly wanted = new Set<string>();
   private retry: ReturnType<typeof setTimeout> | null = null;
+  private tries = 0;
   closed = false;
 
   constructor(private readonly deps: HostFilesDeps) {}
@@ -193,6 +194,7 @@ export class HostFiles {
         try {
           await this.prepare(next.audience, next.name);
           this.queue.delete(key);
+          this.tries = 0;
           this.deps.ready();
         } catch {
           // (The cloud out of reach: tried again in a while.)
@@ -208,7 +210,7 @@ export class HostFiles {
     this.retry = setTimeout(() => {
       this.retry = null;
       this.work();
-    }, 5000);
+    }, Math.min(60_000, 5000 * 2 ** this.tries++));
     this.retry.unref?.();
   }
 
@@ -300,6 +302,17 @@ export class HostFiles {
       changed = true;
     }
     if (changed) this.deps.keep();
+  }
+
+  /** There may be room again (the GM emptied their trash): what didn't fit is tried once more. */
+  roomAgain() {
+    this.room_ = null;
+    for (const [key, m] of [...this.manifests]) {
+      if (m.missing !== 'room' || m.n > FILE_MOST) continue;
+      this.manifests.delete(key);
+      this.queue.set(key, { audience: key.slice(0, key.indexOf(' ')), name: m.id });
+    }
+    if (this.queue.size) this.work();
   }
 
   /** Every file of the table's, deleted (it goes offline for good). */

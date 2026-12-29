@@ -55,7 +55,7 @@
  * BALLAD_TEST_ACCOUNT, the one the test made: two copies as one player's two
  * computers).
  */
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, dialog } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { access, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -65,6 +65,7 @@ import type { JoinedCampaign, OnlineCampaign, OnlineHere, OwnSyncHere } from '..
 import { activeAccountId, accountDir, getRegistry } from '../accounts';
 import { catalogOf, fetchCatalog, libraryByHash, libraryFile, setOnlineMedia } from '../media';
 import { mediaKind, type MediaKind } from '../../shared/table/media';
+import { KEEP_DAYS, type StorageHere } from '../../shared/cloud/storage';
 import type { FileStore } from './cloud/files';
 import { onAccount, readyAccount } from '../cloud/account';
 import { CloudError } from '../cloud/failure';
@@ -109,6 +110,8 @@ const TEST_QUIET = !app.isPackaged && Number(process.env.BALLAD_TEST_QUIET_MS) >
 const quietSetting = (vault: () => VaultFile | null, worldId: string) => () => takesOverQuiet((vault()?.worlds?.[worldId] as { tabletop?: { table?: unknown } } | undefined)?.tabletop?.table);
 /** How often the account is looked at for what another computer changed (besides a moment after anything changes here). */
 const OWN_EVERY = 60_000;
+/** This run of Ballad, as the server tells it from the person's others. */
+const DEVICE = randomUUID();
 /** How long quitting waits for "this computer is going" to reach the tables it's at. */
 const GOODBYE_MOST = 600;
 const local = new LocalTransport();
@@ -484,25 +487,37 @@ async function startOwn(c: Context) {
         const w = host?.worldId;
         fromAccount(w ? changes.filter((x) => !(x.collection === 'worlds' ? x.id === w : (x.record as { worldId?: unknown } | null)?.worldId === w)) : changes);
       },
+      putBack: (changes) => {
+        if (context !== c) return;
+        intoMine(changes);
+        const w = host?.referee ? host.worldId : null;
+        const online = changes.filter((x) => w && (x.record as { worldId?: unknown } | null)?.worldId === w);
+        if (online.length) {
+          host!.changed(online);
+          showMine(w!, online);
+        }
+      },
+      device: `${c.account.userId} ${DEVICE}`,
       files: ownFiles(c.local),
       tables: joinedTables,
       // (The campaign online this account runs: its pictures and tracks between the GM's computers, from the one running it.)
       campaigns: () => (host?.referee ? [host.worldId] : []),
+      online: () => (host ? [host.worldId] : []),
       joinTable: (t) => joinTable(c, t),
       leaveTable,
       keep: (s) => void ownKept(c.local).write(s),
       // (No room left in the account for this account's own things: said once in the main window; Account Settings shows it.)
       note: noteMain,
       told: () => {
-        const full = Boolean(own?.recordsFull);
-        if (full === ownFull) return;
-        ownFull = full;
+        const now = `${Boolean(own?.recordsFull)} ${own?.left ?? 0}`;
+        if (now === ownSaid) return;
+        ownSaid = now;
         tell();
       },
     },
     state,
   );
-  ownFull = false;
+  ownSaid = 'false 0';
   void own.run().then(() => findHosted(c));
   ownEvery = setInterval(() => void own?.run().then(() => findHosted(c)), OWN_EVERY);
   ownEvery.unref?.();
@@ -514,8 +529,8 @@ async function startOwn(c: Context) {
  * (it comes through the account). It waits here, read-only, while the other runs it; Play opened here takes it over.
  */
 let finding = false;
-/** Whether the open account's own records were full at the last sync (the windows are told when that changes). */
-let ownFull = false;
+/** Whether the open account's own records were full at the last sync, and how many of its files didn't fit (the windows are told when that changes). */
+let ownSaid = 'false 0';
 async function findHosted(c: Context) {
   if (host || finding || context !== c) return;
   finding = true;
@@ -796,7 +811,79 @@ export async function onlineCall(call: unknown, a: unknown, b: unknown): Promise
         await own?.run(true);
         return { full: Boolean(own?.recordsFull) };
       });
+    case 'storage':
+      return answer(storageHere);
+    case 'keepPreview':
+      return answer(() => needed().server.keepPreview(daysOf(a), appOf(b)));
+    case 'setKeep':
+      return answer(async () => {
+        await needed().server.setKeep(daysOf(a), appOf(b));
+        roomAgain();
+        return storageHere();
+      });
+    case 'emptyTrash':
+      return answer(async () => {
+        await needed().server.emptyTrash(appOf(a), b === null || b === undefined ? null : idsOf(b));
+        roomAgain();
+        return storageHere();
+      });
+    case 'restoreFiles':
+      return answer(async () => {
+        await needed().server.askRestore(idsOf(a));
+        // (Ballad's own, now; another app's wait for it.)
+        await own?.run(true);
+        return storageHere();
+      });
+    case 'cancelRestore':
+      return answer(async () => {
+        await needed().server.cancelRestore(idsOf(a));
+        return storageHere();
+      });
+    case 'saveTrashed':
+      return answer(async (): Promise<boolean> => {
+        const c = needed();
+        const t = (await c.server.trash()).find((x) => x.id === a);
+        const file = t && (await own?.copyOf(t));
+        if (!file) throw new Error('That file isn’t there any more, or it couldn’t be opened.');
+        const at = await dialog.showSaveDialog({ title: 'Save A Copy', defaultPath: path.join(app.getPath('downloads'), file.name) });
+        if (at.canceled || !at.filePath) return false;
+        await writeFile(at.filePath, file.bytes);
+        return true;
+      });
     default:
       return null;
   }
+}
+
+// ── The account's cloud storage (the Storage page) ──────────────────────────
+
+const daysOf = (v: unknown): number | null => {
+  if (v !== null && !KEEP_DAYS.includes(v as (typeof KEEP_DAYS)[number])) throw new Error('How many days?');
+  return v as number | null;
+};
+const appOf = (v: unknown): string | null => {
+  if (v !== null && (typeof v !== 'string' || !/^[a-z]{1,20}$/.test(v))) throw new Error('Which app?');
+  return v;
+};
+const idsOf = (v: unknown): string[] => {
+  if (!Array.isArray(v) || !v.length || !v.every((x) => typeof x === 'string' && /^[0-9a-f-]{36}$/.test(x))) throw new Error('Which files?');
+  return v as string[];
+};
+
+async function storageHere(): Promise<StorageHere> {
+  if (!context) throw new Error(TEST_SERVER ? 'Starting…' : 'Sign in to your Monospace account in Account Settings to see your cloud storage.');
+  const { server } = context;
+  const [use, trash] = await Promise.all([server.storage(), server.trash()]);
+  const names = (await own?.names(trash)) ?? new Map();
+  return {
+    use,
+    trash: trash.map(({ note: _note, ...t }) => ({ ...t, what: names.get(t.id) ?? null, stuck: Boolean(t.restoring && own?.nowhere.has(t.id)) })),
+    left: own?.left ?? 0,
+  };
+}
+
+/** The trash was emptied: what didn't fit before is tried again, the account's own files and the table's. */
+function roomAgain() {
+  own?.roomAgain();
+  host?.roomAgain();
 }

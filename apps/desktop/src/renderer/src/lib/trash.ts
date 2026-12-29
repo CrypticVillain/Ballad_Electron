@@ -60,6 +60,8 @@ const SHOWN: { collection: Collection; noun: (r: AnyRecord, vault: Vault) => str
   { collection: 'items', noun: () => 'Item', name: (r) => str(r.name) },
 ];
 const RANK = new Map(SHOWN.map((k, i) => [k.collection, i]));
+/** What a record of a collection is called, when only its collection is known (a file in the cloud trash). */
+export const nounOf = (collection: string): string => SHOWN.find((k) => k.collection === collection)?.noun({ id: '' } as AnyRecord, { books: {} } as Vault) ?? 'File';
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 
 /** Records deleted this close together (ms) were one delete. */

@@ -5,7 +5,7 @@
  *
  *   supabase.ts     the real one, over Supabase's API and Realtime
  *                   (0040: a Co-GM runs the table; 0045: the directed topics, a quiet write, less room; 0047: a
- *                   Co-GM's computer that runs the table deletes its files)
+ *                   Co-GM's computer that runs the table deletes its files; 0052: files on Cloudflare R2)
  *   fakeServer.ts   one in memory, for the tests (it keeps 0038's rules)
  *   wire.ts         the in-memory one over HTTP, for the end-to-end tests (two copies of Ballad)
  *
@@ -15,6 +15,7 @@
  */
 import type { Bytes } from '../../../shared/cloud/seal';
 import { CloudError } from '../../cloud/failure';
+import type { StorageServer } from '../../cloud/storage';
 export { CloudError };
 
 export type TableRole = 'gm' | 'player';
@@ -35,7 +36,7 @@ export type InvitePeek = { space: string; invite: string; owner: string; card: B
 /** A sealed file at a table (phase 4: maps and music): its audience's folder ('table', or one player's id) and its name (a keyed hash: 32 hex). */
 export type FileAt = { audience: string; name: string };
 export type FileRow = FileAt & { size: number };
-/** A table's room for files, and all of its GM's tables' together (bytes used, and the most). */
+/** A table's room for files, and its GM's cloud storage, for every app (bytes used, and the most; a Co-GM is told only what's left there). */
 export type FileRoom = { used: number; most: number; gmUsed: number; gmMost: number };
 
 /**
@@ -96,7 +97,11 @@ export interface TableChannel {
   leave(): void;
 }
 
-export interface TableServer {
+/** One of your own files: its name, its size, and how long it's been there (seconds). */
+export type OwnFileRow = { name: string; size: number; age: number };
+
+/** What the table asks; and (StorageServer) what the account's cloud storage is asked, by Ballad's Storage page. */
+export interface TableServer extends StorageServer {
   /** Who's asking (the signed-in account's id). */
   readonly me: string;
   /** The tables you've joined (let in, or waiting). */
@@ -139,7 +144,7 @@ export interface TableServer {
   pullRecords(space: string, cursor: unknown): Promise<{ records: RecordRow[]; cursor: unknown }>;
   /**
    * A sealed file, written once (its name says what's in it: 'exists', it's there already). 'full': the table, or its
-   * GM's tables together, have no room for it (0038's limits, held by Storage's rules). The GM's, a Co-GM's (0040: within
+   * GM's cloud storage, has no room for it (0052 add_file). The GM's, a Co-GM's (0040: within
    * the same room, the GM's), and (phase 6) a
    * player's in their own folder at the table (`at.audience` their own id), for the GM's computer: a brought
    * character's portrait, an intent too big to go live; within the table's room, and a player's.
@@ -165,13 +170,20 @@ export interface TableServer {
   pushOwn(records: OwnPut[]): Promise<{ written: Record<string, number>; refused: string[] }>;
   /** Your own records changed since `cursor` (null: from the start), in the order they were written. */
   pullOwn(cursor: unknown): Promise<{ records: OwnRow[]; cursor: unknown }>;
-  /** One of your own sealed files (a portrait, a character's map): written once ('exists': there already); 'full': no room left for yours. */
+  /** One of your own sealed files (a portrait, a character's map): written once ('exists': there already); 'full': no room left in your storage. */
   putOwnFile(name: string, sealed: Bytes): Promise<'ok' | 'exists' | 'full'>;
   /** One of your own sealed files, or null: it isn't there. */
   getOwnFile(name: string): Promise<Bytes | null>;
+  /** Your own files gone for good, at once (what Ballad tidies: a picture replaced). */
   deleteOwnFiles(names: string[]): Promise<void>;
-  /** Your own files, and their sizes. */
-  ownFiles(): Promise<{ name: string; size: number }[]>;
+  /** Your own files into your cloud trash (what a person deleted), each with a sealed note of what it was (4 KB at most). */
+  trashOwnFiles(files: { name: string; note: Bytes }[]): Promise<void>;
+  /** One of your own files is back in place: out of the trash ('gone': too late, it was deleted). */
+  ownFileRestored(id: string): Promise<'kept' | 'gone'>;
+  /** One of Ballad's files in your trash, to save a copy of, or null: it isn't there. */
+  trashedFile(id: string): Promise<Bytes | null>;
+  /** Your own files (not the trash). */
+  ownFiles(): Promise<OwnFileRow[]>;
   /** The server's clock now (ms since 1970): everyone's music starts by it (0038 server_time). */
   time(): Promise<number>;
   /** A table's channel, as this computer listens to it (`hears`: which topics besides the table's own). */

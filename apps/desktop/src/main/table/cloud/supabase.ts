@@ -1,6 +1,6 @@
 /**
  * supabase.ts — the table's server over Supabase's API (the suite's
- * migrations 0038, 0040 and 0045, `ballad` schema) and Realtime's private
+ * migrations 0038, 0040, 0045 and 0052, `ballad` schema), its files on R2 (main/cloud/storage.ts), and Realtime's private
  * channels `ballad-table:<space>`, `ballad-table:<space>:<person>` and
  * `ballad-table:<space>:gm` (server.ts). No Electron in it. What comes back is checked for
  * its shape: a wrong answer is an error, never something half-read.
@@ -10,6 +10,7 @@
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { fromBase64, fromBytea, toBase64, toBytea, type Bytes } from '../../../shared/cloud/seal';
 import { failure } from '../../cloud/failure';
+import { addressesIn, dropFiles, fetchFile, putFile, storageCalls } from '../../cloud/storage';
 import { LIVE_EVENTS, RateLimited, ROLL } from './live';
 import { CloudError, GM_TOPIC, type FileAt, type FileRoom, type MemberRow, type OwnRow, type RecordRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
 
@@ -41,17 +42,8 @@ const listed = (topic: Topic, tries = 3): void => {
     });
 };
 
-/** Storage's bucket for the table's sealed files (0038), and where one is in it. */
-const BUCKET = 'ballad';
+/** Where a file at a table is: "<space>/<table or a player's id>/<name>". */
 const pathOf = (space: string, at: FileAt) => `${space}/${at.audience}/${at.name}`;
-/** One of your own files (phase 5): under your own folder, "<you>/own/<name>". */
-const ownPath = (me: string, name: string) => `${me}/own/${name}`;
-/** What Storage's answer says went wrong: its status (a number, or a string of one), else nothing. */
-const statusOf = (e: unknown): number => {
-  const x = e as { statusCode?: unknown; status?: unknown; originalError?: { status?: unknown } } | null;
-  const v = x?.statusCode ?? x?.status ?? x?.originalError?.status;
-  return typeof v === 'number' ? v : typeof v === 'string' && /^\d{3}$/.test(v) ? Number(v) : 0;
-};
 
 type Row = Record<string, unknown>;
 const wrong = () => new CloudError('other', 'The cloud’s answer wasn’t what it should be.');
@@ -95,13 +87,15 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
     if (error) throw failure(error);
     return data;
   };
+  const raw = (name: string, args: Row) => db.rpc(name as never, args as never) as unknown as ReturnType<Parameters<typeof putFile>[3]>;
   const select = async (table: string, columns: string, where: (q: ReturnType<ReturnType<typeof db.from>['select']>) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<Row[]> => {
     const { data, error } = await where(db.from(table as never).select(columns));
     if (error) throw failure(error);
     return rows(data);
   };
-  const server: TableServer = {
+  return {
     me,
+    ...storageCalls(client),
     spaces: async () => {
       const mine = await select('members', 'space_id, role, admitted, cogm', (q) => q.eq('user_id', me));
       if (!mine.length) return [];
@@ -166,32 +160,10 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
       });
       return { records, cursor: o.cursor ?? cursor ?? null };
     },
-    putFile: async (space, at, sealed) => {
-      const { error } = await client.storage.from(BUCKET).upload(pathOf(space, at), new Blob([sealed]), { upsert: false, contentType: 'application/octet-stream' });
-      if (!error) return 'ok';
-      const status = statusOf(error);
-      if (status === 409 || /already exists/i.test(error.message)) return 'exists';
-      // (Storage's rules refused it: the room's 0038's, so it's asked whether that's why.)
-      if (status === 403 || status === 400 || /row-level security/i.test(error.message)) {
-        const room = await server.room(space).catch(() => null);
-        if (room && (room.used + sealed.length > room.most || room.gmUsed + sealed.length > room.gmMost)) return 'full';
-      }
-      throw failure(error);
-    },
-    getFile: async (space, at) => {
-      const { data, error } = await client.storage.from(BUCKET).download(pathOf(space, at));
-      if (error) {
-        const status = statusOf(error);
-        if (status === 404 || status === 400 || /not found/i.test(error.message)) return null;
-        throw failure(error);
-      }
-      return new Uint8Array(await data.arrayBuffer());
-    },
+    putFile: async (space, at, sealed) => putFile(client, pathOf(space, at), sealed, (size, sha) => raw('add_file', { p_name: pathOf(space, at), p_size: size, p_sha256: sha })),
+    getFile: async (space, at) => fetchFile(() => raw('file_link', { p_name: pathOf(space, at) })),
     deleteFiles: async (space, list) => {
-      for (let i = 0; i < list.length; i += 100) {
-        const { error } = await client.storage.from(BUCKET).remove(list.slice(i, i + 100).map((at) => pathOf(space, at)));
-        if (error) throw failure(error);
-      }
+      for (let i = 0; i < list.length; i += 100) await dropFiles(client, addressesIn(await call('remove_files', { p_names: list.slice(i, i + 100).map((at) => pathOf(space, at)) })));
     },
     // (0047. A database without it has no such function: then a Co-GM's computer deletes nothing, as before.)
     deletesFiles: async (space) => (await call('deletes_files', { p_space: space }).catch(() => false)) === true,
@@ -217,36 +189,22 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
       });
       return { records, cursor: o.cursor ?? cursor ?? null };
     },
-    putOwnFile: async (name, sealed) => {
-      const { error } = await client.storage.from(BUCKET).upload(ownPath(me, name), new Blob([sealed]), { upsert: false, contentType: 'application/octet-stream' });
-      if (!error) return 'ok';
-      const status = statusOf(error);
-      if (status === 409 || /already exists/i.test(error.message)) return 'exists';
-      if (status === 403 || status === 400 || /row-level security/i.test(error.message)) {
-        const room = await call('own_file_room', {}).then(obj).catch(() => null);
-        if (room && whole(room.used) + sealed.length > whole(room.most)) return 'full';
-      }
-      throw failure(error);
-    },
-    getOwnFile: async (name) => {
-      const { data, error } = await client.storage.from(BUCKET).download(ownPath(me, name));
-      if (error) {
-        const status = statusOf(error);
-        if (status === 404 || status === 400 || /not found/i.test(error.message)) return null;
-        throw failure(error);
-      }
-      return new Uint8Array(await data.arrayBuffer());
-    },
+    putOwnFile: async (name, sealed) => putFile(client, `${me}/own/${name}`, sealed, (size, sha) => raw('add_own_file', { p_name: name, p_size: size, p_sha256: sha })),
+    getOwnFile: async (name) => fetchFile(() => raw('own_file_link', { p_name: name })),
     deleteOwnFiles: async (names) => {
-      for (let i = 0; i < names.length; i += 100) {
-        const { error } = await client.storage.from(BUCKET).remove(names.slice(i, i + 100).map((n) => ownPath(me, n)));
-        if (error) throw failure(error);
-      }
+      for (let i = 0; i < names.length; i += 100) await dropFiles(client, addressesIn(await call('remove_own_files', { p_files: names.slice(i, i + 100).map((name) => ({ name })), p_now: true })));
     },
+    trashOwnFiles: async (list) => {
+      // (Addresses come back when the account keeps no trash: deleted at once.)
+      for (let i = 0; i < list.length; i += 100) await dropFiles(client, addressesIn(await call('remove_own_files', { p_files: list.slice(i, i + 100).map((f) => ({ name: f.name, note: toBase64(f.note) })), p_now: false })));
+    },
+    ownFileRestored: async (id) => ((await call('own_file_restored', { p_id: id })) === 'kept' ? 'kept' : 'gone'),
+    trashedFile: async (id) => fetchFile(() => raw('trashed_file_link', { p_id: id })),
     ownFiles: async () =>
       rows(await call('own_files', {})).map((r) => {
         if (typeof r.name !== 'string' || !/^[0-9a-f]{32}$/.test(r.name)) throw wrong();
-        return { name: r.name, size: whole(r.size) };
+        // (A database without 0052 says no age: new, then, so nothing's tidied by it.)
+        return { name: r.name, size: whole(r.size), age: r.age === undefined ? 0 : whole(r.age) };
       }),
     time: async () => {
       const at = await call('server_time', {});
@@ -357,5 +315,4 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
       return out;
     },
   };
-  return server;
 }

@@ -1,4 +1,4 @@
-import { CloudIcon, KeyRoundIcon, LogOutIcon, MailIcon } from 'lucide-react';
+import { CloudIcon, HardDriveIcon, KeyRoundIcon, LogOutIcon, MailIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Label } from '@/components/shared/bits';
@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { accountName, useAccounts } from '@/stores/accounts';
 import { startCloudStatus, useCloud } from '@/stores/cloud';
+import { useUi } from '@/stores/ui';
 import { cloudFor, cloudWhy, DELETION_GRACE_DAYS, signInCode, type CloudAnswer } from '../../../../shared/cloud/status';
 import { OWN_FULL_NOTE } from '../../../../shared/table/online';
 
@@ -15,9 +16,9 @@ import { OWN_FULL_NOTE } from '../../../../shared/table/online';
  * The Monospace account, in a local account's Account Settings
  * (main/cloud/: the suite's one sign-in, Google or a code by email). One
  * local account on this computer can be linked to it: signing in here links
- * this one, Sign Out Of It unlinks it. Linking changes nothing else yet
- * (docs/shared-table.md, phase 1): nothing is synced, and everything about
- * this account works as it did. Without a cloud in this copy of Ballad it
+ * this one, Sign Out Of It unlinks it. Linked, campaigns can go online and
+ * characters sync between computers (docs/shared-table.md); Cloud Storage…
+ * opens Settings on what that takes. Without a cloud in this copy of Ballad it
  * says signing in isn't set up, and nothing else.
  *
  *   SignInDialog     Continue With Google, or Email Me A Code
@@ -63,7 +64,7 @@ export function MonospaceAccount({ accountId }: { accountId: string }) {
           {status.note === 'ended' && <p className="text-[13px] text-destructive">Your Monospace sign-in ended. Sign in again to link this account.</p>}
           {status.note === 'deleted' && <p className="text-[13px] text-destructive">Your Monospace account’s key was deleted on another computer, so this one was signed out.</p>}
           {status.note === 'deleting' && deletionDay && <p className="text-[13px] text-muted-foreground">Your Monospace account is to be deleted on {deletionDay}. Sign in before then to keep it.</p>}
-          <p className="text-[13px] text-muted-foreground">Link this account to your Monospace account: one sign-in for every Monospace app. Nothing is synced yet; everything here works as it does now.</p>
+          <p className="text-[13px] text-muted-foreground">Link this account to your Monospace account: one sign-in for every Monospace app. Your characters then sync between your computers, and you can put campaigns online and join others’.</p>
           <Button type="button" variant="outline" className="self-start" onClick={() => setSigningIn(true)}>
             <CloudIcon /> Sign In With Your Monospace Account…
           </Button>
@@ -139,6 +140,19 @@ export function MonospaceAccount({ accountId }: { accountId: string }) {
             </div>
           )}
           <div className="flex flex-wrap gap-2 pt-1">
+            {status.key === 'ready' && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  useUi.getState().openAccount(null);
+                  useUi.getState().openSettings('storage');
+                }}
+              >
+                <HardDriveIcon /> Cloud Storage…
+              </Button>
+            )}
             {status.key === 'ready' && status.rootKey && (
               <Button type="button" size="sm" variant="outline" onClick={() => setKeyOpen(true)}>
                 <KeyRoundIcon /> Make A New Recovery Key…

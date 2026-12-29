@@ -1,5 +1,5 @@
 import { DownloadIcon, FileTextIcon, FolderOpenIcon, Trash2Icon } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { DiceLookSelect } from '@/components/tabletop/DiceLookSelect';
 import { Die } from '@/components/tabletop/Die';
@@ -26,16 +26,21 @@ import { DELETE_AREA_INFO, DELETE_AREAS, lookOf, usePreferences, type DeleteArea
 import { useUi } from '@/stores/ui';
 import { useVault } from '@/stores/vault';
 import { ImportBackupButton } from './ImportBackup';
+import { StorageSettings } from './StorageSettings';
 import { UpdatesSetting } from './UpdatesSetting';
 import type { AppIconChoice } from '../../../../shared/ipc';
 import type { SurfaceKind } from '../../../../shared/themes/appearance';
 
-type Tab = 'appearance' | 'writing' | 'dice' | 'deleting' | 'data' | 'updates';
+type Tab = 'appearance' | 'writing' | 'dice' | 'deleting' | 'data' | 'storage' | 'updates';
 
-/** Settings (Ctrl+,): Appearance (the suite's, as in Harmony and Overture), Writing, Dice (Tabletop), Deleting (where it asks first), Data (the local vault), Updates (newer versions of Ballad). */
+/** Settings (Ctrl+,): Appearance (the suite's, as in Harmony and Overture), Writing, Dice (Tabletop), Deleting (where it asks first), Data (the local vault), Storage (the Monospace account's cloud storage), Updates (newer versions of Ballad). */
 export function SettingsDialog() {
   const open = useUi((s) => s.settings);
   const [tab, setTab] = useState<Tab>('appearance');
+  const asked = useUi((s) => s.settingsTab) as Tab | null;
+  useEffect(() => {
+    if (open && asked) setTab(asked);
+  }, [open, asked]);
   return (
     <Dialog open={open} onOpenChange={(o) => useUi.getState().setSettings(o)}>
       {/* Focus starts on the dialog, not the first tab, so it opens without a focus ring. */}
@@ -53,6 +58,7 @@ export function SettingsDialog() {
                   ['dice', 'Dice'],
                   ['deleting', 'Deleting'],
                   ['data', 'Data'],
+                  ['storage', 'Storage'],
                   ['updates', 'Updates'],
                 ] as [Tab, string][]
               ).map(([id, label]) => (
@@ -85,6 +91,9 @@ export function SettingsDialog() {
             </TabsContent>
             <TabsContent value="data">
               <Data />
+            </TabsContent>
+            <TabsContent value="storage">
+              <StorageSettings />
             </TabsContent>
             <TabsContent value="updates">
               <UpdatesSetting />

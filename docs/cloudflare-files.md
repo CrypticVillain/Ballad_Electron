@@ -12,7 +12,7 @@ Every app of the suite keeps its cloud files in Supabase Storage today. This pla
 - **No promise that data stays in the EU.**
 - **Every app has testers only**, so each one switches at once, with no version that works both ways.
 
-**Where it stands:** phases 0 and 1 are built and tested on this computer. Phase 1 isn't on the live database, and no app uses any of this yet. The plan is in Ballad's repo, and the shared part is in the suite's (Monospace-Suite_Electron, `workers/files`, on the branch `files/worker`).
+**Where it stands:** phases 0, 1 and 2 are built and tested on this computer. Nothing of phases 1 and 2 is live yet, and the version of Ballad with phase 2 needs it live first. The plan is in Ballad's repo, and the shared part is in the suite's (Monospace-Suite_Electron, `workers/files`, on the branch `files/worker`).
 
 ## Why it fits the suite
 
@@ -97,10 +97,10 @@ Rows in `files.objects` outlive the account they belong to: they're how the clea
 - **Who can open it:** nobody else. A file deleted from a Harmony message stops opening for everyone the moment it's deleted.
 - **Getting one back** happens in the app it came from: sealed files have names that mean nothing outside it. Each app gains that as it moves.
 - **On the website**, the trash lists each file's app, size, the day it was deleted and the day it goes, and can be **filtered by app**. Harmony's and Overture's files show their names. Sealed ones say **Encrypted File** and **Open Ballad To See Names** (or whichever app), and deleting one warns that its name can't be shown and that it can't be undone.
-- **Restore from the website is a request the app carries out.** The server can't put a sealed file back where it was, because what points to it is sealed too. So **Restore** marks the file **Waiting For Ballad**, and the app does it the next time it's open, online, signed in and unlocked, on any of the person's computers. An app that's already open does it right away.
+- **Restore from the website is a request the app carries out.** The server can't put a sealed file back where it was, because what points to it is sealed too. So **Restore** marks the file **Waiting For Ballad**, and the app does it the next time it's open, online, signed in and unlocked, on any of the person's computers. An app that's already open does it within a minute.
   - Only one computer carries it out, and it's marked done only once the file is back in place. A crash partway leaves it waiting.
   - A waiting file isn't deleted when its time in the trash is up, and **Empty Trash** leaves it alone. It can wait until 30 days after it was deleted, never longer, and the website shows that date. The request can be canceled until it's done.
-  - If the place it came from is gone, the app keeps the file and asks where to put it.
+  - If the place it came from is gone, the app says so, hands the request back (another of the person's computers may have the place), and offers **Save A Copy…**.
   - It takes no extra room, since a file in the trash is already counted.
   - Only the person whose storage it is can ask.
 - **Empty Trash**, for one app or all, in each app's settings and on the website. It asks first, says it can't be undone, and gives the room back at once. An upload refused for want of room offers it too.
@@ -141,9 +141,16 @@ Each ends with its tests passing and is useful to stop at. Pushing migrations an
 
    **Found on the way, for phase 1:** a file deleted within 15 minutes of its upload could be put back by sending the same upload ticket again, taking room nobody counts. So the database must hand out a delete only once the upload's ticket has expired, or delete a second time after that.
 1. **The shared part**, in the suite's repo: the migration (files, trash time, limits by plan, and usage by app), the Worker, the cleanup, and tests: who can do what, room under two uploads at once, forged and reused tickets and receipts, a trash time changed both ways, nothing past 30 days, a restore asked for while the cleanup or Empty Trash runs, a deleted account leaving nothing. Changes nothing for any app.
-   **Built, December 29, 2026** (`supabase/migrations/0048_files.sql`, `supabase/functions/clean-files`, `workers/files`): 136 checks of the database's rules pass, and 28 tests of the Worker, most of the new ones with the real database, Worker and cleanup together. With 38,000 files in the list, granting an upload or signing a hundred links takes about 12 ms, and the account page about 40 ms.
+   **Built, December 29, 2026** (`supabase/migrations/0051_files.sql`, `supabase/functions/clean-files`, `workers/files`): 139 checks of the database's rules pass, and 28 tests of the Worker, most of the new ones with the real database, Worker and cleanup together. With 38,000 files in the list, granting an upload or signing a hundred links takes about 12 ms, and the account page about 40 ms.
    Not done yet: pushing it live, and deploying the function with its schedule. Neither is needed before phase 2 is ready.
 2. **Ballad first.** One client, and its file code is behind one interface (`putFile`, `getFile`, `deleteFiles` in `main/table/cloud/server.ts`) with a stand-in server for tests. Table files, players' files and own files, plus the trash and the storage and account page in Settings, which each app after it gains as it moves. The limits lowered in 0045 to fit Supabase's 1 GB can go up again.
+   **Built, December 29, 2026** (the suite's `supabase/migrations/0052_ballad_files.sql`; Ballad's `main/cloud/storage.ts`, `main/table/cloud/own.ts` and `ownTrash.ts`, and Settings → **Storage**).
+   - **Limits:** 2 GB of files a table and 256 MB a player at a table, as before 0045, inside the GM's 5 GB. What a person's own files and all of a GM's tables could take apart is gone: the account's one limit covers them.
+   - **What goes to the trash:** the pictures and music of what a person deletes for good (from Ballad's Trash). A picture replaced by another, and a file nothing has shown for a week, go at once. A table's files never go there: they're copies the GM's computer made for the players.
+   - **Taking a campaign offline trashes nothing.** Its pictures stay in the GM's account until the map, or the campaign, is deleted for good, because another of the GM's computers may not have fetched them yet.
+   - **Restoring** puts back the record that showed the file (the map, the character) and then the file. A sealed note kept with the trashed file says what it was.
+   - **Nothing is tidied** while the account holds something this version of Ballad can't read.
+   - **Files on the old storage aren't copied.** Each computer that has a file sends it again, once. One that's only in the old bucket, on no computer, would be lost, so open Ballad on each computer you test with.
 3. **The website's storage and account page.** It only needs phase 1; with Ballad moved there's something to show.
 4. **Harmony.** Attachments and their links; pictures and video straight from the Worker. Measure requests a day here: this is the app that decides when Workers Paid is worth it.
 5. **Overture**, then **Libretto** (its desktop and Expo clients together).
@@ -163,7 +170,13 @@ For phase 0, done:
 2. Set a billing alert.
 3. Sign in to Cloudflare's tool (`wrangler login`) on this computer. I can then make the buckets and deploy the Worker, when you say so.
 
-Before phase 2 goes live: make the shared secret and put it in both places (I'll write a script that does it without showing it), push the migrations, deploy `clean-files`, `account-deletion-check` and the Worker, and run `snippets/schedule_clean_files.sql` once.
+Before phase 2 goes live, in this order:
+
+1. Make the shared secret and put it in both places. I'll write a script that does it without showing it.
+2. Deploy the Worker, with its real bucket.
+3. Push the migrations (`0051` and `0052`). From then on a Ballad from before phase 2 can't add files to the cloud.
+4. Deploy `clean-files` and `account-deletion-check`, and run `snippets/schedule_clean_files.sql` once.
+5. Install the new Ballad on every computer you test with.
 
 No domain is needed. The Worker's free `workers.dev` address will do, and a domain can replace it later.
 
