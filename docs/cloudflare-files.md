@@ -12,7 +12,7 @@ Every app of the suite keeps its cloud files in Supabase Storage today. This pla
 - **No promise that data stays in the EU.**
 - **Every app has testers only**, so each one switches at once, with no version that works both ways.
 
-**Where it stands:** phase 0 is done and the answer is go; no app uses any of this yet. The plan is in Ballad's repo, and the shared part is in the suite's (Monospace-Suite_Electron, `workers/files`, on the branch `files/worker`).
+**Where it stands:** phases 0 and 1 are built and tested on this computer. Phase 1 isn't on the live database, and no app uses any of this yet. The plan is in Ballad's repo, and the shared part is in the suite's (Monospace-Suite_Electron, `workers/files`, on the branch `files/worker`).
 
 ## Why it fits the suite
 
@@ -68,7 +68,8 @@ The catch is that every request goes through the Worker, so its daily limit coun
 ### The rules that keep it safe
 
 - **An object's name is a new random id every time**, never the file's own name. A file replaced is a new object and the old one is deleted, so nothing is ever overwritten and an old ticket can't reach a new file.
-- **Room is taken when the upload is granted**, at the size asked for, one at a time per owner. An upload never finished gives its room back within a day.
+- **Room is taken when the upload is granted**, at the size asked for, one at a time per owner. Asked for again before it arrives, it's the same upload and takes no more. One never finished gives its room back within a day.
+- **An upload can't finish more than an hour after its ticket ends.** The Worker takes a later one away again. So 80 minutes after an upload is granted, nothing more can arrive for it, and a file deleted sooner keeps its room until it's deleted once more after that.
 - **Room is given back only on the Worker's receipt**, so saying a file was deleted doesn't free it. A file in the trash still takes room.
 - **A sent-again upload is harmless.** The Worker writes only if nothing is there; if the object is already there at that size, it gives the receipt again.
 - **Tickets are short:** 15 minutes to upload, 5 to download, an hour for Harmony's links (as now). Someone removed from a server or a table can use a ticket they already have until then, which is how signed links work today.
@@ -82,11 +83,13 @@ A `files` schema: `files.objects` (id, app, name, owner, size, hash, content typ
 
 Each app keeps its own rules. A grant asks the app's own function (`ballad.can_add_file`, `libretto.can_edit`, `harmony_attachment_readable` and the rest). The functions that count bytes or list files are changed to read `files.objects`, app by app as each moves.
 
-Rows in `files.objects` must outlive the account they belong to: they're how the nightly cleanup knows what to delete. The nightly `delete-due-accounts` gets delete tickets from the database and sends them to the Worker, alongside the old buckets until those are empty.
+Rows in `files.objects` outlive the account they belong to: they're how the cleanup knows what to delete.
+
+**The cleanup is a function of its own, `clean-files`, run every hour** rather than with the nightly `delete-due-accounts`. Trash then goes within the hour of its time, a file deleted soon after its upload gives its room back the same hour, and a few runs can fail with nothing kept past 30 days. It gets delete tickets from the database, sends them to the Worker and hands back the receipts. The daily check that watches account deletion watches it too.
 
 ## Deleted files: the cloud trash
 
-- **How long:** 7 days unless the person chooses otherwise: **Don't Keep**, 1, 3, 7, 14 or 30 days. The database refuses more than 30, and the cleanup removes a file on its last run *before* its 30 days are up, never after.
+- **How long:** 7 days unless the person chooses otherwise: **Don't Keep**, 1, 3, 7, 14 or 30 days. The database refuses more than 30, and the cleanup removes a file 6 hours *before* its 30 days are up, never after.
 - **One choice or several:** the choice belongs to the account and every app follows it. An app's settings can turn that off (**Use The Same Time In Every App**) and pick its own. Both are kept with the account, because the server does the deleting, so an app's own choice also holds on the person's other computers.
 - **A change counts for what's already in the trash.** A shorter time says first how many files would go, and how big they are.
 - **What goes in:** files a person deletes. What an app tidies by itself doesn't: a picture replaced by a newer copy, an upload never finished, files sealed with a key that's gone. Those go at once.
@@ -109,7 +112,7 @@ This is for files. Deleted records (pages, messages, characters) follow each app
 
 The limits today were each app's own, and three apps have none in bytes: Overture has no limit at all, Harmony counts 20,000 files a person (up to 500 GB), and Nocturne 6,500 (up to 78 GB). With storage that bills by the GB, every app needs one.
 
-**While testing: 5 GB an account**, one amount shared by every app, with an app's own limit inside it where one is needed (Ballad's per table and per player). Amounts are kept in a table by plan, not written into functions, so they can change without a migration and a paid plan can have more. The limit for release is decided later, with costs and pricing.
+**While testing: 5 GB an account**, one amount shared by every app, with an app's own limit inside it where one is needed (Ballad's per table and per player). Amounts are kept in a table by plan, not written into functions, so they can change without a migration and a paid plan can have more. Each account can also have 20,000 files at most, so that empty files can't fill the database. The limit for release is decided later, with costs and pricing.
 
 - **What it could cost:** R2's free 10 GB covers two testers who fill theirs. Ten full accounts are 50 GB, about $0.75 a month.
 - **It covers files on R2.** Supabase Free holds 1 GB of files for every app together, so an app that hasn't moved yet keeps the limits it has now. Records (pages, messages, characters) are in Supabase's database, which is much smaller, and keep their own limits too.
@@ -138,6 +141,8 @@ Each ends with its tests passing and is useful to stop at. Pushing migrations an
 
    **Found on the way, for phase 1:** a file deleted within 15 minutes of its upload could be put back by sending the same upload ticket again, taking room nobody counts. So the database must hand out a delete only once the upload's ticket has expired, or delete a second time after that.
 1. **The shared part**, in the suite's repo: the migration (files, trash time, limits by plan, and usage by app), the Worker, the cleanup, and tests: who can do what, room under two uploads at once, forged and reused tickets and receipts, a trash time changed both ways, nothing past 30 days, a restore asked for while the cleanup or Empty Trash runs, a deleted account leaving nothing. Changes nothing for any app.
+   **Built, December 29, 2026** (`supabase/migrations/0048_files.sql`, `supabase/functions/clean-files`, `workers/files`): 136 checks of the database's rules pass, and 28 tests of the Worker, most of the new ones with the real database, Worker and cleanup together. With 38,000 files in the list, granting an upload or signing a hundred links takes about 12 ms, and the account page about 40 ms.
+   Not done yet: pushing it live, and deploying the function with its schedule. Neither is needed before phase 2 is ready.
 2. **Ballad first.** One client, and its file code is behind one interface (`putFile`, `getFile`, `deleteFiles` in `main/table/cloud/server.ts`) with a stand-in server for tests. Table files, players' files and own files, plus the trash and the storage and account page in Settings, which each app after it gains as it moves. The limits lowered in 0045 to fit Supabase's 1 GB can go up again.
 3. **The website's storage and account page.** It only needs phase 1; with Ballad moved there's something to show.
 4. **Harmony.** Attachments and their links; pictures and video straight from the Worker. Measure requests a day here: this is the app that decides when Workers Paid is worth it.
@@ -158,7 +163,7 @@ For phase 0, done:
 2. Set a billing alert.
 3. Sign in to Cloudflare's tool (`wrangler login`) on this computer. I can then make the buckets and deploy the Worker, when you say so.
 
-Before phase 2 goes live: make the shared secret and put it in both places (I'll write a script that does it without showing it), and push the migrations.
+Before phase 2 goes live: make the shared secret and put it in both places (I'll write a script that does it without showing it), push the migrations, deploy `clean-files`, `account-deletion-check` and the Worker, and run `snippets/schedule_clean_files.sql` once.
 
 No domain is needed. The Worker's free `workers.dev` address will do, and a domain can replace it later.
 
@@ -170,7 +175,7 @@ Nothing holds up the build. Before release: the storage limit for each plan, onc
 
 - **The Worker's daily limit is shared.** Past 100,000 requests on the Free plan, files stop loading in every app until midnight UTC. Move to Workers Paid before going live.
 - **One more service to be down.** Files fail while everything else works, so each app must say so and let people try again, as Ballad's **Loading Map…** and **Retry** do.
-- **A deletion past the trash is final.** I found no object versioning in R2's docs, so the cleanup gets the closest testing, and stops and reports if a run would delete far more than usual.
+- **A deletion past the trash is final.** I found no object versioning in R2's docs, so the cleanup gets the closest testing. If more than 5,000 trashed files run out of time at once it deletes none of them, and the daily check says so.
 - **The shared secret leaking** would open every file to whoever knows its id. Tickets name which secret signed them, so it can be changed with no gap.
 - **A free-for-all on downloads.** Egress costs nothing, but reads and requests do past the free amounts, so the Worker counts them by app.
 
