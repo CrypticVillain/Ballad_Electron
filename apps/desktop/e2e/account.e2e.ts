@@ -34,7 +34,7 @@ describe('the Monospace account', () => {
   const status = (): Promise<CloudStatus> => t.win.evaluate(() => (window as unknown as { api: { cloud: { status(): Promise<CloudStatus> } } }).api.cloud.status());
 
   test('without a cloud in this copy, Account Settings says signing in isn’t set up, and nothing else of it shows', async () => {
-    assert.deepEqual(await status(), { available: false, email: null, name: '', linked: null, key: 'checking', deletion: null, note: null });
+    assert.deepEqual(await status(), { available: false, email: null, name: '', linked: null, key: 'checking', rootKey: false, deletion: null, note: null });
     await menu().click();
     const shown = await t.win.getByRole('menu').innerText();
     assert.doesNotMatch(shown, /Monospace/, 'the account menu names no Monospace account');
