@@ -67,7 +67,7 @@ import { inviteParts, REFUSED_NOTE, STALE_NOTE, type JoinedCampaign, type JoinOf
 import type { TableIntent } from '../../../shared/table/protocol';
 import { renamed } from '../referee';
 import type { VaultFile } from '../transport';
-import { AWAY_AFTER, CAPS, Counts, fitsLive, FRESH, IDLE_AWAY_AFTER, IDLE_EVERY, IN_WINDOW, isLiveFrame, PLAYER_AWAY_AFTER, PRESENCE_EVERY, WAKE_WAIT, WINDOW, framed, paced } from './live';
+import { AWAY_AFTER, CAPS, Counts, fitsLive, FRESH, IDLE_AWAY_AFTER, IDLE_EVERY, IN_WINDOW, isLiveFrame, PLAYER_AWAY_AFTER, PRESENCE_EVERY, ROLL, Roll, WAKE_WAIT, WINDOW, framed, paced } from './live';
 import { grantFresh, grantHolds, notBefore, openRoster, replaces, type GmPlace, type Roster } from './roster';
 import { fileKey, fileName, linkKeys, openCard, openKeys, openLiveFrame, openPlayerKey, openSigned, sealFile, sealLiveFrame, type Card } from './sealing';
 import { CloudError, GM_TOPIC, measureClock, type TableChannel, type TableServer } from './server';
@@ -221,6 +221,8 @@ export class TableGuest {
   /** Who else is at the table: when each of each player's computers (by its session) last said so (this computer's clock), and whether it's watching. */
   private readonly presence = new Map<string, Map<string, { at: number; watching: boolean; idle?: boolean }>>();
   private presenceBeat: ReturnType<typeof setInterval> | null = null;
+  /** Who's connected, as the server says (a computer that crashed says nothing itself). */
+  private readonly roll = new Roll(() => this.now(), () => !this.closed && this.deps.told?.());
   /** The table's files on this computer (phase 4), if it keeps them. */
   readonly files: GuestFiles | null;
   private filesChanged = true;
@@ -372,11 +374,12 @@ export class TableGuest {
 
   private listen() {
     // (The table's topic, and this player's own: what's for them alone. One pace for both, and for what's said to the referees.)
-    const channel = framed(paced(this.deps.server.channel(this.space, { mine: true })), () => this.now());
+    const channel = framed(paced(this.deps.server.channel(this.space, { mine: true, as: this.session })), () => this.now());
     this.channel = channel;
     channel.join(
       (m) => {
-        if (m.event === 'view' || m.event === 'here' || m.event === 'verdict' || m.event === 'presence' || m.event === 'open') this.onLive(m.event, m.payload);
+        if (m.event === ROLL) this.roll.take(m.payload);
+        else if (m.event === 'view' || m.event === 'here' || m.event === 'verdict' || m.event === 'presence' || m.event === 'open') this.onLive(m.event, m.payload);
         else if (m.event === 'records') void this.pull().catch(() => {});
         else if (m.event === 'people') void this.check().catch(() => {});
       },
@@ -582,6 +585,7 @@ export class TableGuest {
     const away = !this.gmHere();
     const restarted = this.gmSession !== null && this.gmSession !== session;
     this.gmSession = session;
+    this.roll.heard(session);
     this.state.seen = this.now();
     // (Its Ballad quit, and said so: nobody runs the table from now, without waiting for its silence to say it.)
     if (event === 'here' && data.left === true) {
@@ -647,6 +651,7 @@ export class TableGuest {
   /** One of another player's computers says it's at the table (or, `left`, gone): by its session (phase 6: one person, counted by computer). */
   private saw(user: string, session: string, data: Record<string, unknown>) {
     const before = this.personNow(user);
+    this.roll.heard(session);
     const theirs = this.presence.get(user) ?? new Map<string, { at: number; watching: boolean; idle?: boolean }>();
     this.presence.set(user, theirs);
     // A computer that just joined (`hi`) hasn't heard who's here: answered, so it needn't wait for this one's next beat
@@ -669,7 +674,7 @@ export class TableGuest {
   /** Whether another player is here (any computer of theirs said so lately), watching, on how many computers. */
   private personNow(user: string): { here: boolean; watching: boolean; computers: number } {
     const now = this.now();
-    const fresh = [...(this.presence.get(user)?.values() ?? [])].filter((p) => now - p.at < (p.idle ? IDLE_AWAY_AFTER : PLAYER_AWAY_AFTER));
+    const fresh = [...(this.presence.get(user) ?? [])].filter(([k, p]) => now - p.at < (p.idle ? IDLE_AWAY_AFTER : PLAYER_AWAY_AFTER) && !this.roll.away(k)).map(([, p]) => p);
     return { here: fresh.length > 0, watching: fresh.some((p) => p.watching), computers: fresh.length };
   }
 
@@ -1009,7 +1014,7 @@ export class TableGuest {
   /** Whether the GM's Ballad is running now (heard from lately). */
   gmHere(): boolean {
     // (An idle table's computer says it's here only every IDLE_EVERY.)
-    return !this.gmLeft && this.state.seen !== null && this.now() - this.state.seen < (this.gmIdle ? IDLE_AWAY_AFTER : AWAY_AFTER);
+    return !this.gmLeft && !this.roll.away(this.gmSession) && this.state.seen !== null && this.now() - this.state.seen < (this.gmIdle ? IDLE_AWAY_AFTER : AWAY_AFTER);
   }
 
   /** The campaign as this computer has it, as a vault (what Play's window loads), as this account here sees it. */
@@ -1063,6 +1068,7 @@ export class TableGuest {
 
   close(): void {
     this.closed = true;
+    this.roll.close();
     if (this.flushTimer) clearTimeout(this.flushTimer);
     if (this.helloAgain) clearTimeout(this.helloAgain);
     if (this.waking) clearTimeout(this.waking);

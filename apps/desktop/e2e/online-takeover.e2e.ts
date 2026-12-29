@@ -152,4 +152,14 @@ describe('the GM on two computers: one runs the table, the other takes it over',
     await bar.locator('li[data-here="no"]').waitFor({ timeout: 10_000 });
     await gone;
   });
+
+  test('the laptop crashes: it says nothing, and the desktop’s bar has the table back within half a minute, not minutes', async () => {
+    const term = referee()!.term;
+    // (Killed, as a crash or a pulled plug is: only the server can tell it's gone.)
+    const gone = new Promise<void>((resolve) => laptop.app.process().once('exit', () => resolve()));
+    process.kill(await laptop.app.evaluate(() => process.pid), 'SIGKILL');
+    await gone;
+    await slowly('the desktop runs the table', () => referee()!.term === term + 1);
+    await standby(desktopPlay).waitFor({ state: 'detached' });
+  });
 });

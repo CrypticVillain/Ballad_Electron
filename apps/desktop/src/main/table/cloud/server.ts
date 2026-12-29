@@ -73,7 +73,11 @@ export type ChannelEvent = { event: string; payload: Record<string, unknown> };
  */
 export const GM_TOPIC = 'gm';
 /** Which topics a computer listens on besides the table's own: its person's (`mine`), and the referees' (`gm`: a computer that may run the table). */
-export type Hears = { mine?: boolean; gm?: boolean };
+/**
+ * `as`: the session this computer speaks as, which the server lists to the others while it's connected (live.ts Roll):
+ * the list comes to `heard` as the event `roll` whenever somebody comes or goes.
+ */
+export type Hears = { mine?: boolean; gm?: boolean; as?: string };
 
 /**
  * A table's live channel (`ballad-table:<space>` and the topics above, as one): only the people let in hear it or

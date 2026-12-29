@@ -219,6 +219,75 @@ export const IDLE_EVERY = 5 * 60_000;
 export const IDLE_AWAY_AFTER = 12.5 * 60_000;
 export const IDLE_GRACE = 30_000;
 export const WAKE_WAIT = 12_000;
+/**
+ * A computer that crashed, lost its power or its network says nothing. The server notices, though: the connection
+ * it was on the channel by is gone, and it tells the others (Realtime's own presence, said only when somebody comes or
+ * goes: nothing is sent meanwhile). Off the server's list for this long (a connection that drops is back sooner), a
+ * computer is away, whatever it last said and however long that would have counted.
+ */
+export const GONE_WAIT = 10_000;
+/** What the server says of who's on the channel comes as this event (`s`: their sessions). It's no message of anybody's. */
+export const ROLL = 'roll';
+/**
+ * The server's list of the sessions on the channel, as this computer has heard it. It isn't signed, so it only ever
+ * says that somebody seen on it isn't there any more (a server can keep anybody's messages back anyway): a session
+ * never on it (an older Ballad's, or one the server didn't take) goes by what it says and the times above, as before.
+ */
+export class Roll {
+  private readonly on = new Set<string>();
+  private readonly off = new Map<string, number>();
+  private readonly timers = new Set<ReturnType<typeof setTimeout>>();
+  /** `changed`: somebody is away now, or back. */
+  constructor(
+    private readonly now: () => number,
+    private readonly changed: () => void,
+  ) {}
+  /** The list as it is now. */
+  take(payload: Record<string, unknown>): void {
+    if (!Array.isArray(payload.s)) return;
+    const list = new Set(payload.s.slice(0, 500).filter((x): x is string => typeof x === 'string' && /^[\w-]{8,64}$/.test(x)));
+    let back = false;
+    for (const s of list) {
+      if (this.away(s)) back = true;
+      this.off.delete(s);
+      this.on.add(s);
+    }
+    let left = false;
+    for (const s of this.on) {
+      if (list.has(s)) continue;
+      this.on.delete(s);
+      this.off.set(s, this.now());
+      left = true;
+    }
+    while (this.off.size > 500) this.off.delete(this.off.keys().next().value!);
+    if (left) {
+      const timer = setTimeout(() => {
+        this.timers.delete(timer);
+        this.changed();
+      }, GONE_WAIT + 50);
+      timer.unref?.();
+      this.timers.add(timer);
+    }
+    if (back) this.changed();
+  }
+  /** It said something: it's there, whatever the list says. */
+  heard(session: string): void {
+    this.off.delete(session);
+  }
+  /** When it went off the list, if it's off it. */
+  since(session: string | null): number | undefined {
+    return session === null ? undefined : this.off.get(session);
+  }
+  /** Whether it's been off the list for long enough to be away. */
+  away(session: string | null): boolean {
+    const at = this.since(session);
+    return at !== undefined && this.now() - at >= GONE_WAIT;
+  }
+  close(): void {
+    for (const t of this.timers) clearTimeout(t);
+    this.timers.clear();
+  }
+}
 /** How many of what went live to one audience the GM's computer keeps, to send again to somebody who missed it. */
 export const RECENT_MOST = 200;
 /** Every event the channel carries. */

@@ -17,7 +17,7 @@ import { tableMessage } from '../../../shared/table/protocol';
 import { applyChanges, type VaultFile } from '../transport';
 import { cloudTable } from './fakeTable';
 import { HERE_EVERY, TableHost, type HostState } from './host';
-import { AWAY_AFTER, CAPS, IDLE_AWAY_AFTER, IDLE_EVERY, IDLE_GRACE, PLAYER_AWAY_AFTER, WAKE_WAIT } from './live';
+import { AWAY_AFTER, CAPS, GONE_WAIT, IDLE_AWAY_AFTER, IDLE_EVERY, IDLE_GRACE, PLAYER_AWAY_AFTER, WAKE_WAIT } from './live';
 import { readLedger } from './ledger';
 
 const GM = { id: 'gwen-local', name: 'Gwen', email: '' };
@@ -38,10 +38,12 @@ const vault = (): VaultFile => ({
 const xOf = (v: VaultFile, id: string) => (v.tokens as Record<string, { x: number } | undefined>)[id]?.x;
 
 /** A GM and Sam at a table, the clock the test's own; `play`: whether their Play windows are on it. */
-async function table() {
+async function table(rolls = false) {
   mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() });
   const play = { gm: false, sam: false };
   const t = await cloudTable({ gm: GM, player: SAM, gmVault: vault(), playerVault: { version: 12 }, worldId: 'w1', gmUser: GM_USER, playerUser: SAM_USER });
+  // (Whether the server tells who's connected: not, as with an older Ballad's computers, unless a test asks.)
+  if (rolls) t.cloud.tellWho();
   // (Each computer's own Play window, as main/table/online.ts tells them: said at once when it opens or closes.)
   const open = (who: 'gm' | 'sam', on: boolean) => {
     play[who] = on;
@@ -177,6 +179,92 @@ test('an idle table whose computer is gone and nobody plays: a computer waiting 
     assert.equal(lap.idle, true, 'and it runs the table idle: nobody plays');
   } finally {
     lap.close();
+    k.end();
+  }
+});
+
+test('a crash while nobody plays: the server says who’s gone, so it shows in seconds, and a computer waiting takes over after its usual wait', async () => {
+  const k = await table(true);
+  const { t } = k;
+  const { lap } = await k.laptop();
+  const samAtLaptop = () => lap.people().find((p) => p.name === 'Sam')!.here;
+  try {
+    await k.pass(IDLE_GRACE + 2 * HERE_EVERY + 1000);
+    // Knowing it costs nothing while nobody comes or goes.
+    const from = t.cloud.counted.length;
+    await k.pass(4 * 60_000, 1000);
+    assert.deepEqual(t.cloud.counted.slice(from), []);
+    assert.deepEqual([t.host.idle, t.guest.gmHere(), k.sam().here, lap.referee], [true, true, true, false]);
+    // The desktop crashes (it says nothing).
+    t.gmAway();
+    await k.pass(GONE_WAIT - 1000);
+    assert.equal(t.guest.gmHere(), true, 'not at once: a connection that drops is back in a moment');
+    await k.pass(2000);
+    assert.equal(t.guest.gmHere(), false, 'ten seconds, not twelve minutes');
+    assert.equal(lap.referee, false);
+    await k.pass(CAPS.quiet + 1000);
+    assert.equal(lap.referee, true, 'and the laptop runs the table 20 s later');
+    await k.pass(1000);
+    assert.equal(t.guest.gmHere(), true);
+    // Sam's crashes too.
+    await k.pass(2 * HERE_EVERY + IDLE_GRACE);
+    assert.equal(samAtLaptop(), true);
+    t.guest.close();
+    await k.pass(GONE_WAIT + 1000);
+    assert.equal(samAtLaptop(), false);
+  } finally {
+    lap.close();
+    k.end();
+  }
+});
+
+test('a connection that drops and comes back isn’t a crash: nobody shows as gone, or not for longer than it lasts, and an idle table isn’t taken over for it', async () => {
+  const k = await table(true);
+  const { t } = k;
+  const { lap } = await k.laptop();
+  const others = [...t.cloud.listening.get(t.host.space)!];
+  const desktop = others.find((l) => l.as === t.host.sessionId)!;
+  const roll = (on: boolean) => {
+    const s = others.filter((l) => on || l !== desktop).map((l) => l.as);
+    for (const l of others) if (l !== desktop) l.heard({ event: 'roll', payload: { s } });
+  };
+  try {
+    await k.pass(IDLE_GRACE + 2 * HERE_EVERY + 1000);
+    roll(false);
+    await k.pass(5000);
+    roll(true);
+    await k.pass(60_000, 1000);
+    assert.deepEqual([t.guest.gmHere(), lap.referee], [true, false], 'back within ten seconds: nothing showed');
+    // For longer: it shows as gone meanwhile, and as here once it's back, with nothing said by anybody.
+    roll(false);
+    await k.pass(GONE_WAIT + 5000);
+    assert.equal(t.guest.gmHere(), false);
+    roll(true);
+    assert.equal(t.guest.gmHere(), true);
+    await k.pass(CAPS.quiet + 30_000, 1000);
+    assert.equal(lap.referee, false, 'back before the laptop’s wait was over: still the desktop’s, silent as an idle table is');
+    // A list that isn't one, and one that never had somebody: nobody's gone for it.
+    for (const l of others) for (const s of [undefined, 'x', [1, null, {}]]) l.heard({ event: 'roll', payload: { s } });
+    assert.equal(t.guest.gmHere(), true);
+  } finally {
+    lap.close();
+    k.end();
+  }
+});
+
+test('a player’s crash in play shows in seconds too, and the table goes idle for it', async () => {
+  const k = await table(true);
+  const { t } = k;
+  k.open('sam', true);
+  try {
+    await k.pass(35_000);
+    assert.deepEqual([k.sam().here, k.sam().watching, t.host.idle], [true, true, false]);
+    t.guest.close();
+    await k.pass(GONE_WAIT + 1000);
+    assert.equal(k.sam().here, false);
+    await k.pass(IDLE_GRACE + 1000);
+    assert.equal(t.host.idle, true);
+  } finally {
     k.end();
   }
 });

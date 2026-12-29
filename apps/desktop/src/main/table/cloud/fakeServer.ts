@@ -18,7 +18,7 @@
  */
 import { tokenHash, type Bytes } from '../../../shared/cloud/seal';
 import { GM_FILES_MOST, OWN_FILES_MOST, OWN_RECORDS_MOST, PLAYER_FILES_MOST, TABLE_FILES_MOST, TABLE_RECORDS_MOST } from '../../../shared/table/media';
-import { RateLimited } from './live';
+import { RateLimited, ROLL } from './live';
 import { CloudError, GM_TOPIC, REFEREE_AUDIENCE, type ChannelEvent, type Hears, type FileAt, type MemberRow, type OwnRow, type RecordRow, type RefereeRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
 
 type Member = { role: TableRole; admitted: boolean; hello: Bytes | null; cogm?: boolean };
@@ -29,7 +29,7 @@ type Row = RecordRow & { tx: number };
  * Somebody listening on a table's channel: who, which connection of theirs (one for each computer: what one says, their
  * other computers hear), and on which topics ('table', their own id, GM_TOPIC).
  */
-type Listener = { user: string; conn: string; topics: Set<string>; heard: (m: ChannelEvent) => void };
+type Listener = { as?: string; user: string; conn: string; topics: Set<string>; heard: (m: ChannelEvent) => void };
 /** The table's own topic (everyone let in). */
 const TABLE_TOPIC = 'table';
 /** A live message as it went: on which topic of which table, from whom. */
@@ -113,6 +113,20 @@ export class FakeTableCloud {
    * no sender to count) and one for each computer that hears it on its topic. What a test adds up to see what a table costs.
    */
   readonly counted: { space: string; topic: string; event: string; from: string | null; n: number }[] = [];
+  /**
+   * Whether the server tells who's connected as they come and go (Realtime's presence; live.ts Roll), a message to each
+   * computer there. Off by default: the tests that don't ask for it are of a table without it (older Ballads).
+   */
+  rolls = false;
+  /** (For tests: from now on, starting with who's connected already.) */
+  tellWho() {
+    this.rolls = true;
+    for (const space of this.listening.keys()) this.roll(space);
+  }
+  private roll(space: string) {
+    if (!this.rolls) return;
+    this.tell(space, ROLL, null, { s: [...(this.listening.get(space) ?? [])].flatMap((l) => (l.as ? [l.as] : [])) });
+  }
   private tx = 0;
   private conns = 0;
 
@@ -506,11 +520,12 @@ export class FakeTableCloud {
             if (this.down || roleIn(id) === null) return status?.(false);
             // (0045: your own topic is yours to hear; the referees', only the GM's and the Co-GMs'.)
             const topics = new Set([TABLE_TOPIC, ...(hears.mine ? [user] : []), ...(hears.gm && isReferee(id) ? [GM_TOPIC] : [])]);
-            me = { user, conn, topics, heard };
+            me = { user, conn, topics, heard, ...(hears.as ? { as: hears.as } : {}) };
             const set = this.listening.get(id) ?? new Set<Listener>();
             set.add(me);
             this.listening.set(id, set);
             status?.(true);
+            this.roll(id);
           },
           send: async (event, payload, _key, to) => {
             const topic = to ?? TABLE_TOPIC;
@@ -535,8 +550,10 @@ export class FakeTableCloud {
             this.tell(id, event, user, payload, conn.startsWith('say ') ? conn.slice(4) : conn, topic);
           },
           leave: () => {
+            const was = me;
             if (me) this.listening.get(id)?.delete(me);
             me = null;
+            if (was) this.roll(id);
           },
         };
         return channel;

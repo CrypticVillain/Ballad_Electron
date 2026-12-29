@@ -35,6 +35,8 @@ const CALLS = ['spaces', 'createSpace', 'deleteSpace', 'keys', 'members', 'creat
 /** Serves a cloud in memory on 127.0.0.1 (a free port): its address, and how to stop it. */
 export function serveFakeCloud(cloud: FakeTableCloud): Promise<{ url: string; close: () => Promise<void> }> {
   const open = new Set<http.ServerResponse>();
+  // (As Realtime does: a copy of Ballad that's gone is gone from the list, however it went.)
+  cloud.rolls = true;
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const user = url.searchParams.get('user') ?? '';
@@ -43,7 +45,7 @@ export function serveFakeCloud(cloud: FakeTableCloud): Promise<{ url: string; cl
       res.write(': listening\n\n');
       // (Each copy of Ballad's channel is a connection of its own: what it says reaches the same person's other computer, never itself.)
       const hears = (url.searchParams.get('hears') ?? '').split(',');
-      const channel = cloud.channelAs(user, url.searchParams.get('space') ?? '', url.searchParams.get('conn') || `${user} http`, { mine: hears.includes('mine'), gm: hears.includes('gm') });
+      const channel = cloud.channelAs(user, url.searchParams.get('space') ?? '', url.searchParams.get('conn') || `${user} http`, { mine: hears.includes('mine'), gm: hears.includes('gm'), as: url.searchParams.get('as') || undefined });
       channel.join((m) => res.write(`data: ${JSON.stringify(m)}\n\n`), (live) => res.write(`data: ${JSON.stringify({ event: '$status', payload: { live } })}\n\n`));
       open.add(res);
       req.on('close', () => {
@@ -120,7 +122,7 @@ export function httpTableServer(base: string, me: string): TableServer {
           const signal = stop.signal;
           void (async () => {
             try {
-              const res = await fetch(`${base}/listen?user=${encodeURIComponent(me)}&space=${encodeURIComponent(space)}&conn=${conn}&hears=${[hears.mine ? 'mine' : '', hears.gm ? 'gm' : ''].filter(Boolean).join(',')}`, { signal });
+              const res = await fetch(`${base}/listen?user=${encodeURIComponent(me)}&space=${encodeURIComponent(space)}&conn=${conn}&hears=${[hears.mine ? 'mine' : '', hears.gm ? 'gm' : ''].filter(Boolean).join(',')}${hears.as ? `&as=${encodeURIComponent(hears.as)}` : ''}`, { signal });
               const reader = res.body!.getReader();
               const text = new TextDecoder();
               let buffer = '';

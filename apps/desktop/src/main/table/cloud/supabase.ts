@@ -10,19 +10,35 @@
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { fromBase64, fromBytea, toBase64, toBytea, type Bytes } from '../../../shared/cloud/seal';
 import { failure } from '../../cloud/failure';
-import { LIVE_EVENTS, RateLimited } from './live';
+import { LIVE_EVENTS, RateLimited, ROLL } from './live';
 import { CloudError, GM_TOPIC, type FileAt, type FileRoom, type MemberRow, type OwnRow, type RecordRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
 
 /** A table's topic on Realtime (server.ts): the table's own, or one person's or the referees' (`to`). */
 const topicOf = (space: string, to?: string) => (to ? `ballad-table:${space}:${to}` : `ballad-table:${space}`);
 /** A topic this client is subscribed to, and the sides of this computer that listen on it (the table's host and guest share one). */
 type Topic = { channel: RealtimeChannel; listeners: Set<Listening>; live: boolean };
-type Listening = { topic: Topic; heard: (m: { event: string; payload: Record<string, unknown> }) => void; told: () => void };
+type Listening = { as?: string; topic: Topic; heard: (m: { event: string; payload: Record<string, unknown> }) => void; told: () => void };
 const subscribed = new WeakMap<SupabaseClient, Map<string, Topic>>();
 const shared = (client: SupabaseClient): Map<string, Topic> => {
   let all = subscribed.get(client);
   if (!all) subscribed.set(client, (all = new Map()));
   return all;
+};
+
+/**
+ * This computer on the server's list of who's connected to a topic, by its sessions there (a Co-GM's computer has two).
+ * Not taken (over the rate): asked again a few times; never taken, the others go by what this computer says, as before.
+ */
+const listed = (topic: Topic, tries = 3): void => {
+  const s = [...topic.listeners].flatMap((l) => (l.as ? [l.as] : []));
+  if (!s.length) return;
+  void topic.channel
+    .track({ s })
+    .catch(() => 'error')
+    .then((said) => {
+      if (said === 'ok' || tries <= 1) return;
+      setTimeout(() => topic.live && topic.listeners.size && listed(topic, tries - 1), 5000).unref?.();
+    });
 };
 
 /** Storage's bucket for the table's sealed files (0038), and where one is in it. */
@@ -268,13 +284,20 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
                 topic = made;
                 all.set(name, made);
                 for (const event of LIVE_EVENTS) made.channel.on('broadcast', { event }, (m: { payload?: unknown }) => made.listeners.forEach((l) => l.heard({ event, payload: (m.payload && typeof m.payload === 'object' ? m.payload : {}) as Record<string, unknown> })));
+                // (Who's connected, as the server has it: on the table's own topic only.)
+                if (name === topics[0]) made.channel.on('presence', { event: 'sync' }, () => {
+                  const s = Object.values(made.channel.presenceState<{ s?: unknown }>()).flatMap((list) => list.flatMap((p) => (Array.isArray(p.s) ? p.s : [])));
+                  made.listeners.forEach((l) => l.heard({ event: ROLL, payload: { s } }));
+                });
                 made.channel.subscribe((s) => {
                   made.live = s === 'SUBSCRIBED';
+                  if (made.live) listed(made);
                   made.listeners.forEach((l) => l.told());
                 });
               }
-              const listening: Listening = { topic, heard, told };
+              const listening: Listening = { topic, heard, told, ...(name === topics[0] && hears.as ? { as: hears.as } : {}) };
               topic.listeners.add(listening);
+              if (topic.live && listening.as) listed(topic);
               mine.set(name, listening);
             }
             told();
@@ -317,7 +340,10 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
           joining++;
           for (const [name, l] of mine) {
             l.topic.listeners.delete(l);
-            if (l.topic.listeners.size || all.get(name) !== l.topic) continue;
+            if (l.topic.listeners.size || all.get(name) !== l.topic) {
+              if (l.as && l.topic.live) listed(l.topic);
+              continue;
+            }
             all.delete(name);
             void client.removeChannel(l.topic.channel);
           }

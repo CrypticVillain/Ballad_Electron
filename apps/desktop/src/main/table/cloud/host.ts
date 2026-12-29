@@ -82,7 +82,7 @@ import { fileKey, fileName, linkKeys, newPlayerKey, newRefereeKey, openFile, ope
 import { BATCH_MOST, CloudError, GM_TOPIC, measureClock, REFEREE_AUDIENCE, type RecordPut, type TableChannel, type TableServer } from './server';
 import { committed, partKey, partsOf, readLedger, type HeldRow, type PartRef, type PartRow, type PlayRow } from './ledger';
 import { campaignRecords } from './own';
-import { CAPS, Counts, fitsLive, FRAME_MOST, framed, FRESH, IDLE_AWAY_AFTER, IDLE_EVERY, IDLE_GRACE, isLiveFrame, paced, PLAYER_AWAY_AFTER, RECENT_MOST } from './live';
+import { CAPS, Counts, fitsLive, FRAME_MOST, framed, FRESH, GONE_WAIT, IDLE_AWAY_AFTER, IDLE_EVERY, IDLE_GRACE, isLiveFrame, paced, PLAYER_AWAY_AFTER, RECENT_MOST, ROLL, Roll } from './live';
 import { bytesFit, FILE_MOST, manifestHolds, mediaIn, mediaKind, type Manifest, type MediaKind, type TableRoom } from '../../../shared/table/media';
 import { HostFiles, sha, type HostFilesState } from './files';
 import { STALE_AFTER } from './guest';
@@ -538,8 +538,10 @@ export class TableHost {
     // (Play opened here on an idle table: its computer should answer now, and the usual wait starts.)
     if (this.refIdle && (this.deps.watching?.() ?? false)) this.woken();
     // (An idle table's computer says it's here rarely: its silence means nothing until that long has passed too.)
-    const after = (this.deps.quietAfter ?? (this.deps.gm ? CAPS.coGmQuiet : CAPS.quiet)) + (this.refIdle ? IDLE_AWAY_AFTER : 0);
-    if (this.now() - this.heard < after) return;
+    // (But the server said its connection is gone, and it hasn't come back: the usual wait, from when it was away.)
+    const gone = this.refIdle && this.roll.away(this.refSession) ? this.roll.since(this.refSession)! + GONE_WAIT : null;
+    const after = (this.deps.quietAfter ?? (this.deps.gm ? CAPS.coGmQuiet : CAPS.quiet)) + (this.refIdle && gone === null ? IDLE_AWAY_AFTER : 0);
+    if (this.now() - Math.max(this.heard, gone ?? this.heard) < after) return;
     this.taking = true;
     try {
       this.heard = this.now();
@@ -556,6 +558,10 @@ export class TableHost {
   private looked = Date.now();
   /** Whether the table's computer last said the table is idle (nobody's Play window on it: it beats rarely, phase 11). */
   private refIdle = false;
+  /** The session the table's computer last said it's here by. */
+  private refSession: string | null = null;
+  /** Who's connected, as the server says (a computer that crashed says nothing itself). */
+  private readonly roll = new Roll(() => this.now(), () => !this.closed && this.deps.told?.());
   /** Somebody's Play window is on a table its computer called idle: it should say it's here at once; the usual wait starts now. */
   private woken() {
     if (!this.refIdle) return;
@@ -922,11 +928,12 @@ export class TableHost {
   private listen() {
     // (The table's topic, the referees' (the players' intents come there), and, on the GM's own computers, the GM's own:
     // the answer to what one of them kept aside. One pace for all of them.)
-    const channel = framed(paced(this.deps.server.channel(this.space, { gm: true, mine: this.gmsOwn })), () => this.now());
+    const channel = framed(paced(this.deps.server.channel(this.space, { gm: true, mine: this.gmsOwn, as: this.session })), () => this.now());
     this.channel = channel;
     channel.join(
       (m) => {
-        if (m.event === 'people') void this.upkeep().catch(() => {});
+        if (m.event === ROLL) this.roll.take(m.payload);
+        else if (m.event === 'people') void this.upkeep().catch(() => {});
         else if (m.event === 'referee') void this.inLine(() => this.refereeChanged());
         else if (m.event === 'here') void this.hearHere(m.payload);
         // (Waiting: the table's computer wrote something. The server says so only for what didn't go live; a view heard says it too.)
@@ -957,6 +964,8 @@ export class TableHost {
       const data = (await openLiveFrame(payload, this.keys, this.space, 'here', sign).catch(() => undefined)) as { at?: unknown; idle?: unknown; left?: unknown } | undefined;
       if (data && typeof data.at === 'number' && Math.abs(this.now() - data.at) <= FRESH) {
         this.heard = this.now();
+        this.refSession = payload.f;
+        this.roll.heard(payload.f);
         // (Its Ballad quit, and said so: its silence from now on means what it means, the usual wait.)
         this.refIdle = data.idle === true && data.left !== true;
         // (What's kept aside for the computer that runs the table: again, until it answers.)
@@ -1825,7 +1834,7 @@ export class TableHost {
   private idleNow(): boolean {
     const now = this.now();
     let playing = this.deps.watching?.() ?? false;
-    for (const theirs of this.presence.values()) for (const p of theirs.values()) if (p.watching && now - p.at < PLAYER_AWAY_AFTER) playing = true;
+    for (const theirs of this.presence.values()) for (const [k, p] of theirs) if (p.watching && now - p.at < PLAYER_AWAY_AFTER && !this.roll.away(k)) playing = true;
     if (playing) this.playedAt = now;
     return now - this.playedAt >= IDLE_GRACE;
   }
@@ -1885,6 +1894,7 @@ export class TableHost {
    */
   private saw(user: string, session: string, data: Record<string, unknown>) {
     const before = this.personNow(user);
+    this.roll.heard(session);
     const theirs = this.presence.get(user) ?? new Map<string, Seen>();
     this.presence.set(user, theirs);
     const watching = data.watching === true && data.left !== true;
@@ -1906,7 +1916,7 @@ export class TableHost {
   /** Whether a player is here (any computer of theirs said so lately), watching (any one's Play window), on how many computers. */
   private personNow(user: string): { here: boolean; watching: boolean; computers: number } {
     const now = this.now();
-    const fresh = [...(this.presence.get(user)?.values() ?? [])].filter((p) => now - p.at < awayAfter(p));
+    const fresh = [...(this.presence.get(user) ?? [])].filter(([k, p]) => now - p.at < awayAfter(p) && !this.roll.away(k)).map(([, p]) => p);
     return { here: fresh.length > 0, watching: fresh.some((p) => p.watching), computers: fresh.length };
   }
 
@@ -2485,6 +2495,7 @@ export class TableHost {
     if (this.timer) clearTimeout(this.timer);
     if (this.retry) clearTimeout(this.retry);
     if (this.beating) clearInterval(this.beating);
+    this.roll.close();
     if (this.quietTimer) clearInterval(this.quietTimer);
     if (this.following) clearTimeout(this.following);
     this.files?.close();
