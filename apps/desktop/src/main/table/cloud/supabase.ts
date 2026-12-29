@@ -177,7 +177,7 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
         if (error) throw failure(error);
       }
     },
-    // (0046. A database without it has no such function: then a Co-GM's computer deletes nothing, as before.)
+    // (0047. A database without it has no such function: then a Co-GM's computer deletes nothing, as before.)
     deletesFiles: async (space) => (await call('deletes_files', { p_space: space }).catch(() => false)) === true,
     files: async (space) =>
       rows(await call('table_files', { p_space: space })).map((r) => {

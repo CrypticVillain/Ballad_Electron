@@ -4,7 +4,7 @@
  * computer (host.ts) and a player's (guest.ts) know only this:
  *
  *   supabase.ts     the real one, over Supabase's API and Realtime
- *                   (0040: a Co-GM runs the table; 0045: the directed topics, a quiet write, less room; 0046: a
+ *                   (0040: a Co-GM runs the table; 0045: the directed topics, a quiet write, less room; 0047: a
  *                   Co-GM's computer that runs the table deletes its files)
  *   fakeServer.ts   one in memory, for the tests (it keeps 0038's rules)
  *   wire.ts         the in-memory one over HTTP, for the end-to-end tests (two copies of Ballad)
@@ -143,11 +143,11 @@ export interface TableServer {
   putFile(space: string, at: FileAt, sealed: Bytes): Promise<'ok' | 'exists' | 'full'>;
   /** A sealed file, for whoever may read it (the table's: everyone let in; a player's: theirs and the GM's). Null: it isn't there. */
   getFile(space: string, at: FileAt): Promise<Bytes | null>;
-  /** The GM's, any of the table's; a player's, those in their own folder; (0046) a Co-GM's whose computer runs the table, any of the table's. */
+  /** The GM's, any of the table's; a player's, those in their own folder; (0047) a Co-GM's whose computer runs the table, any of the table's. */
   deleteFiles(space: string, files: FileAt[]): Promise<void>;
   /**
-   * Whether you may delete any of a table's files now: its GM, or (0046) a Co-GM whose computer runs the table. False
-   * too when the database hasn't 0046 (a Co-GM's computer then deletes nothing but its own, as before).
+   * Whether you may delete any of a table's files now: its GM, or (0047) a Co-GM whose computer runs the table. False
+   * too when the database hasn't 0047 (a Co-GM's computer then deletes nothing but its own, as before).
    */
   deletesFiles(space: string): Promise<boolean>;
   /** Every file at a table, and its size (the GM's, and a Co-GM's to ask). */

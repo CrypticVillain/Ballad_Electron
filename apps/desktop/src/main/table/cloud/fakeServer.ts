@@ -78,7 +78,7 @@ export class FakeTableCloud {
    * The room (0038's, as 0045 lowered it): the most a file may be (the bucket's limit), a table's files, all of one GM's
    * tables' together, a person's own, a player's at a table; and the sealed records a table and a person may keep.
    */
-  /** Whether the database has 0046 (a Co-GM whose computer runs the table deletes its files): false, as before it. */
+  /** Whether the database has 0047 (a Co-GM whose computer runs the table deletes its files): false, as before it. */
   coGmDeletes = true;
   limits = { file: 50 * 1024 * 1024, table: TABLE_FILES_MOST, gm: GM_FILES_MOST, own: OWN_FILES_MOST, player: PLAYER_FILES_MOST, records: TABLE_RECORDS_MOST, ownRecords: OWN_RECORDS_MOST };
   /** Who's on each table's channel. */
@@ -471,14 +471,14 @@ export class FakeTableCloud {
       },
       deleteFiles: async (id, list) => {
         const role = roleIn(id);
-        // (0046: a Co-GM whose computer runs the table deletes what the GM's would.)
+        // (0047: a Co-GM whose computer runs the table deletes what the GM's would.)
         const any = role === 'gm' || (this.coGmDeletes && runs(id));
         if (!role || (!any && list.some((at) => at.audience !== user))) throw new CloudError('denied', 'Only the table’s GM can do this');
         for (const at of list) this.files.delete(`${id}/${fileAt(id, at).audience}/${at.name}`);
       },
       deletesFiles: async (id) => {
         if (roleIn(id) === 'gm') return true;
-        // (A database without 0046 has no such function.)
+        // (A database without 0047 has no such function.)
         if (!this.coGmDeletes) throw new CloudError('other', 'Could not find the function ballad.deletes_files');
         return runs(id);
       },

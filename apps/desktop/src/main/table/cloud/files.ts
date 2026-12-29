@@ -165,7 +165,7 @@ export class HostFiles {
 
   /**
    * This computer runs the table from now (it took it over): what's at the table is asked afresh, since the computer
-   * that ran it meanwhile may have put files there and deleted others (0046: a Co-GM's tidies as the GM's does).
+   * that ran it meanwhile may have put files there and deleted others (0047: a Co-GM's tidies as the GM's does).
    */
   fresh() {
     this.there = null;

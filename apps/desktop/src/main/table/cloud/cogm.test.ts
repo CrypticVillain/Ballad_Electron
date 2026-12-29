@@ -1230,10 +1230,10 @@ test('a Co-GM’s own map on a scene nobody was shown, put there while their com
   }
 });
 
-// -- Phase 11: a Co-GM's computer that runs the table deletes what the GM's would (0046) ----------------------------
+// -- Phase 11: a Co-GM's computer that runs the table deletes what the GM's would (0047) ----------------------------
 
 for (const pushed of [true, false]) {
-  test(`a Co-GM’s computer running the table ${pushed ? 'tidies the table’s files and deletes a player’s portrait once taken (0046)' : 'deletes nothing while the database hasn’t 0046, and nothing breaks'}`, async () => {
+  test(`a Co-GM’s computer running the table ${pushed ? 'tidies the table’s files and deletes a player’s portrait once taken (0047)' : 'deletes nothing while the database hasn’t 0047, and nothing breaks'}`, async () => {
     let clock = Date.now();
     const now = () => clock;
     const [cellar, attic, face] = [`${randomUUID()}.png`, `${randomUUID()}.png`, `${randomUUID()}.png`];
@@ -1265,7 +1265,7 @@ for (const pushed of [true, false]) {
       }
       assert.deepEqual(media.player.get(`maps/${face}`), kitOwn.get(face), 'taken in by the computer that runs the table');
       assert.equal(rec(co.box.vault, 'pcs', 'kip')?.portrait, face);
-      // Taken: Kit's sealed copy at the table goes (0046), or waits for the GM's computer (without).
+      // Taken: Kit's sealed copy at the table goes (0047), or waits for the GM's computer (without).
       assert.equal(folder(t, KIT_USER).length, pushed ? 0 : 1);
       // Sam shows the cellar, then the attic in its place: the cellar's map is at the table for nothing.
       await samDoes(t, [scene(cellar)]);

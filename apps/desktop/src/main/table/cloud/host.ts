@@ -1517,7 +1517,7 @@ export class TableHost {
   private async tidy(now = false) {
     if (!this.files || this.closed) return;
     // A Co-GM's computer tidies only while it runs the table, knowing what the Co-GMs are told of (so it deletes
-    // nothing of that), and if the server lets it (0046: without it, tidying waits for the GM's own, as before).
+    // nothing of that), and if the server lets it (0047: without it, tidying waits for the GM's own, as before).
     if (!this.gmsOwn && (this.role !== 'referee' || !this.refKnown || !this.roster || !(await this.mayDelete()))) return;
     // (A file in the folder of somebody who isn't a Co-GM any more: gone at once, not in a week.)
     if (this.refGone.length) {
@@ -1539,7 +1539,7 @@ export class TableHost {
   private refUsed = new Map<string, RefFile>();
   /** A Co-GM's computer: whether `refUsed` is what the referee's records say now (it tidies only then). */
   private refKnown = false;
-  /** A Co-GM's computer: whether the server lets it delete the table's files while it runs the table (0046), as last asked. */
+  /** A Co-GM's computer: whether the server lets it delete the table's files while it runs the table (0047), as last asked. */
   private deletes: boolean | undefined;
   private async mayDelete(): Promise<boolean> {
     if (this.gmsOwn) return true;
@@ -2021,7 +2021,7 @@ export class TableHost {
         if (!bytes || bytes.length !== f.n || sha(bytes) !== f.h || !bytesFit(name, bytes)) continue;
         await media.write(kind, name, bytes);
         // (Taken: the player's copy at the table goes; the table gets the GM's, as any of theirs. A Co-GM's computer
-        // without 0046 can't: it stays until the GM's own tidies.)
+        // without 0047 can't: it stays until the GM's own tidies.)
         if (await this.mayDelete()) {
           await this.deps.server.deleteFiles(this.space, [{ audience: user, name: f.o }]).then(
             () => this.files?.forget(user, f.o),
