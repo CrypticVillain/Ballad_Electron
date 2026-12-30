@@ -152,6 +152,10 @@ Each ends with its tests passing and is useful to stop at. Pushing migrations an
    - **Nothing is tidied** while the account holds something this version of Ballad can't read.
    - **Files on the old storage aren't copied.** Each computer that has a file sends it again, once. One that's only in the old bucket, on no computer, would be lost, so open Ballad on each computer you test with.
 3. **The website's storage and account page.** It only needs phase 1; with Ballad moved there's something to show.
+
+   **Built, December 29, 2026** (the website's `components/site/storage.tsx` and `server/routers/storage.ts`; its switch is the suite's `supabase/migrations/0054_website_storage.sql`, off to begin with). Tried in a browser against the local database and Worker: every action, a phone-sized screen, and a delete with the Worker down, which the hourly cleanup finishes.
+
+   To go live: push `0054`, put the website's new version on production, then turn on **Cloud storage** at `/admin`.
 4. **Harmony.** Attachments and their links; pictures and video straight from the Worker. Measure requests a day here: this is the app that decides when Workers Paid is worth it.
 5. **Overture**, then **Libretto** (its desktop and Expo clients together).
 6. **Nocturne**, last: three clients in three languages.
@@ -170,13 +174,10 @@ For phase 0, done:
 2. Set a billing alert.
 3. Sign in to Cloudflare's tool (`wrangler login`) on this computer. I can then make the buckets and deploy the Worker, when you say so.
 
-Before phase 2 goes live, in this order:
+Phase 2 went live on December 29, 2026: the shared secret, the Worker with its own bucket (`monospace-files`), the migrations (`0051` to `0053`; `0053` fixes the cleanup, which Supabase's API refused), and the cleanup, every hour. What's left:
 
-1. Make the shared secret and put it in both places. I'll write a script that does it without showing it.
-2. Deploy the Worker, with its real bucket.
-3. Push the migrations (`0051` and `0052`). From then on a Ballad from before phase 2 can't add files to the cloud.
-4. Deploy `clean-files` and `account-deletion-check`, and run `snippets/schedule_clean_files.sql` once.
-5. Install the new Ballad on every computer you test with.
+1. Install the new Ballad on every computer you test with. One from before phase 2 can't add files to the cloud.
+2. Try it with two computers: a shared table's map and music, and a file deleted and restored.
 
 No domain is needed. The Worker's free `workers.dev` address will do, and a domain can replace it later.
 
