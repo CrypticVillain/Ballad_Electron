@@ -12,7 +12,7 @@ Every app of the suite keeps its cloud files in Supabase Storage today. This pla
 - **No promise that data stays in the EU.**
 - **Every app has testers only**, so each one switches at once, with no version that works both ways.
 
-**Where it stands:** phases 0, 1 and 2 are built and tested on this computer. Nothing of phases 1 and 2 is live yet, and the version of Ballad with phase 2 needs it live first. The plan is in Ballad's repo, and the shared part is in the suite's (Monospace-Suite_Electron, `workers/files`, on the branch `files/worker`).
+**Where it stands:** phases 0 to 4 are live: the Worker, the shared part, Ballad, the website's storage page and Harmony (its testers need the new version). The plan is in Ballad's repo, and the shared part is in the suite's (Monospace-Suite_Electron, `workers/files`).
 
 ## Why it fits the suite
 
@@ -157,6 +157,15 @@ Each ends with its tests passing and is useful to stop at. Pushing migrations an
 
    To go live: push `0054`, put the website's new version on production, then turn on **Cloud storage** at `/admin`.
 4. **Harmony.** Attachments and their links; pictures and video straight from the Worker. Measure requests a day here: this is the app that decides when Workers Paid is worth it.
+   **Live, December 30, 2026** (the suite's `supabase/migrations/0057_harmony_files.sql`; Harmony's `main/cloudFiles.ts`, `lib/restores.ts` and Settings → **Storage**). The live project had no Harmony files, so there's nothing to copy.
+   - **Who can open a file** hasn't changed: whoever sent it, and whoever can see where it was posted. It counts toward the storage of whoever sent it.
+   - **Deleting a message** puts its files in the sender's trash, whoever deleted it. Nobody else can open them from then on.
+   - **Restoring** puts a file back in the message box it was sent from, and it's out of the trash once it's sent. Harmony never posts for anyone. If the channel is gone, or you can't send there, it says so and can save a copy.
+   - **Uploaded but never sent:** gone after three days.
+   - **Video and sound** now play in the message.
+   - **Requests, measured:** one to send a file, one for each person who's shown a picture, one for a short video shown and played, and none on coming back to a channel seen a moment ago. So 100,000 a day is about 100,000 pictures seen, across everyone and every app. Long videos take more, as they're fetched in parts.
+
+   **Every tester needs the new Harmony:** since `0057`, an older one can't send files. Not tried yet: the new Harmony against the live storage.
 5. **Overture**, then **Libretto** (its desktop and Expo clients together).
 6. **Nocturne**, last: three clients in three languages.
 7. **Clear the old buckets**, once every app has moved.
@@ -178,6 +187,8 @@ Phase 2 went live on December 29, 2026: the shared secret, the Worker with its o
 
 1. Install the new Ballad on every computer you test with. One from before phase 2 can't add files to the cloud.
 2. Try it with two computers: a shared table's map and music, and a file deleted and restored.
+
+Phase 3 is live too: the website's storage page, with its switch on.
 
 No domain is needed. The Worker's free `workers.dev` address will do, and a domain can replace it later.
 
