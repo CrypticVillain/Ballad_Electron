@@ -51,6 +51,7 @@
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { BrowserWindow, shell } from 'electron';
 import http from 'node:http';
+import os from 'node:os';
 import { fromBase64, heldAccount, isSigner, makeAccount, newSecret, openToMe, randomBytes, sealToPerson, showSecret, toBase64, typedSecret, unwrapAccountKey, wrapAccountKey, fromBytea, toBytea, KEY_BYTES, type Account, type Bytes, type StoredAccount } from '../../shared/cloud/seal';
 import type { CloudAnswer, CloudStatus, CloudWhy, KeyState } from '../../shared/cloud/status';
 import { beginRootKey, hexOf, keepAppKey, readSuiteState, rootWithRecoveryKey, setRecoveryKey, type HeldRoot, type SuiteServer, type SuiteState } from '../../shared/cloud/suiteKey';
@@ -62,6 +63,7 @@ import { failure } from './failure';
 import { IdentityFile, mayLink, type Identity } from './identity';
 import { tryCode, type MemoryStore } from './memoryStore';
 import { client, cloudAvailable, cloudFile, inKeychain, inMemory, Secret } from './project';
+import { whereAmI } from './where';
 
 export const no = (why: CloudWhy, message = ''): { ok: false; why: CloudWhy; message: string } => ({ ok: false, why, message });
 export const yes = <T>(value: T): { ok: true; value: T } => ({ ok: true, value });
@@ -247,7 +249,20 @@ export async function startAccount(): Promise<void> {
     if (account) key = 'ready';
   }
   changed();
-  if (me) await Promise.all([checkKey(), checkDeletion()]).catch(() => {});
+  if (!me) return;
+  void labelSignIn();
+  await Promise.all([checkKey(), checkDeletion()]).catch(() => {});
+}
+
+/**
+ * Says what this sign-in is, for the account's list of where it's signed in (the website's, and every app's): Ballad, on
+ * this computer, and about where. As Ballad starts, and after signing in. Offline, it says so the next time.
+ */
+async function labelSignIn(): Promise<void> {
+  const mine = signedInClient();
+  if (!mine) return;
+  const place = await whereAmI();
+  await Promise.resolve(mine.rpc('label_sign_in' as never, { p_app: 'Ballad', p_platform: process.platform, p_device_name: os.hostname(), ...place } as never)).catch(() => {});
 }
 
 /** Asks the account how its key stands: there's none yet, this computer has it, or it needs the recovery key. Throws when it can't be asked. */
@@ -648,6 +663,7 @@ async function complete(from: Session, local: string): Promise<CloudAnswer> {
     return no(failure(error).why, error.message);
   }
   changed();
+  void labelSignIn();
   await Promise.all([checkKey(), checkDeletion()]).catch(() => {});
   return yes(null);
 }

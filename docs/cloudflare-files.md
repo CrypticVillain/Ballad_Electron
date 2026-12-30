@@ -5,7 +5,7 @@ Every app of the suite keeps its cloud files in Supabase Storage today. This pla
 **Decided (December 2026):**
 
 - **Cloudflare R2**, over Backblaze B2, because its egress is free however many people download a file.
-- **Deleted files are kept 7 days**, and each person can change that, up to 30. One choice for every app, unless they set an app apart. They can empty their cloud trash at any time, from an app or the website.
+- **Deleted files are kept 7 days**, and each person can change that, up to 30. One choice for every app, unless they set an app’s own. They can empty their cloud trash at any time, from an app or the website.
 - **5 GB an account while testing**, shared by every app. The limit for release is decided later, with costs and pricing.
 - **The website and every app show the same account page:** space used by each app, the limit, usage, the subscription, how long deleted files are kept, and Empty Trash.
 - **App settings stay out of the website.** They're changed in the apps only.
