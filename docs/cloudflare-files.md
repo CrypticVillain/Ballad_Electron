@@ -12,7 +12,7 @@ Every app of the suite keeps its cloud files in Supabase Storage today. This pla
 - **No promise that data stays in the EU.**
 - **Every app has testers only**, so each one switches at once, with no version that works both ways.
 
-**Where it stands:** phases 0 to 4 are live: the Worker, the shared part, Ballad, the website's storage page and Harmony (its testers need the new version). The plan is in Ballad's repo, and the shared part is in the suite's (Monospace-Suite_Electron, `workers/files`).
+**Where it stands:** phases 0 to 5 are live: the Worker, the shared part, Ballad, the website's storage page, Harmony, Overture and Libretto (testers need the new versions). Nocturne is next. The plan is in Ballad's repo, and the shared part is in the suite's (Monospace-Suite_Electron, `workers/files`).
 
 ## Why it fits the suite
 
@@ -167,6 +167,15 @@ Each ends with its tests passing and is useful to stop at. Pushing migrations an
 
    **Every tester needs the new Harmony:** since `0057`, an older one can't send files. Not tried yet: the new Harmony against the live storage.
 5. **Overture**, then **Libretto** (its desktop and Expo clients together).
+
+   **Live, December 31, 2026.** The live project had no files of either app, so there's nothing to copy.
+   - **Overture** (the suite's `supabase/migrations/0058_overture_files.sql`; Overture's `main/cloudFiles.ts` and Settings → **Storage**). A workspace's files count toward its owner's storage, whoever added them. The database can read Overture's records, so it sees for itself that nothing refers to a file any more, and only then does the file go to the owner's trash. Restoring puts back the record that showed it.
+   - **Libretto** (`supabase/migrations/0059_libretto_files.sql`, a copy of Libretto's `cloud/libretto-files.sql`; Libretto's `main/cloud/files.ts` and `trash.ts`, and Settings → **Cloud Storage**). PDFs deleted forever, and pictures, recordings, videos and attached files taken out of a notebook or a deck, go to the trash ten minutes later, if nothing uses them. Its files are sealed, so the note that says what each was is sealed too, and the website says Encrypted File.
+   - **Restoring in Libretto** puts a thing back on its page or slide. If that's gone, it goes in a notebook called Restored Files. A PDF goes back in the Library.
+   - **A shared Libretto file deleted by its owner** takes its files with it at once: the keys to open them go too.
+   - **The phone** shares the desktop's code for all of this, and has the same Cloud Storage page.
+
+   **Every tester needs the new Overture and Libretto**, on computers and phones: since `0058` and `0059`, older ones can't send files. Not tried yet: either app against the live storage, or files on a real phone.
 6. **Nocturne**, last: three clients in three languages.
 7. **Clear the old buckets**, once every app has moved.
 8. **Writing sync** (`writing-sync.md`) uses this from its first file, for pictures, audio and perhaps old versions. It can start any time after phase 2. Live typing and records stay in Supabase.
