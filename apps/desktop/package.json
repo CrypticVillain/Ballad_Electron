@@ -1,7 +1,7 @@
 {
   "name": "@ballad/desktop",
   "productName": "Ballad",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Ballad desktop app: write stories and build the worlds behind them",
   "author": "Monospace Labs",
   "private": true,
