@@ -12,7 +12,7 @@ Every app of the suite keeps its cloud files in Supabase Storage today. This pla
 - **No promise that data stays in the EU.**
 - **Every app has testers only**, so each one switches at once, with no version that works both ways.
 
-**Where it stands:** phases 0 to 5 are live: the Worker, the shared part, Ballad, the website's storage page, Harmony, Overture and Libretto (testers need the new versions). Nocturne is next. The plan is in Ballad's repo, and the shared part is in the suite's (Monospace-Suite_Electron, `workers/files`).
+**Where it stands:** phases 0 to 6 are live: the Worker, the shared part, Ballad, the website's storage page, Harmony, Overture, Libretto and Nocturne (testers need the new versions). Clearing the old buckets is next. The plan is in Ballad's repo, and the shared part is in the suite's (Monospace-Suite_Electron, `workers/files`).
 
 ## Why it fits the suite
 
@@ -177,6 +177,14 @@ Each ends with its tests passing and is useful to stop at. Pushing migrations an
 
    **Every tester needs the new Overture and Libretto**, on computers and phones: since `0058` and `0059`, older ones can't send files. Not tried yet: either app against the live storage, or files on a real phone.
 6. **Nocturne**, last: three clients in three languages.
+
+   **Live, December 31, 2026.** The live project had no Nocturne files, so there's nothing to copy.
+   - **What moves:** the pictures of easels' captures, on the computer, the iPhone and Android (the suite's `supabase/migrations/0060_nocturne_files.sql`). Each has **Settings › Cloud Storage**, with the same page as the other apps.
+   - **The trash:** a deleted capture's picture goes there at the next sync, with a sealed note that says what it was and which easel it was on. Restoring puts it back, and makes the easel again if that's gone too. The website says Encrypted File.
+   - **With the storage full**, new captures' pictures wait on the device and everything else goes on syncing.
+   - **Tried** against a local copy of the storage: the whole of it on the computer, and the sync, trash and storage-full parts of the iPhone's and Android's own code. Not tried yet: the live storage, a real phone, or the iPhone's new page, which needs a Mac to build.
+
+   **Every tester needs the new Nocturne**, on computers and phones: since `0060`, older ones can't send captures' pictures.
 7. **Clear the old buckets**, once every app has moved.
 8. **Writing sync** (`writing-sync.md`) uses this from its first file, for pictures, audio and perhaps old versions. It can start any time after phase 2. Live typing and records stay in Supabase.
 
