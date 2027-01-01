@@ -66,6 +66,8 @@ const AREAS = [
   { when: /components\/dialogs\/(Settings|Help|Account)|stores\/(preferences|ui|accounts)|components\/shared\/TimeField|lib\/dates/, files: ['settings'] },
   // The Monospace account: Account Settings, the account menu, signing in (none without a cloud in the build).
   { when: /components\/dialogs\/(Account|MonospaceAccount)|components\/shell\/AccountMenu|stores\/(cloud|accounts)|src\/(main|shared)\/cloud\//, files: ['account'] },
+  // A project on two computers: the world menu's Sync…, Settings → Sync, the status bar.
+  { when: /components\/dialogs\/SyncDialog|stores\/sync|shared\/sync/, files: ['projects-sync', 'sync-safety'] },
   // Settings → Storage: the account's cloud storage and its trash; Trash's Delete Forever.
   { when: /components\/dialogs\/(StorageSettings|TrashDialog|MonospaceAccount)|lib\/trash/, files: ['storage'] },
   { when: /components\/dialogs\/(Search|New|World)/, files: ['core'] },

@@ -1,6 +1,6 @@
 /**
- * engine.ts — one project, the same on each of its computers (docs/writing-sync.md, phase 0). Nothing in the app runs
- * it yet: there's no cloud for it (phase 1), so only the tests do, on one in memory (fakeServer.ts). No Electron in it.
+ * engine.ts — one project, the same on each of its computers (docs/writing-sync.md, phase 0). projects.ts runs one for
+ * each project that syncs; the tests, on a cloud in memory (fakeServer.ts). No Electron in it.
  *
  *   pull    what changed in the project since the last time, opened and checked
  *   settle  each record against what's here and what both were made from (`known`: the record as it last synced).
@@ -30,7 +30,7 @@ import { VAULT_VERSION } from '../../shared/vaultVersion';
 import type { VaultFile } from '../table/transport';
 import { printOf, undoChanges, type Changed, type LostSide, type SyncJournal } from './journal';
 import { mergeFields } from './merge';
-import { homeOf, inward, keyOf, outward, parentsOf, PLACE, projectRecords, recordIn, splitKey, WRITING, type Rec } from './project';
+import { ACCOUNT, homeOf, inward, keyOf, outward, parentsOf, PLACE, projectRecords, recordIn, splitKey, WRITING, type Rec } from './project';
 import type { ProjectServer, SealedPut } from './server';
 
 /** What a scene that lost is called in its revisions, and a board that lost beside the one that won. */
@@ -98,8 +98,10 @@ export type SyncResult = {
 };
 
 const PUSH_MOST = 200;
-/** A record bigger than this, sealed, isn't sent (as the account's own records: suite 0038). */
-const RECORD_MOST = 2 * 1024 * 1024 - 1024;
+/** A record bigger than this, sealed, isn't sent. (Anything over 32 KB goes as a file: cloud.ts.) */
+const RECORD_MOST = 20 * 1024 * 1024;
+/** How many of a scene's automatic revisions go when they've never gone: the newest. Ones you saved yourself always do. */
+export const AUTO_MOST = 10;
 const ROUNDS = 6;
 /** How deep a record may nest: lists in lists in a scene (as lib/backup's). */
 const DEEPEST = 120;
@@ -228,8 +230,8 @@ export class ProjectSync {
     let cursor = this.state.cursor;
     for (;;) {
       const page = await this.deps.server.pull(this.deps.project, cursor);
-      if (!page.rows.length) break;
       cursor = page.cursor;
+      if (!page.rows.length) break;
       for (const row of page.rows) {
         const env = await this.open(row.id, row.sealed);
         if (env === 'newer') return null;
@@ -253,11 +255,11 @@ export class ProjectSync {
       const e = JSON.parse(new TextDecoder().decode(plain)) as Partial<Envelope>;
       if (typeof e.v !== 'number') return null;
       if (e.v > VAULT_VERSION) return 'newer';
-      if (typeof e.c !== 'string' || PLACE[e.c] !== 'project' || typeof e.id !== 'string' || !e.id || e.id.length > 100) return null;
+      if (typeof e.c !== 'string' || PLACE[e.c] !== (this.deps.project === ACCOUNT ? 'account' : 'project') || typeof e.id !== 'string' || !e.id || e.id.length > 100) return null;
       if (e.r !== null && (!e.r || typeof e.r !== 'object' || Array.isArray(e.r) || e.r.id !== e.id || typeof e.r.updatedAt !== 'string' || !walkable(e.r, 0, DEEPEST))) return null;
       // (Its id is where it says it is, and it's of this project: a record can't be put in another's place.)
       if ((await this.rid(keyOf(e.c, e.id))) !== rid) return null;
-      if (e.c === 'worlds' ? e.id !== this.deps.project : typeof e.r?.worldId === 'string' && e.r.worldId && e.r.worldId !== this.deps.project) return null;
+      if (this.deps.project !== ACCOUNT && (e.c === 'worlds' ? e.id !== this.deps.project : typeof e.r?.worldId === 'string' && e.r.worldId && e.r.worldId !== this.deps.project)) return null;
       return { v: e.v, c: e.c, id: e.id, r: e.r ?? null, d: typeof e.d === 'string' ? e.d.slice(0, 60) : 'Another Computer' };
     } catch {
       return null;
@@ -347,6 +349,13 @@ export class ProjectSync {
         // (Different from either side: a change of its own, later than both.)
         if (canon(merged) !== print) merged.updatedAt = stampAfter(now, stampAfter(r, this.stamp()));
         put(c, id, inward(c, merged, now, this.deps.local, this.deps.me));
+        continue;
+      }
+      if (c === 'days') {
+        // (Words written that day, on both: added up. In a backup, what was there was counted already.)
+        const words = (x: Rec | null) => (typeof x?.words === 'number' ? x.words : 0);
+        const sum = restored ? Math.max(words(now), words(r)) : words(now) + words(r) - words(base(key));
+        put(c, id, { ...theirs, words: Math.max(0, sum), updatedAt: stampAfter(now, stampAfter(r, this.stamp())) });
         continue;
       }
       const [winner, loser] = newer ? [theirs, now] : [now, theirs];
@@ -483,7 +492,9 @@ export class ProjectSync {
     const deleted = (vault.deleted ?? {}) as Deleted;
     const mine = projectRecords(vault, this.deps.project);
     const puts: { key: string; r: Rec | null }[] = [];
+    const old = this.oldRevisions(mine);
     for (const [key, r] of mine) {
+      if (old.has(key) && !this.state.known[key]) continue;
       const [c] = splitKey(key);
       const record = this.out(c, r);
       if (!waiting.has(key) && canon(record) !== (this.state.known[key]?.print ?? null)) puts.push({ key, r: record });
@@ -501,6 +512,18 @@ export class ProjectSync {
     puts.sort((a, b) => rank(splitKey(a.key)[0]) - rank(splitKey(b.key)[0]));
     gone.sort((a, b) => rank(splitKey(b.key)[0]) - rank(splitKey(a.key)[0]));
     return [...puts, ...gone];
+  }
+
+  /** The automatic revisions past each scene's newest few. */
+  private oldRevisions(mine: Map<string, Rec>): Set<string> {
+    const by = new Map<unknown, [key: string, at: string][]>();
+    for (const [key, r] of mine) {
+      if (!key.startsWith('revisions/') || r.automatic !== true || r.label) continue;
+      const list = by.get(r.sceneId) ?? [];
+      by.set(r.sceneId, list);
+      list.push([key, text(r, 'createdAt')]);
+    }
+    return new Set([...by.values()].flatMap((list) => list.sort((a, b) => b[1].localeCompare(a[1])).slice(AUTO_MOST).map(([key]) => key)));
   }
 
   private async push(vault: VaultFile, waiting: Set<string>): Promise<{ sent: number; tooBig: string[]; again: boolean }> {

@@ -27,13 +27,14 @@ import { useUi } from '@/stores/ui';
 import { useVault } from '@/stores/vault';
 import { ImportBackupButton } from './ImportBackup';
 import { StorageSettings } from './StorageSettings';
+import { SyncSettings } from './SyncDialog';
 import { UpdatesSetting } from './UpdatesSetting';
 import type { AppIconChoice } from '../../../../shared/ipc';
 import type { SurfaceKind } from '../../../../shared/themes/appearance';
 
-type Tab = 'appearance' | 'writing' | 'dice' | 'deleting' | 'data' | 'storage' | 'updates';
+type Tab = 'appearance' | 'writing' | 'dice' | 'deleting' | 'data' | 'sync' | 'storage' | 'updates';
 
-/** Settings (Ctrl+,): Appearance (the suite's, as in Harmony and Overture), Writing, Dice (Tabletop), Deleting (where it asks first), Data (the local vault), Storage (the Monospace account's cloud storage), Updates (newer versions of Ballad). */
+/** Settings (Ctrl+,): Appearance (the suite's, as in Harmony and Overture), Writing, Dice (Tabletop), Deleting (where it asks first), Data (the local vault), Sync (your projects on your computers), Storage (the Monospace account's cloud storage), Updates (newer versions of Ballad). */
 export function SettingsDialog() {
   const open = useUi((s) => s.settings);
   const [tab, setTab] = useState<Tab>('appearance');
@@ -58,6 +59,7 @@ export function SettingsDialog() {
                   ['dice', 'Dice'],
                   ['deleting', 'Deleting'],
                   ['data', 'Data'],
+                  ['sync', 'Sync'],
                   ['storage', 'Storage'],
                   ['updates', 'Updates'],
                 ] as [Tab, string][]
@@ -91,6 +93,9 @@ export function SettingsDialog() {
             </TabsContent>
             <TabsContent value="data">
               <Data />
+            </TabsContent>
+            <TabsContent value="sync">
+              <SyncSettings />
             </TabsContent>
             <TabsContent value="storage">
               <StorageSettings />

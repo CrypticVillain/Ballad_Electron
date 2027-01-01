@@ -11,6 +11,9 @@ import { useAppUpdate } from '@/stores/appUpdate';
 import { usePreferences } from '@/stores/preferences';
 import { useUi } from '@/stores/ui';
 import { useVault } from '@/stores/vault';
+import { useProjectSync } from '@/stores/sync';
+import { syncTone } from '@/components/dialogs/SyncDialog';
+import { STATE_TEXT } from '../../../../shared/sync/status';
 import { switchRole } from './RoleToggle';
 
 /**
@@ -20,6 +23,7 @@ import { switchRole } from './RoleToggle';
  *   41,208 Words ────────────────── its books, all together (a script: pages and runtime)
  *   Today +1,146 / 1,000 ────────── words written today, against the daily goal (lit once it's met)
  *   ● Saved · Local Vault ───────── the vault file's save state
+ *   ● In Step ─────────────────── a project that syncs: how this computer and the cloud stand (opens its Sync)
  *   ● Restart To Update ─────────── once a newer Ballad is fetched and checked
  *   keyboard hints
  *
@@ -44,6 +48,7 @@ export function StatusBar() {
   const showShortcuts = usePreferences((s) => s.statusShortcuts);
   const saveState = useVault((s) => s.saveState);
   const update = useAppUpdate((s) => s.state);
+  const sync = useProjectSync(world?.id);
   const navigate = useNavigate();
   const player = useRole() === 'player';
   const character = useCharacter();
@@ -57,10 +62,24 @@ export function StatusBar() {
   const length = scriptLength(words);
 
   const vault = (
+    <>
     <span role="status" className="flex items-center gap-1.5">
       <Led tone={saveState === 'error' ? 'accent' : saveState === 'saving' ? 'muted' : 'online'} />
       {saveState === 'error' ? 'Save Failed · Retrying On Next Change' : saveState === 'saving' ? 'Saving…' : 'Saved · Local Vault'}
     </span>
+    {sync && sync.state !== 'off' && (
+      <button
+        type="button"
+        title="How this project syncs between your computers"
+        aria-label={`Sync: ${STATE_TEXT[sync.state]}`}
+        onClick={() => useUi.getState().openWorldDialog({ kind: 'sync', id: sync.id })}
+        className="flex shrink-0 items-center gap-1.5 rounded px-1 transition-colors hover:bg-rail-item hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        <Led tone={syncTone(sync.state)} />
+        {STATE_TEXT[sync.state]}
+      </button>
+    )}
+    </>
   );
   const todayWords = showWords && (
     <span className="flex items-center gap-1.5 tabular-nums">

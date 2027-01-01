@@ -16,6 +16,7 @@
 import type { Bytes } from '../../../shared/cloud/seal';
 import { CloudError } from '../../cloud/failure';
 import type { StorageServer } from '../../cloud/storage';
+import type { ProjectCloud } from '../../sync/server';
 export { CloudError };
 
 export type TableRole = 'gm' | 'player';
@@ -101,7 +102,7 @@ export interface TableChannel {
 export type OwnFileRow = { name: string; size: number; age: number };
 
 /** What the table asks; and (StorageServer) what the account's cloud storage is asked, by Ballad's Storage page. */
-export interface TableServer extends StorageServer {
+export interface TableServer extends StorageServer, ProjectCloud {
   /** Who's asking (the signed-in account's id). */
   readonly me: string;
   /** The tables you've joined (let in, or waiting). */

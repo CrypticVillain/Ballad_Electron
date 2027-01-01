@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router';
-import { ArchiveIcon, ArchiveRestoreIcon, CastleIcon, CrownIcon, CopyIcon, CopyPlusIcon, ClapperboardIcon, FolderIcon, GlobeIcon, LayersIcon, Share2Icon, PencilIcon, PenLineIcon, PlusIcon, ShieldIcon, Trash2Icon, UsersIcon, type LucideIcon } from 'lucide-react';
+import { ArchiveIcon, ArchiveRestoreIcon, CastleIcon, CrownIcon, CopyIcon, CopyPlusIcon, ClapperboardIcon, FolderIcon, GlobeIcon, LayersIcon, Share2Icon, PencilIcon, PenLineIcon, PlusIcon, RefreshCwIcon, ShieldIcon, Trash2Icon, UsersIcon, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
 import { BalladMark } from '@/components/shared/BalladMark';
 import { SwordShieldIcon } from '@/components/shared/icons';
@@ -323,6 +323,11 @@ export function WorldMenu() {
             {section === 'film' && (
               <DropdownMenuItem onSelect={() => ui.openWorldDialog({ kind: 'sequel', id: world.id })}>
                 <CopyPlusIcon /> Create A Sequel…
+              </DropdownMenuItem>
+            )}
+            {!world.sample && (
+              <DropdownMenuItem onSelect={() => ui.openWorldDialog({ kind: 'sync', id: world.id })}>
+                <RefreshCwIcon /> Sync…
               </DropdownMenuItem>
             )}
             <DropdownMenuItem variant="destructive" onSelect={() => ui.openWorldDialog({ kind: 'delete', id: world.id })}>

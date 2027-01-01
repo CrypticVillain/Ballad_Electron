@@ -93,6 +93,24 @@ const api: BalladBridge = {
     cancelRestore: (ids) => ipcRenderer.invoke(IPC.tableOnline, 'cancelRestore', ids),
     saveCopy: (id) => ipcRenderer.invoke(IPC.tableOnline, 'saveTrashed', id),
   },
+  sync: {
+    get: () => ipcRenderer.invoke(IPC.tableOnline, 'sync'),
+    detail: (project) => ipcRenderer.invoke(IPC.tableOnline, 'syncDetail', project),
+    set: (project, on) => ipcRenderer.invoke(IPC.tableOnline, 'syncSet', project, on),
+    setAll: (all) => ipcRenderer.invoke(IPC.tableOnline, 'syncAll', all),
+    setMedia: (project, media) => ipcRenderer.invoke(IPC.tableOnline, 'syncMedia', project, media),
+    remove: (project) => ipcRenderer.invoke(IPC.tableOnline, 'syncRemove', project),
+    undo: (project) => ipcRenderer.invoke(IPC.tableOnline, 'syncUndo', project),
+    now: () => ipcRenderer.invoke(IPC.tableOnline, 'syncNow'),
+    onTake: (take) => {
+      ipcRenderer.on(IPC.vaultTakeSync, (_event, id: string, changes, mark) => {
+        void take(changes, mark).then(
+          (taken) => ipcRenderer.send(IPC.vaultTookSync, id, taken),
+          () => ipcRenderer.send(IPC.vaultTookSync, id, null),
+        );
+      });
+    },
+  },
   table: {
     campaigns: () => ipcRenderer.invoke(IPC.tableCampaigns),
     open: (ownerId, worldId) => ipcRenderer.invoke(IPC.tableOpen, ownerId, worldId),

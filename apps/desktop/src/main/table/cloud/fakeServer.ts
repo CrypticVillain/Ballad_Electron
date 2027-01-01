@@ -20,6 +20,7 @@ import { randomUUID } from 'node:crypto';
 import { tokenHash, type Bytes } from '../../../shared/cloud/seal';
 import { OWN_RECORDS_MOST, PLAYER_FILES_MOST, TABLE_FILES_MOST, TABLE_RECORDS_MOST } from '../../../shared/table/media';
 import type { AppStorage } from '../../../shared/cloud/storage';
+import { FakeProjects } from '../../sync/fakeCloud';
 import { RateLimited, ROLL } from './live';
 import { CloudError, GM_TOPIC, REFEREE_AUDIENCE, type ChannelEvent, type Hears, type FileAt, type MemberRow, type OwnRow, type RecordRow, type RefereeRow, type Standing, type TableChannel, type TableRole, type TableServer } from './server';
 
@@ -76,6 +77,8 @@ export class FakeTableCloud {
   /** Each person's own records (phase 5), by person, then id; and their own files, by person, then name. */
   readonly own = new Map<string, Map<string, OwnRow & { tx: number }>>();
   readonly ownFiles = new Map<string, Map<string, Bytes>>();
+  /** Everybody's synced projects (the suite's 0061). */
+  readonly projects = new FakeProjects();
   /** Each person's cloud trash (every app's), and how long they keep it: for every app, and those with a time of their own. */
   readonly trashed = new Map<string, InTrash[]>();
   readonly keep = new Map<string, { days: number; apps: Map<string, number> }>();
@@ -195,7 +198,7 @@ export class FakeTableCloud {
   /** A person's cloud storage used (0051 files.room): their tables' files, their own, and their trash. */
   storageUsed(user: string): number {
     const sum = (list: Iterable<number>) => [...list].reduce((n, x) => n + x, 0);
-    return sum([...this.spaces].filter(([, s]) => s.owner === user).map(([id]) => this.fileBytes(id))) + sum([...(this.ownFiles.get(user)?.values() ?? [])].map((b) => b.length)) + sum((this.trashed.get(user) ?? []).map((t) => t.size));
+    return sum([...this.spaces].filter(([, s]) => s.owner === user).map(([id]) => this.fileBytes(id))) + sum([...(this.ownFiles.get(user)?.values() ?? [])].map((b) => b.length)) + this.projects.fileBytes(user).bytes + sum((this.trashed.get(user) ?? []).map((t) => t.size));
   }
 
   /** A table's channel as one person's connection (`conn`: what's said on it never comes back to it), for wire.ts. */
@@ -468,10 +471,23 @@ export class FakeTableCloud {
           if ((keeping().apps.get('ballad') ?? keeping().days) > 0) this.trashed.set(user, [...trash(), { id: randomUUID(), app: 'ballad', name: `${user}/own/${name}`, size: sealed.length, title: null, sealed, note: copy(note), at: Date.now(), asked: false, taken: null }]);
         }
       },
+      ...this.projects.as(user, {
+        fits: (size) => size <= this.limits.file && this.storageUsed(user) + size <= this.limits.account,
+        trash: (name, sealed, note) => {
+          if ((keeping().apps.get('ballad') ?? keeping().days) > 0) this.trashed.set(user, [...trash(), { id: randomUUID(), app: 'ballad', name, size: sealed.length, title: null, sealed, note, at: Date.now(), asked: false, taken: null }]);
+        },
+      }),
       ownFileRestored: async (id) => {
         const t = trash().find((x) => x.id === id);
         if (!t) return 'gone';
         this.trashed.set(user, trash().filter((x) => x !== t));
+        if (t.name.startsWith('project/')) {
+          const [, project, , name] = t.name.split('/') as [string, string, string, string];
+          const p = this.projects.all.get(project);
+          if (!p) return 'gone';
+          p.files.set(name, t.sealed);
+          return 'kept';
+        }
         const files = this.ownFiles.get(user) ?? new Map<string, Bytes>();
         this.ownFiles.set(user, files);
         files.set(t.name.split('/')[2]!, t.sealed);
@@ -488,7 +504,8 @@ export class FakeTableCloud {
         };
         const own = [...(this.ownFiles.get(user)?.values() ?? [])];
         const tables = [...this.files].filter(([k]) => this.spaces.get(k.split('/')[0]!)?.owner === user).map(([, b]) => b);
-        const ballad = [...own, ...tables];
+        const synced = [...this.projects.all.values()].filter((p) => p.owner === user).flatMap((p) => [...p.files.values()]);
+        const ballad = [...own, ...tables, ...synced];
         const apps = [part('ballad', ballad.reduce((n, b) => n + b.length, 0), ballad.length), ...['harmony', 'libretto', 'nocturne', 'overture', 'transpose'].map((a) => part(a, 0, 0))];
         return { plan: { name: 'Testing', bytes: this.limits.account }, used: this.storageUsed(user), files: ballad.length + trash().length, keepDays: keeping().days, apps };
       },

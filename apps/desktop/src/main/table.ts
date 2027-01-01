@@ -59,10 +59,12 @@
  * and the doors they may open or close (shared/walls), and is told what it
  * couldn't.
  */
-import { BrowserWindow, ipcMain, shell } from 'electron';
+import { BrowserWindow, ipcMain, shell, type IpcMainEvent } from 'electron';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { TableAct, TableCampaign, TableChange, TableInvite, TablePlaying } from '../shared/ipc';
 import { IPC } from '../shared/ipc';
+import type { SyncChange, SyncMark, SyncTaken } from '../shared/sync/take';
 import { STANDBY_NOTE } from '../shared/table/online';
 import { activeAccountId } from './accounts';
 import { iconImage } from './appIcon';
@@ -162,6 +164,30 @@ export const noteMain = (text: string) => mainWindow()?.webContents.send(IPC.tab
 export async function flushed(): Promise<void> {
   await flushMain();
   await vaultWritten();
+}
+
+/** How long the main window has to take what a sync settled, and have it on the disk. */
+const TAKE_MOST = 30_000;
+/** Hands the main window what a project's sync settled (main/sync): what it took, once that's on the disk. */
+export function takeSync(changes: SyncChange[], mark?: SyncMark): Promise<SyncTaken> {
+  const win = mainWindow();
+  return new Promise((resolve, reject) => {
+    if (!win) return reject(new Error('The window isn’t open.'));
+    const id = randomUUID();
+    const end = (work: () => void) => {
+      clearTimeout(timeout);
+      ipcMain.removeListener(IPC.vaultTookSync, answered);
+      work();
+    };
+    const answered = (event: IpcMainEvent, which: unknown, taken: unknown) => {
+      if (which !== id || event.sender !== win.webContents) return;
+      const keys = (taken as Partial<SyncTaken> | null)?.taken;
+      end(() => (Array.isArray(keys) ? resolve({ taken: keys.map(String) }) : reject(new Error('The window couldn’t take it.'))));
+    };
+    const timeout = setTimeout(() => end(() => reject(new Error('The window didn’t answer.'))), TAKE_MOST);
+    ipcMain.on(IPC.vaultTookSync, answered);
+    win.webContents.send(IPC.vaultTakeSync, id, changes, mark);
+  });
 }
 
 /** Asks the main window to write what it hasn't yet (so a campaign read from its file is up to date). */

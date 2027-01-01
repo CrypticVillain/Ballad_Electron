@@ -59,6 +59,8 @@ export const IPC = {
   tableOnlineNote: 'table:online-note',
   vaultFlushNow: 'vault:flush-now',
   vaultFlushed: 'vault:flushed',
+  vaultTakeSync: 'vault:take-sync',
+  vaultTookSync: 'vault:took-sync',
   importLibraryMap: 'files:import-library-map',
   savePicture: 'files:save-picture',
   openManuscript: 'files:open-manuscript',
@@ -85,6 +87,8 @@ export const IPC = {
 
 import type { Amount, StorageHere } from './cloud/storage';
 import type { CloudAnswer, CloudStatus } from './cloud/status';
+import type { SyncDetail, SyncHere } from './sync/status';
+import type { SyncChange, SyncMark, SyncTaken } from './sync/take';
 import type { JoinedCampaign, JoinOffer, OnlineCampaign, OnlineHere, OwnSyncHere } from './table/online';
 import type { Appearance, SuiteAppearance } from './themes/appearance';
 import type { StyleId } from './themes/styles';
@@ -253,6 +257,29 @@ export type BalladApi = {
     cancelRestore(ids: string[]): Promise<OnlineAnswer<StorageHere>>;
     /** Saves one of Ballad's files in the trash somewhere on this computer (false: canceled). */
     saveCopy(id: string): Promise<OnlineAnswer<boolean>>;
+  };
+  /**
+   * Your projects, the same on each of your computers (main/sync, docs/writing-sync.md phase 1). For the open account,
+   * when it's the linked one. Each change answers with how things stand after it.
+   */
+  sync: {
+    get(): Promise<SyncHere>;
+    /** What one takes in the cloud, and what Undo Last Sync would put back. */
+    detail(project: string): Promise<OnlineAnswer<SyncDetail>>;
+    /** Syncs a project on this computer, or stops (it stays here, in the cloud and on your other computers). */
+    set(project: string, on: boolean): Promise<OnlineAnswer<SyncHere>>;
+    /** Every project, new ones too. */
+    setAll(all: boolean): Promise<OnlineAnswer<SyncHere>>;
+    /** Whether its pictures and audio go too, on this computer. */
+    setMedia(project: string, media: boolean): Promise<OnlineAnswer<SyncHere>>;
+    /** Takes it out of the cloud: every computer keeps its copy. */
+    remove(project: string): Promise<OnlineAnswer<SyncHere>>;
+    /** Puts back what the last sync replaced or deleted here: how many records, and how many were left (you've changed them since). Null: nothing to undo. */
+    undo(project: string): Promise<OnlineAnswer<{ back: number; since: number } | null>>;
+    /** Syncs now. */
+    now(): Promise<OnlineAnswer<SyncHere>>;
+    /** The window that owns the vault is handed what a sync settled, and says what it took. */
+    onTake(take: (changes: SyncChange[], mark?: SyncMark) => Promise<SyncTaken>): void;
   };
   /** Play's table (main/table.ts: a server's part, on this computer). */
   table: {

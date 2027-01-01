@@ -130,7 +130,7 @@ export function StorageSettings() {
         <div role="meter" aria-label="Storage used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share)} className="h-1.5 overflow-hidden rounded-full bg-muted">
           <div className={cn('h-full rounded-full', full ? 'bg-destructive' : 'bg-primary')} style={{ width: `${share}%` }} />
         </div>
-        <p className="text-[13px] text-muted-foreground">One amount for every Monospace app. In Ballad it holds the pictures and music of your characters and of campaigns you put online; everything stays on this computer too.</p>
+        <p className="text-[13px] text-muted-foreground">One amount for every Monospace app. In Ballad it holds the pictures and music of your characters, of projects you sync and of campaigns you put online; everything stays on this computer too.</p>
         {left > 0 && (
           <p role="alert" className="text-[13px] text-destructive">
             {left === 1 ? 'One of Ballad’s files didn’t fit, so it isn’t' : `${left} of Ballad’s files didn’t fit, so they aren’t`} on your other computers. Make room (empty the trash below, or delete what you no longer need) and Ballad sends {left === 1 ? 'it' : 'them'}.

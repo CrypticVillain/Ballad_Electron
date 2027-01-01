@@ -57,7 +57,8 @@
  */
 import { app, BrowserWindow, dialog } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import path from 'node:path';
 import { fromBase64, heldAccount, makeAccount, type Account } from '../../shared/cloud/seal';
 import { IPC, type OnlineAnswer } from '../../shared/ipc';
@@ -69,8 +70,14 @@ import { KEEP_DAYS, type StorageHere } from '../../shared/cloud/storage';
 import type { FileStore } from './cloud/files';
 import { onAccount, readyAccount } from '../cloud/account';
 import { CloudError } from '../cloud/failure';
-import { Secret } from '../cloud/project';
-import { bringOnline, flushed, fromAccount, intoMine, isOnline, mirrorOnline, noteMain, noteOnline, playing, setOnline, showMine, showOnline } from '../table';
+import { Secret, writeWhole } from '../cloud/project';
+import { bringOnline, flushed, fromAccount, intoMine, isOnline, mirrorOnline, noteMain, noteOnline, playing, setOnline, showMine, showOnline, takeSync } from '../table';
+import { Projects, type Shelf } from '../sync/projects';
+import { SyncJournal } from '../sync/journal';
+import type { Library } from '../sync/projectFiles';
+import { saveSafetyCopy } from '../vault';
+import { VAULT_VERSION } from '../../shared/vaultVersion';
+import type { SyncHere } from '../../shared/sync/status';
 import { freshOwn, OwnSync, type JoinedTable, type OwnFiles, type OwnState } from './cloud/own';
 import { TableGuest, peekInvite, type GuestState } from './cloud/guest';
 import { TableHost, type HostState } from './cloud/host';
@@ -94,6 +101,7 @@ const testAccounts = new Map<string, Promise<Account>>();
 let context: Context | null = null;
 let host: TableHost | null = null;
 let own: OwnSync | null = null;
+let projects: Projects | null = null;
 let ownEvery: ReturnType<typeof setInterval> | null = null;
 const guests = new Map<string, TableGuest>();
 /** A Co-GM's computer (issue 2): beside each table this account is Co-GM at, a TableHost of its own, and the campaign as the table has it. */
@@ -435,6 +443,68 @@ function ownFiles(local: string): OwnFiles {
   };
 }
 
+/** The Library's files that come with Ballad: a project says which one it shows, rather than sending it. */
+const library: Library = {
+  named: libraryByHash,
+  read: async (lib) => {
+    const f = libraryFile(lib);
+    return f ? readFile(f).then((b) => new Uint8Array(b), () => null) : null;
+  },
+};
+
+/** What projects' sync keeps, as JSON beside the vault (in sync/). Read again only as it starts. */
+function syncShelf(dir: string): Shelf {
+  const file = (name: string) => path.join(dir, `${name}.json`);
+  return {
+    read: (name) => readFile(file(name), 'utf8').then((s) => JSON.parse(s) as unknown).catch(() => null),
+    write: (name, value) => writeWhole(file(name), JSON.stringify(value)),
+    remove: (name) => rm(file(name), { force: true }),
+  };
+}
+
+/** Your projects' sync (main/sync), for the open account. */
+function projectsFor(c: Context): Projects | null {
+  const home = accountDir(c.local);
+  if (!home) return null;
+  const dir = path.join(home, 'sync');
+  const mine = () => context === c && activeAccountId() === c.local;
+  return new Projects({
+    server: c.server,
+    account: c.account,
+    local: c.local,
+    device: hostname().slice(0, 60) || 'Another Computer',
+    vault: async () => {
+      if (!mine()) return null;
+      await flushed();
+      const vault = local.read(c.local);
+      return vault && Number(vault.version) === VAULT_VERSION ? vault : null;
+    },
+    stamp: async () => {
+      await flushed();
+      return stat(path.join(home, 'vault.json')).then((s) => `${s.mtimeMs} ${s.size}`, () => '');
+    },
+    take: async (changes, mark) => {
+      if (!mine()) throw new Error('Another account is open now.');
+      return takeSync(changes, mark);
+    },
+    putBack: (changes) => {
+      if (mine()) intoMine(changes);
+    },
+    safetyCopy: async () => {
+      const vault = mine() ? local.read(c.local) : null;
+      if (!vault) throw new Error('There’s no vault to copy.');
+      await saveSafetyCopy(JSON.stringify(vault), 'sync');
+    },
+    journal: new SyncJournal(path.join(dir, 'journal')),
+    shelf: syncShelf(dir),
+    files: ownFiles(c.local),
+    library,
+    atTable: (project) => host?.worldId === project,
+    told: tell,
+    ...(TEST_SERVER ? { pace: { soon: 300, between: 1000 } } : {}),
+  });
+}
+
 /** The tables online the open account has joined here (not ones it's out of), for its other computers. */
 const joinedTables = (): JoinedTable[] => [...guests.values()].filter((g) => g.state.state !== 'out').map((g) => ({ id: g.space, invite: g.state.invite, card: g.state.card, updatedAt: '' }));
 
@@ -499,6 +569,8 @@ async function startOwn(c: Context) {
       },
       device: `${c.account.userId} ${DEVICE}`,
       files: ownFiles(c.local),
+      library,
+      project: async (t, x) => (context === c && (await projects?.putBack(t.name, x))) === true,
       tables: joinedTables,
       // (The campaign online this account runs: its pictures and tracks between the GM's computers, from the one running it.)
       campaigns: () => (host?.referee ? [host.worldId] : []),
@@ -518,8 +590,16 @@ async function startOwn(c: Context) {
     state,
   );
   ownSaid = 'false 0';
-  void own.run().then(() => findHosted(c));
-  ownEvery = setInterval(() => void own?.run().then(() => findHosted(c)), OWN_EVERY);
+  // (Your projects after it: by then it's known here which campaign is at a table online, whose records that one has.)
+  const round = async () => {
+    await own?.run();
+    await findHosted(c);
+    if (context !== c) return;
+    projects ??= projectsFor(c);
+    await projects?.run();
+  };
+  void round();
+  ownEvery = setInterval(() => void round(), OWN_EVERY);
   ownEvery.unref?.();
 }
 
@@ -561,6 +641,8 @@ async function findHosted(c: Context) {
 function stopAll() {
   own?.close();
   own = null;
+  projects?.close();
+  projects = null;
   if (ownEvery) clearInterval(ownEvery);
   ownEvery = null;
   host?.close();
@@ -635,7 +717,10 @@ export function startOnline(): void {
       tell();
     },
     standby: (worldId: string) => Boolean(host && host.worldId === worldId && !host.referee),
-    ownChanged: () => own?.soon(),
+    ownChanged: () => {
+      own?.soon();
+      projects?.soon();
+    },
   });
   setOnlineMedia(fileFor);
   onAccount(() => void restartOnline());
@@ -727,6 +812,8 @@ export async function onlineCall(call: unknown, a: unknown, b: unknown): Promise
         if (host?.worldId === worldId) await host.stop();
         host = null;
         tell();
+        // (Its records are its project's again.)
+        projects?.soon(0);
         return null;
       });
     case 'coGm':
@@ -850,10 +937,44 @@ export async function onlineCall(call: unknown, a: unknown, b: unknown): Promise
         await writeFile(at.filePath, file.bytes);
         return true;
       });
+    case 'sync':
+      return syncHere();
+    case 'syncDetail':
+      return answer(() => syncing().detail(worldId));
+    case 'syncSet':
+      return synced((p) => p.set(worldId, b === true));
+    case 'syncAll':
+      return synced((p) => p.setAll(a === true));
+    case 'syncMedia':
+      return synced((p) => p.setMedia(worldId, b === true));
+    case 'syncRemove':
+      return synced((p) => p.remove(worldId));
+    case 'syncUndo':
+      return answer(() => syncing().undo(worldId));
+    case 'syncNow':
+      return synced((p) => p.run());
     default:
       return null;
   }
 }
+
+// ── Your projects on your computers (Settings → Sync, and a project's own) ──
+
+const SIGN_IN = 'Sign in to your Monospace account in Account Settings to sync your projects between your computers.';
+function syncing(): Projects {
+  if (!context) throw new Error(TEST_SERVER ? 'Starting…' : SIGN_IN);
+  if (!projects) throw new Error('Connecting to your Monospace account. Try again in a moment.');
+  return projects;
+}
+async function syncHere(): Promise<SyncHere> {
+  if (!context || !projects) return { available: false, why: context ? 'Connecting to your Monospace account…' : TEST_SERVER ? 'Starting…' : SIGN_IN, all: false, projects: [] };
+  return projects.here(local.read(context.local));
+}
+const synced = (work: (p: Projects) => Promise<unknown>) =>
+  answer(async () => {
+    await work(syncing());
+    return syncHere();
+  });
 
 // ── The account's cloud storage (the Storage page) ──────────────────────────
 
@@ -878,12 +999,13 @@ async function storageHere(): Promise<StorageHere> {
   return {
     use,
     trash: trash.map(({ note: _note, ...t }) => ({ ...t, what: names.get(t.id) ?? null, stuck: Boolean(t.restoring && own?.nowhere.has(t.id)) })),
-    left: own?.left ?? 0,
+    left: (own?.left ?? 0) + (projects?.left ?? 0),
   };
 }
 
 /** The trash was emptied: what didn't fit before is tried again, the account's own files and the table's. */
 function roomAgain() {
   own?.roomAgain();
+  projects?.roomAgain();
   host?.roomAgain();
 }

@@ -7,6 +7,7 @@
  *
  * Patterned on Libretto's main/cloud/supabase.ts (December 2026).
  */
+import { projectCalls } from '../../sync/cloud';
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { fromBase64, fromBytea, toBase64, toBytea, type Bytes } from '../../../shared/cloud/seal';
 import { failure } from '../../cloud/failure';
@@ -96,6 +97,7 @@ export function supabaseTableServer(client: SupabaseClient, me: string): TableSe
   return {
     me,
     ...storageCalls(client),
+    ...projectCalls(client),
     spaces: async () => {
       const mine = await select('members', 'space_id, role, admitted, cogm', (q) => q.eq('user_id', me));
       if (!mine.length) return [];

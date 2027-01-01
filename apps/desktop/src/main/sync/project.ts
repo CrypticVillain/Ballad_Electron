@@ -4,7 +4,8 @@
  * handwriting its scene, a player's copy of something shared its share. Every collection is listed here, so a new one
  * has to be given a place (project.test.ts fails until it is).
  *
- * Not a project's: what's the account's (your spells and items, your music library, the words counted each day), what
+ * What's the account's (your spells and items, your pictures and music library, the words counted each day) is a project
+ * of its own, ACCOUNT, which syncs beside the others. Neither's: what
  * stays on one computer (the board's undo log), the table's passing pings, and your own characters and journals, which
  * the account already syncs (table/cloud/own.ts `owned`): a record has one owner.
  */
@@ -13,6 +14,9 @@ import { renamed } from '../table/referee';
 import type { VaultFile } from '../table/transport';
 
 export type Rec = Record<string, unknown> & { id: string; updatedAt?: string; deletedAt?: string | null };
+
+/** The project that isn't a world: what belongs to the account and not to any one project. */
+export const ACCOUNT = 'account';
 
 /** Whose each collection's records are: a project's, the account's, or this computer's alone. */
 export const PLACE: Record<string, 'project' | 'account' | 'computer'> = {
@@ -69,6 +73,7 @@ export function parentsOf(collection: string, r: Rec): string[] {
  * project, or what it sits in isn't here): which is never taken for "moved out of it".
  */
 export function homeOf(vault: VaultFile, collection: string, r: Rec, depth = 0): string | null {
+  if (PLACE[collection] === 'account') return ACCOUNT;
   if (PLACE[collection] !== 'project' || depth > 5) return null;
   if (collection === 'worlds') return r.id;
   if (collection === 'tableLog' && r.kind === 'ping') return null;
@@ -84,6 +89,10 @@ export function homeOf(vault: VaultFile, collection: string, r: Rec, depth = 0):
 /** A project's records, by `<collection>/<id>`. None for sample content: every computer has its own. */
 export function projectRecords(vault: VaultFile, project: string): Map<string, Rec> {
   const out = new Map<string, Rec>();
+  if (project === ACCOUNT) {
+    for (const collection of Object.keys(PLACE)) if (PLACE[collection] === 'account') for (const r of Object.values((vault[collection] ?? {}) as Record<string, Rec>)) if (r && typeof r === 'object' && typeof r.id === 'string' && !r.sample) out.set(keyOf(collection, r.id), r);
+    return out;
+  }
   const world = recordIn(vault, 'worlds', project);
   if (world?.sample) return out;
   const mine = owned(vault);

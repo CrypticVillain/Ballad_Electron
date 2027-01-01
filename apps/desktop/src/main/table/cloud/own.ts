@@ -44,7 +44,7 @@
 import { randomUUID } from 'node:crypto';
 import { canon } from '../../../shared/canon';
 import type { TableChange } from '../../../shared/ipc';
-import { openRecord, recordId, sealRecord, type Account, type SpaceKeys } from '../../../shared/cloud/seal';
+import { fromBase64, openRecord, recordId, sealRecord, type Account, type SpaceKeys } from '../../../shared/cloud/seal';
 import { bytesFit, mediaIn, mediaKind, type MediaKind } from '../../../shared/table/media';
 import { OWN_FULL_NOTE } from '../../../shared/table/online';
 import { renamed } from '../referee';
@@ -53,6 +53,7 @@ import { sha } from './files';
 import type { Card } from './sealing';
 import { fileKey, fileName, openFile, sealFile } from './sealing';
 import { openNote, sealNote, type Lost } from './ownTrash';
+import { openProjectFile, type Library } from '../../sync/projectFiles';
 import { CloudError, type OwnPut, type TableServer } from './server';
 import type { ToRestore, Trashed } from '../../cloud/storage';
 
@@ -151,6 +152,10 @@ export type OwnDeps = {
   take(changes: TableChange[]): void;
   /** Records put back into it (a file restored from the cloud trash), as if made here: a campaign's too. */
   putBack?(changes: TableChange[]): void;
+  /** A synced project's file asked back: whether it has somewhere to go here (its record is, or was put, back: main/sync/projects.ts). */
+  project?(t: ToRestore, x: Lost): Promise<boolean>;
+  /** One of the Library's files, for a project's that was one. */
+  library?: Library;
   /** This computer, as the server tells two of a player's apart when both could restore the same file. */
   device?: string;
   /** Its own files (portraits, maps), beside its vault. Without them, files don't sync. */
@@ -624,10 +629,15 @@ export class OwnSync {
   async copyOf(t: Trashed): Promise<{ name: string; bytes: Uint8Array } | null> {
     const x = await openNote(this.deps.account, t.note);
     if (!x) return null;
-    const n = await fileName(this.deps.account, 'own', this.me, x.h);
     const sealed = await this.deps.server.trashedFile(t.id);
-    const bytes = sealed && (await openFile(await fileKey(this.deps.account, 'own', this.me, x.h), sealed, SPACE(this.me), n));
-    if (!bytes || sha(bytes) !== x.h || !bytesFit(x.file, bytes)) return null;
+    let bytes: Uint8Array | null;
+    if (x.k) bytes = sealed && this.deps.library ? await openProjectFile(fromBase64(x.k)!, sealed, x.h, x.file, this.deps.library) : null;
+    else {
+      const n = await fileName(this.deps.account, 'own', this.me, x.h);
+      bytes = sealed && (await openFile(await fileKey(this.deps.account, 'own', this.me, x.h), sealed, SPACE(this.me), n));
+      if (bytes && sha(bytes) !== x.h) bytes = null;
+    }
+    if (!bytes || !bytesFit(x.file, bytes)) return null;
     return { name: `${x.name.replace(/[<>:"/\\|?*\p{Cc}]/gu, ' ').trim().slice(0, 100) || 'From The Trash'}${x.file.slice(x.file.lastIndexOf('.'))}`, bytes };
   }
 
@@ -639,16 +649,27 @@ export class OwnSync {
     if (!asked.length) return;
     const left = new Set(asked.map((t) => t.id));
     const list: { t: ToRestore; n: string; x: Lost }[] = [];
+    const first = (c: string) => ['worlds', 'pcs', 'books', 'parts', 'scenes'].indexOf(c) + 1 || 9;
+    const ofProjects: { t: ToRestore; x: Lost }[] = [];
     for (const t of asked) {
       const n = t.name.slice(t.name.lastIndexOf('/') + 1);
       const x = await openNote(this.deps.account, t.note);
+      if (t.name.startsWith('project/')) {
+        if (x?.k && x.h === n) ofProjects.push({ t, x });
+        continue;
+      }
+      if (x?.k) continue;
       // (The note is this file's: its name is made from the hash the note gives.)
       if (!x || n !== (await fileName(this.deps.account, 'own', this.me, x.h))) continue;
       // (A record too long for its note: this computer may still have it.)
       list.push({ t, n, x: x.r ? x : { ...x, r: this.state.lost?.[n]?.r ?? '' } });
     }
+    for (const { t, x } of ofProjects.sort((a, b) => first(a.x.c) - first(b.x.c))) {
+      if (!(await this.deps.project?.(t, x))) continue;
+      left.delete(t.id);
+      await this.deps.server.ownFileRestored(t.id);
+    }
     // (What others are in, first.)
-    const first = (c: string) => ['worlds', 'pcs', 'books', 'parts', 'scenes'].indexOf(c) + 1 || 9;
     list.sort((a, b) => first(a.x.c) - first(b.x.c));
     const has = (c: string, id: unknown) => typeof id === 'string' && Boolean((work[c] as Record<string, unknown> | undefined)?.[id]);
     const running = new Set(this.deps.campaigns?.() ?? []);

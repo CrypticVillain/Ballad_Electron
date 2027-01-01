@@ -18,6 +18,7 @@ import { updateShares } from '@/lib/shared';
 import { PlayWindow } from '@/play/window/PlayWindow';
 import { syncPlayers } from '@/tabletop/members/actions';
 import { useVault, vaultIdle, type Change } from '@/stores/vault';
+import { followSync } from '@/stores/sync';
 import './styles/globals.css';
 
 // Test builds only (electron-vite build --mode test): scripts can change the vault as another device would, to see the app take it.
@@ -59,6 +60,9 @@ function start(fresh: boolean) {
   // and the file is written on request before Play reads it.
   window.api.table?.onChanges((changes) => useVault.getState().applyRemote(changes as Change[]));
   window.api.table?.onFlush(() => useVault.getState().flush());
+  // What a project's sync settled (main/sync), taken where nothing changed here meanwhile.
+  window.api.sync.onTake((changes, mark) => useVault.getState().takeSync(changes, mark));
+  followSync();
   // Something the table's side says to whoever sits here (the Monospace account has no room left for this account's things).
   window.api.table?.online.onNote((text) => toast.error(text, { duration: 30_000 }));
   // The accounts that play this account's sheets, labelled with their characters for the account menu.

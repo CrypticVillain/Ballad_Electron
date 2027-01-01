@@ -1,6 +1,6 @@
 # Sync and co-writing: the plan
 
-December 2026. Phase 0 is built (January 1, 2027): nothing a person sees, and nothing in the cloud. The rest is a plan for the product owner to read, change and approve. It follows the shape of [shared-table.md](shared-table.md), the plan and record of Play's online table, and it borrows as much as it can from that work and from Libretto's sync ([Libretto's `docs/cloud.md`](../../Libretto_Electron/docs/cloud.md)).
+December 2026. Phases 0 and 1 are built (January 1, 2027): your own projects on your own computers, with the suite's migration `0061` live and no installer yet. The rest is a plan for the product owner to read, change and approve. It follows the shape of [shared-table.md](shared-table.md), the plan and record of Play's online table, and it borrows as much as it can from that work and from Libretto's sync ([Libretto's `docs/cloud.md`](../../Libretto_Electron/docs/cloud.md)).
 
 **How big is it?** About as big as the whole shared table again (its phases 0 to 8), not counting a phone app. The first useful piece, your own writing on your own two computers, is about a quarter of that.
 
@@ -199,6 +199,21 @@ Sizes compare with the table's phases: its phase 0 (the seam) was **small**; 1, 
    - *Tested:* the engine's tests on the fake server; database security tests in the suite; end-to-end with two copies of Ballad as one made-up account through the in-memory server (the `BALLAD_TEST_ACCOUNT` way), windows kept behind yours.
    - *Migration:* one new file (project spaces, their keys, sealed records, file room, the cleanup list for deleted projects). Drafted with sharing's tables in mind so phase 3 adds to it rather than reshaping it.
    - *Left unsolved:* same scene on both computers is still "newer wins, loser in revisions"; boards likewise; no sharing.
+   - **Built (January 1, 2027); the suite's migration `0061` is live, and no installer has this yet.** `main/sync`: `projects.ts` (which projects sync here, and the rounds), `projectFiles.ts` (pictures and audio), `cloud.ts` (the real calls), `fakeCloud.ts` (the one in memory). `main/table/online.ts` runs it for the linked account. The window's side: the world menu's **Sync…** and **Settings → Sync** (`SyncDialog.tsx`), and the status bar.
+   - *Decided while building:*
+     - **On, off and out are three things.** Turned off on a computer, a project stays there, in the cloud and on the others. **Remove From The Cloud** stops it everywhere, and every computer keeps its copy. Deleted forever, it goes from the others as anything in it does, and a change on one of them still wins.
+     - **Your other computers bring a project in by themselves** once it's on. Only the first computer is asked.
+     - **The account has a project of its own** (`ACCOUNT`): your spells, items, pictures, music library and word counts. It's turned on with your first project. Words written on two computers the same day are added up.
+     - **A project's key is sealed with the account key.** Sharing (phase 3) adds the same key sealed to each other person.
+     - **Files are named by their name here, not their contents**: a file here is named by chance and never rewritten, so every computer works out the same name and nothing about files has to be in the records. One of the Library's own goes as a note of which it is.
+     - **A sealed record over 32 KB is a file**, and its row says which. The database holds 64 MB of records a person, all projects together, while the plan is the free one.
+     - **Automatic revisions: each scene's newest ten go**, and every one you saved or that sync kept for you. The others stay on the computer that made them.
+     - **Pictures can be left out, for one project on one computer.** The writing still syncs.
+     - **A campaign online is the table's** until it's taken offline; the status says Online Table.
+     - **Importing a backup while projects sync** is taken as a backup put back: nothing newer in the cloud is lost, and a project the backup hasn't got comes back.
+   - *How often:* a moment after you stop (at most every ten seconds while you write), and every minute. With nothing new, a round is one small question.
+   - *Checked:* unit tests of the whole of it on a cloud in memory; 95 tests of the migration on a local database; and two copies of Ballad as one account (`e2e/projects-sync.e2e.ts`). On the live project, only that `0061`'s functions are there and refuse anybody signed out. **Not checked: a signed-in sync through the real cloud**, and two real computers.
+   - *Still open:* a field being typed in outside the manuscript (a worldbuilding entry) has no "somebody's typing", so a newer change to the same entry can replace it as you type (the journal has what it replaced). Records from an older Ballad are taken as they are, which is right until the vault's version is 8: then `engine.ts` `open()` must bring them up to date. Everybody updates to a Ballad with vault version 7 before sync goes on.
 
 2. **Finer merging.** *Medium.*
    - *Gets:* edits to different paragraphs of one scene both survive; cards added to a board on two computers are both there; two fields of one character sheet or shot changed in two places both survive.

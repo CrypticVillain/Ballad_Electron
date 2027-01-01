@@ -22,8 +22,10 @@ import { useLive, useRecord, useSection } from '@/lib/hooks';
 import { FILM_FORMATS } from '@/lib/model';
 import { campaignRulesetId } from '@/lib/rulesets';
 import { tabletopDefaults, filmDefaults, SECTION_INFO, worldSection } from '@/lib/sections';
+import { useProjectSync } from '@/stores/sync';
 import { useUi } from '@/stores/ui';
 import { CopyCampaignDialog } from '@/tabletop/copy/CopyCampaignDialog';
+import { SyncDialog } from './SyncDialog';
 import { SequelDialog } from '@/sequel/SequelDialog';
 import { PlayersField } from '@/tabletop/members/Players';
 import { TableSettingsButton } from '@/play/table/TableSettings';
@@ -40,6 +42,7 @@ import { TableSettingsButton } from '@/play/table/TableSettings';
  *            Table Settings (play/table/TableSettings: its automation and more)
  *   Delete   confirms; the toast after can undo it
  *   Copy     Tabletop: a new campaign from one, with what you pick (tabletop/copy)
+ *   Sync     the same project on your other computers (SyncDialog)
  *   Sequel   Writing and Filmmaking: a new world or production that follows one, with what you pick (sequel/)
  */
 export function WorldDialogs() {
@@ -51,6 +54,7 @@ export function WorldDialogs() {
       <DeleteWorld id={dialog?.kind === 'delete' ? dialog.id : null} onClose={close} />
       <CopyCampaignDialog id={dialog?.kind === 'copy' ? dialog.id : null} onClose={close} />
       <SequelDialog id={dialog?.kind === 'sequel' ? dialog.id : null} onClose={close} />
+      <SyncDialog id={dialog?.kind === 'sync' ? dialog.id : null} onClose={close} />
     </>
   );
 }
@@ -160,6 +164,8 @@ function DeleteWorld({ id, onClose }: { id: string | null; onClose: () => void }
   const info = SECTION_INFO[world?.section ?? 'writing'];
   const books = useLive('books').filter((b) => b.worldId === id).length;
   const entries = useLive('entries').filter((e) => e.worldId === id).length;
+  const sync = useProjectSync(id);
+  const synced = Boolean(sync && sync.state !== 'off');
   const remove = () => {
     if (!world) return;
     trashWorld(world.id);
@@ -172,7 +178,7 @@ function DeleteWorld({ id, onClose }: { id: string | null; onClose: () => void }
         <AlertDialogHeader>
           <AlertDialogTitle>Delete {world?.name || `This ${info.container}`}?</AlertDialogTitle>
           <AlertDialogDescription>
-            Its {books === 1 ? 'book' : `${books} books`} and {entries === 1 ? '1 world-bible entry' : `${entries} world-bible entries`} go with it. You can undo it straight after.
+            Its {books === 1 ? 'book' : `${books} books`} and {entries === 1 ? '1 world-bible entry' : `${entries} world-bible entries`} go with it{synced ? ', here and on your other computers' : ''}. You can undo it straight after.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
