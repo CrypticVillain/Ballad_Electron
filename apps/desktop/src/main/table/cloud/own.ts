@@ -42,6 +42,7 @@
  * other left it. Ids in it are the GM's Monospace id in the account, each computer's own local account here.
  */
 import { randomUUID } from 'node:crypto';
+import { canon } from '../../../shared/canon';
 import type { TableChange } from '../../../shared/ipc';
 import { openRecord, recordId, sealRecord, type Account, type SpaceKeys } from '../../../shared/cloud/seal';
 import { bytesFit, mediaIn, mediaKind, type MediaKind } from '../../../shared/table/media';
@@ -93,12 +94,7 @@ export function owned(vault: VaultFile | null): Map<string, TableChange> {
   return out;
 }
 
-/** JSON with every object's keys in order: the same record prints the same, however it was put together. */
-export function canon(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(canon).join(',')}]`;
-  if (v && typeof v === 'object') return `{${Object.keys(v as object).sort().filter((k) => (v as Record<string, unknown>)[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canon((v as Record<string, unknown>)[k])}`).join(',')}}`;
-  return JSON.stringify(v ?? null);
-}
+export { canon };
 
 /** Files by their name here: their name in the account, and their bytes' hash. */
 type Shown = Record<string, { n: string; h: string }>;

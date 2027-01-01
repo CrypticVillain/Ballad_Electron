@@ -9,6 +9,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { toast } from 'sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { NewerVault } from '@/components/shell/NewerVault';
 import { createWorld } from '@/lib/actions';
 import { seedStarterContent } from '@/lib/seed';
 import { router } from '@/router';
@@ -25,6 +26,9 @@ if (import.meta.env.MODE === 'test') Object.assign(window, { __ballad: { useVaul
 // Whether everything's saved: the end-to-end tests wait for it (e2e/app.ts) rather than sleeping.
 (window as unknown as { __balladIdle: () => boolean }).__balladIdle = () => vaultIdle() && editsPending() === 0;
 
+// Project sync, before it's in the app (BALLAD_TEST_SYNC=1): the end-to-end tests hand the vault what a sync would.
+if (window.api.config.testSync) Object.assign(window, { __balladTakeSync: useVault.getState().takeSync });
+
 // Play's own window (main/table.ts opens it): Play alone, a client of the table; it loads its campaign itself.
 if (window.location.hash.startsWith('#/play-window')) {
   createRoot(document.getElementById('root')!).render(
@@ -35,7 +39,18 @@ if (window.location.hash.startsWith('#/play-window')) {
     </StrictMode>,
   );
 } else {
-  const { fresh } = await useVault.getState().load();
+  const { fresh, newer } = await useVault.getState().load();
+  if (newer) {
+    createRoot(document.getElementById('root')!).render(
+      <StrictMode>
+        <NewerVault />
+      </StrictMode>,
+    );
+  } else start(fresh);
+}
+
+/** The app, on the vault just read (`fresh`: there was none). */
+function start(fresh: boolean) {
   if (fresh) {
     if (window.api.config.starter) seedStarterContent();
     else createWorld({ name: 'My First World' });

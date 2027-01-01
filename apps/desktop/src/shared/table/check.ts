@@ -29,10 +29,10 @@ const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
 const maybe = (v: unknown, test: (v: unknown) => boolean) => v === undefined || v === null || test(v);
 
 /** JSON that can be walked: not too deep, and no key that means something to JavaScript. */
-function walkable(v: unknown, depth = 0): boolean {
-  if (depth > DEEPEST) return false;
-  if (Array.isArray(v)) return v.length <= 100_000 && v.every((x) => walkable(x, depth + 1));
-  if (isObj(v)) return Object.keys(v).every((k) => k !== '__proto__' && k !== 'constructor' && k !== 'prototype' && walkable(v[k], depth + 1));
+export function walkable(v: unknown, depth = 0, deepest = DEEPEST): boolean {
+  if (depth > deepest) return false;
+  if (Array.isArray(v)) return v.length <= 100_000 && v.every((x) => walkable(x, depth + 1, deepest));
+  if (isObj(v)) return Object.keys(v).every((k) => k !== '__proto__' && k !== 'constructor' && k !== 'prototype' && walkable(v[k], depth + 1, deepest));
   return true;
 }
 

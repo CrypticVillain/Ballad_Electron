@@ -12,6 +12,10 @@ export type OpenEditor = {
   editor: BalladEditor;
   /** Saves now what's waiting for a pause in typing. `typed` false: the words changed weren't written today (a replacement). */
   flush: (typed?: boolean) => void;
+  /** Somebody's typing in it, or was a moment ago: what came from elsewhere for this scene waits. */
+  typing: () => boolean;
+  /** Shows this text in place of what it has (the scene changed elsewhere): not an edit of yours, so nothing's saved and Undo doesn't step through it. */
+  reload: (content: unknown[]) => void;
 };
 
 type OpenEditors = {

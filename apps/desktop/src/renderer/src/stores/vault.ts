@@ -1,6 +1,9 @@
 import { create } from 'zustand';
+import { useOpenEditors } from '@/components/editor/open';
 import { migrate } from '@/lib/migrate';
-import { emptyVault, now, type Collection, type RecordOf, type Vault } from '@/lib/model';
+import { COLLECTIONS, emptyVault, now, VAULT_VERSION, type Collection, type RecordOf, type Vault } from '@/lib/model';
+import { canon } from '../../../shared/canon';
+import { DELETED_KEPT, stampAfter, type Deleted, type SyncChange, type SyncMark, type SyncTaken } from '../../../shared/sync/take';
 
 /**
  * Vault store — all of the user's data, held in memory and written to the
@@ -11,6 +14,11 @@ import { emptyVault, now, type Collection, type RecordOf, type Vault } from '@/l
  *   put / patch / remove   the only ways to change data; everything in lib/actions.ts uses them
  *   flush()                writes a pending save now (before switching accounts)
  *   applyRemote(changes)   takes records changed elsewhere (another window) without sending them back
+ *   takeSync(changes)      takes what a project's sync settled (main/sync), each only if nothing changed here meanwhile
+ *
+ * A vault a newer Ballad saved isn't opened, and never written over (`newer`: app.tsx says so). Delete Forever is
+ * remembered in the vault (`deleted`), and a change is always stamped later than what it changes (stampAfter), both
+ * for sync.
  *
  * Every change is also a record-by-record message (Change): the main window
  * relays its own to an open Play window (main/table.ts, the stand-in for a
@@ -46,13 +54,29 @@ function changed(collection: Collection, id: string, before: unknown) {
   window.api?.table?.relay([change]);
 }
 
+const isCollection = (c: string): c is Collection => (COLLECTIONS as string[]).includes(c);
+
+/** What Delete Forever isn't remembered for: the table's passing things, which come and go by themselves. */
+const PASSING = new Set<Collection>(['tableLog', 'gameLog', 'templates']);
+
+/** The vault's deleted-for-good list, with this record on it (not sample content: every computer has its own), or off it again (it's back). */
+function withDeleted(deleted: Deleted, collection: Collection, id: string, record: { sample?: boolean } | null): Deleted {
+  const key = `${collection}/${id}`;
+  if (record) return PASSING.has(collection) || record.sample ? deleted : { ...deleted, [key]: now() };
+  if (!(key in deleted)) return deleted;
+  const { [key]: _back, ...rest } = deleted;
+  return rest;
+}
+
 type SaveState = 'saved' | 'saving' | 'error';
 
 type VaultState = {
   status: 'loading' | 'ready';
+  /** The vault file is a newer Ballad's, of this version: not opened, and nothing's saved over it. */
+  newer: number | null;
   saveState: SaveState;
   vault: Vault;
-  load: () => Promise<{ fresh: boolean }>;
+  load: () => Promise<{ fresh: boolean; newer?: boolean }>;
   put: <C extends Collection>(collection: C, record: RecordOf<C>) => void;
   patch: <C extends Collection>(collection: C, id: string, changes: Partial<RecordOf<C>>) => void;
   /** Soft delete: sets deletedAt (lists hide it; the Trash shows it). */
@@ -65,11 +89,17 @@ type VaultState = {
   replace: (vault: Vault) => void;
   /** Records changed in another window: taken in (and saved, unless this is a Play window), not sent back. */
   applyRemote: (changes: Change[]) => void;
+  /**
+   * What a project's sync settled: each change is taken only if what's here is still what the sync saw, and, for a
+   * scene, nobody's typing in it. Says which were, once they're on the disk, with how far the sync had come (`mark`).
+   */
+  takeSync: (changes: SyncChange[], mark?: SyncMark) => Promise<SyncTaken>;
   flush: () => Promise<void>;
 };
 
 export const useVault = create<VaultState>((set, get) => ({
   status: 'loading',
+  newer: null,
   saveState: 'saved',
   vault: emptyVault(),
 
@@ -80,8 +110,14 @@ export const useVault = create<VaultState>((set, get) => ({
       const text = await window.api.vault.load();
       if (text) {
         const saved = JSON.parse(text) as Partial<Vault>;
+        if ((saved.version ?? 1) > VAULT_VERSION) {
+          set({ newer: saved.version!, status: 'ready' });
+          return { fresh: false, newer: true };
+        }
         vault = migrate(saved);
         upgraded = (saved.version ?? 1) < vault.version;
+        const since = new Date(Date.now() - DELETED_KEPT).toISOString();
+        if (Object.values(vault.deleted).some((at) => at < since)) vault.deleted = Object.fromEntries(Object.entries(vault.deleted).filter(([, at]) => at >= since));
       }
     } catch (error) {
       console.error('Could not read the vault; starting a new one.', error);
@@ -94,14 +130,15 @@ export const useVault = create<VaultState>((set, get) => ({
 
   put: (collection, record) => {
     const before = get().vault[collection][record.id];
-    set((s) => ({ vault: { ...s.vault, [collection]: { ...s.vault[collection], [record.id]: record } } }));
+    const next = before && before !== record ? { ...record, updatedAt: stampAfter(before, record.updatedAt) } : record;
+    set((s) => ({ vault: { ...s.vault, [collection]: { ...s.vault[collection], [record.id]: next }, deleted: withDeleted(s.vault.deleted, collection, record.id, null) } }));
     changed(collection, record.id, before);
   },
 
   patch: (collection, id, changes) => {
     const current = get().vault[collection][id];
     if (!current) return;
-    const next = { ...current, ...changes, updatedAt: now() };
+    const next = { ...current, ...changes, updatedAt: stampAfter(current) };
     set((s) => ({ vault: { ...s.vault, [collection]: { ...s.vault[collection], [id]: next } } }));
     changed(collection, id, current);
   },
@@ -109,7 +146,7 @@ export const useVault = create<VaultState>((set, get) => ({
   remove: (collection, id) => {
     const current = get().vault[collection][id];
     if (!current) return;
-    const stamp = now();
+    const stamp = stampAfter(current);
     set((s) => ({
       vault: { ...s.vault, [collection]: { ...s.vault[collection], [id]: { ...current, deletedAt: stamp, updatedAt: stamp } } },
     }));
@@ -120,7 +157,7 @@ export const useVault = create<VaultState>((set, get) => ({
     const current = get().vault[collection][id];
     if (!current?.deletedAt) return;
     set((s) => ({
-      vault: { ...s.vault, [collection]: { ...s.vault[collection], [id]: { ...current, deletedAt: null, updatedAt: now() } } },
+      vault: { ...s.vault, [collection]: { ...s.vault[collection], [id]: { ...current, deletedAt: null, updatedAt: stampAfter(current) } } },
     }));
     changed(collection, id, current);
   },
@@ -130,7 +167,7 @@ export const useVault = create<VaultState>((set, get) => ({
     if (!current) return;
     set((s) => {
       const { [id]: _gone, ...rest } = s.vault[collection];
-      return { vault: { ...s.vault, [collection]: rest } };
+      return { vault: { ...s.vault, [collection]: rest, deleted: withDeleted(s.vault.deleted, collection, id, current) } };
     });
     changed(collection, id, current);
   },
@@ -144,8 +181,9 @@ export const useVault = create<VaultState>((set, get) => ({
     set((s) => {
       const vault = { ...s.vault };
       for (const { collection, id, record } of changes) {
-        if (!(collection in vault)) continue;
+        if (!isCollection(collection)) continue;
         const map = { ...(vault[collection] as Record<string, unknown>) };
+        if (record || map[id]) vault.deleted = withDeleted(vault.deleted, collection, id, record ? null : (map[id] as { sample?: boolean }));
         if (record) map[id] = record;
         else delete map[id];
         (vault as Record<string, unknown>)[collection] = map;
@@ -155,11 +193,44 @@ export const useVault = create<VaultState>((set, get) => ({
     if (!remote) scheduleSave();
   },
 
+  takeSync: async (changes, mark) => {
+    const taken = new Set<string>();
+    if (remote || get().newer) return { taken: [] };
+    const editors = useOpenEditors.getState().editors;
+    const took: Change[] = [];
+    set((s) => {
+      const vault = mark ? { ...s.vault, synced: { ...s.vault.synced, [mark.project]: mark.mark } } : { ...s.vault };
+      for (const { collection, id, before, record, needs } of changes) {
+        const key = `${collection}/${id}`;
+        if (!isCollection(collection) || (needs && !taken.has(needs))) continue;
+        if (collection === 'scenes' && editors[id]?.typing()) continue;
+        const records = vault[collection as Collection] as Record<string, unknown>;
+        if (canon(records[id] ?? null) !== canon(before)) continue;
+        const map = { ...records };
+        if (record) map[id] = record;
+        else delete map[id];
+        (vault as Record<string, unknown>)[collection] = map;
+        if (record) vault.deleted = withDeleted(vault.deleted, collection as Collection, id, null);
+        taken.add(key);
+        took.push({ collection: collection as Collection, id, record });
+      }
+      return took.length || mark ? { vault } : s;
+    });
+    if (!took.length && !mark) return { taken: [] };
+    // (An editor reads its scene once, as it opens: one on the screen is given the new text.)
+    for (const c of took) if (c.collection === 'scenes' && c.record) editors[c.id]?.reload((c.record as Vault['scenes'][string]).content);
+    if (took.length) window.api?.table?.relay(took);
+    scheduleSave();
+    await get().flush();
+    return { taken: [...taken] };
+  },
+
   flush: async () => {
     if (!timer) return void (await writing);
     clearTimeout(timer);
     timer = null;
-    await window.api.vault.save(JSON.stringify(get().vault));
+    writing = window.api.vault.save(JSON.stringify(get().vault));
+    await writing;
     set({ saveState: 'saved' });
   },
 }));
@@ -179,6 +250,8 @@ export function vaultIdle(): boolean {
 }
 
 function scheduleSave() {
+  // (A newer Ballad's vault: this one would write over what it can't read.)
+  if (useVault.getState().newer) return;
   if (timer) clearTimeout(timer);
   useVault.setState({ saveState: 'saving' });
   timer = setTimeout(() => {

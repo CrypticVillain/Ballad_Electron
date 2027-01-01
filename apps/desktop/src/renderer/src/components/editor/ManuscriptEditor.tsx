@@ -37,6 +37,9 @@ const PLACEHOLDER: Record<Section, string> = {
   play: 'What happened at the table? @ names an NPC or place, # a piece of lore.',
 };
 
+/** How long after the last key somebody's still taken to be typing: what sync brought for the scene waits that long. */
+const TYPING_MS = 5000;
+
 /** The editors on the page, by scene: what each holds now, ids and all (Read Aloud reads the script from here). */
 const open = new Map<string, () => unknown[]>();
 /** What a scene's editor holds now (its blocks with the editor's ids, unsaved typing too), if it's open. */
@@ -72,7 +75,8 @@ function caretAtEnd(): boolean {
  *
  * Saved a moment after you stop typing; the words you add count toward today.
  * While it's on the screen, Find and Replace and the side-by-side pane reach it through open.ts.
- * Mount it with key={scene.id}: the document is read once, when it mounts.
+ * Mount it with key={scene.id}: the document is read once, when it mounts; what sync brings for the scene while it's
+ * open comes through open.ts `reload`, once nobody's typing in it (stores/vault.ts takeSync).
  * `placeholder`: what an empty one says (a Tabletop note's, by its category).
  */
 export function ManuscriptEditor({ scene, worldId, section, placeholder, paper = false }: { scene: Scene; worldId: string; section: Section; placeholder?: string; paper?: boolean }) {
@@ -104,6 +108,9 @@ export function ManuscriptEditor({ scene, worldId, section, placeholder, paper =
 
   // Debounced save: one vault write per pause in typing, flushed on unmount.
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** When something was last typed here; and whether the text is being replaced with what sync brought (no edit of yours). */
+  const typedAt = useRef(-Infinity);
+  const reloading = useRef(false);
   const save = (typed?: boolean) => updateSceneContent(scene.id, editor.document as unknown[], typed);
   useEffect(
     () => {
@@ -114,7 +121,23 @@ export function ManuscriptEditor({ scene, worldId, section, placeholder, paper =
         save(typed);
         editSaved();
       };
-      const unregister = registerEditor({ sceneId: scene.id, editor, flush });
+      const typing = () => timer.current !== null || Date.now() - typedAt.current < TYPING_MS;
+      const reload = (content: unknown[]) => {
+        const at = editor.getTextCursorPosition().block.id;
+        const blocks = content.length ? content : [{ type: script ? 'sceneHeading' : 'paragraph' }];
+        reloading.current = true;
+        try {
+          editor.transact((tr) => {
+            tr.setMeta('addToHistory', false);
+            editor.replaceBlocks(editor.document, blocks as never);
+          });
+          // The caret stays in the paragraph it was in, if that's still there.
+          if (editor.getBlock(at)) editor.setTextCursorPosition(at, 'end');
+        } finally {
+          reloading.current = false;
+        }
+      };
+      const unregister = registerEditor({ sceneId: scene.id, editor, flush, typing, reload });
       return () => {
         flush();
         unregister();
@@ -246,6 +269,8 @@ export function ManuscriptEditor({ scene, worldId, section, placeholder, paper =
         data-script={script ? '' : undefined}
         onSelectionChange={() => setCurrent(editor.getTextCursorPosition().block.type)}
         onChange={() => {
+          if (reloading.current) return;
+          typedAt.current = Date.now();
           if (timer.current) clearTimeout(timer.current);
           else editPending();
           timer.current = setTimeout(() => {

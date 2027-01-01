@@ -125,9 +125,10 @@ export type Launched = {
 
 /**
  * `o.profile`: a second copy of the app beside the first, with its own data (two computers at one table:
- * online.e2e.ts); `o.env`: what else its environment has (BALLAD_TABLE_SERVER: the test's own server in memory).
+ * online.e2e.ts); `o.env`: what else its environment has (BALLAD_TABLE_SERVER: the test's own server in memory);
+ * `o.shows`: what's on the screen once it's up, where that isn't the app itself.
  */
-export async function launch(vault?: object, keep = false, o: { profile?: string; env?: Record<string, string> } = {}): Promise<Launched> {
+export async function launch(vault?: object, keep = false, o: { profile?: string; env?: Record<string, string>; shows?: string } = {}): Promise<Launched> {
   const second = o.profile?.replace(/[^A-Za-z0-9_-]/g, '') || undefined;
   if (!keep) rmSync(userDataDir(second), { recursive: true, force: true });
   if (vault) {
@@ -148,7 +149,7 @@ export async function launch(vault?: object, keep = false, o: { profile?: string
   win.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text());
   });
-  await win.waitForSelector('nav[aria-label="Modules"]', { timeout: 30_000 });
+  await win.waitForSelector(o.shows ?? 'nav[aria-label="Modules"]', { timeout: 30_000 });
   // The first run's sample worlds are written before a test reads the vault.
   await idle(win);
   return {

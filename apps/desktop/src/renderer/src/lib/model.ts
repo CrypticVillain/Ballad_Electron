@@ -21,9 +21,11 @@
  * shape changes.
  */
 
-export const VAULT_VERSION = 6;
+export { VAULT_VERSION };
 
 // The Writing modules' own records (each in its folder under writing/).
+import { VAULT_VERSION } from '../../../shared/vaultVersion';
+import type { Deleted } from '../../../shared/sync/take';
 import type { TableRules } from '@/play/table/rules';
 import type { Macro } from '@/play/macros/model';
 import type { RandomTable } from '@/tabletop/tables/model';
@@ -795,9 +797,13 @@ export type Vault = {
   gameLog: Record<string, GameEvent>;
   /** Plotting boards: cards, frames and lines (writing/boards). The GM's own in Tabletop: never sent to Play's table. */
   boards: Record<string, Board>;
+  /** What Delete Forever took, and when (`<collection>/<id>`): so sync can tell something deleted here from something this computer never had. */
+  deleted: Deleted;
+  /** How far each project's sync had come when this was saved (project → mark): an older one means a backup was put back (shared/sync/take). */
+  synced: Record<string, string>;
 };
 
-export type Collection = Exclude<keyof Vault, 'version'>;
+export type Collection = Exclude<keyof Vault, 'version' | 'deleted' | 'synced'>;
 export type RecordOf<C extends Collection> = Vault[C][string];
 
 export const COLLECTIONS: Collection[] = ['worlds', 'books', 'parts', 'scenes', 'entries', 'relationships', 'storylines', 'events', 'days', 'shots', 'shootDays', 'budget', 'pcs', 'monsters', 'encounters', 'maps', 'spells', 'items', 'pictures', 'shares', 'copies', 'writingMaps', 'arcs', 'research', 'revisions', 'comments', 'scriptSnapshots', 'breakdown', 'gear', 'releases', 'vfx', 'cues', 'cuts', 'playScenes', 'tokens', 'music', 'libraryLayouts', 'inks', 'marks', 'handouts', 'tableLog', 'templates', 'gameLog', 'randomTables', 'macros', 'boards'];
@@ -854,6 +860,8 @@ export function emptyVault(): Vault {
     randomTables: {},
     macros: {},
     boards: {},
+    deleted: {},
+    synced: {},
   };
 }
 
@@ -907,4 +915,7 @@ export function live<T extends BaseRecord>(records: Record<string, T>): T[] {
   return Object.values(records).filter((r) => !r.deletedAt);
 }
 
-export const byOrder = <T extends { order: number }>(a: T, b: T) => a.order - b.order;
+/** By their place; two at the same place (moved on two computers at once), the older first: the same order on every computer. */
+export const byOrder = <T extends { order: number; createdAt?: string; id?: string }>(a: T, b: T) =>
+  a.order - b.order || compare(a.createdAt, b.createdAt) || compare(a.id, b.id);
+const compare = (a = '', b = '') => (a < b ? -1 : a > b ? 1 : 0);

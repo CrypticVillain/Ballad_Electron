@@ -222,7 +222,7 @@ apps/desktop/
 
 ## The local vault
 
-`%APPDATA%\Ballad\vault\vault.json` on Windows (Settings → Data shows it). The renderer holds it in the `vault` store and saves it 400 ms after a change; closing the window flushes any pending save. Every record has `createdAt`, `updatedAt` and a soft `deletedAt`, so a sync server can merge by record later. Bump `VAULT_VERSION` and add a step to `migrate()` in `lib/migrate.ts` when a shape changes.
+`%APPDATA%\Ballad\vault\vault.json` on Windows (Settings → Data shows it). The renderer holds it in the `vault` store and saves it 400 ms after a change; closing the window flushes any pending save. Every record has `createdAt`, `updatedAt` and a soft `deletedAt`, so a sync can merge by record. What Delete Forever took is remembered in the vault too (`deleted`, for 180 days). A vault saved by a newer Ballad isn't opened or written over: Ballad asks to be updated. Bump `VAULT_VERSION` (`src/shared/vaultVersion.ts`) and add a step to `migrate()` in `lib/migrate.ts` when a shape changes.
 
 ## Credits
 
@@ -241,6 +241,6 @@ The spell, item, species and class data (`apps/desktop/src/renderer/src/lib/comp
 What's still missing, roughly by how much it matters:
 
 - [ ] **A real shared table**: the GM and players on their own computers. Online, players play (phase 3: their moves, rolls and chat as intents the GM's computer judges), with the GM's maps and music as sealed files (phase 4), their own characters across their computers, brought to a campaign online (phase 5), and hardened (phase 6: a GM on two computers, many players on slow connections; then the table's state kept with the table, automatic take-over, Co-GMs, a paced channel); going live is the product owner's checklist next (docs/shared-table.md, Going live).
-- [ ] **Sync and co-writing**: your writing between your own computers, sharing a project with co-writers and readers, then a browser link and a phone. Planned, not built: [docs/writing-sync.md](docs/writing-sync.md).
+- [ ] **Sync and co-writing**: your writing between your own computers, sharing a project with co-writers and readers, then a browser link and a phone. Phase 0 is built (the engine and its safety net, tested on made-up computers; nothing in the app runs it yet): [docs/writing-sync.md](docs/writing-sync.md).
 - [ ] **Shipping**: macOS signing, and updates on macOS and Linux.
 - [ ] Unit tests for the screens' logic.

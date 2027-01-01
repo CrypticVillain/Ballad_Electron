@@ -1,6 +1,6 @@
 # Sync and co-writing: the plan
 
-December 2026. Nothing here is built or decided. This is a plan for the product owner to read, change and approve. It follows the shape of [shared-table.md](shared-table.md), the plan and record of Play's online table, and it borrows as much as it can from that work and from Libretto's sync ([Libretto's `docs/cloud.md`](../../Libretto_Electron/docs/cloud.md)).
+December 2026. Phase 0 is built (January 1, 2027): nothing a person sees, and nothing in the cloud. The rest is a plan for the product owner to read, change and approve. It follows the shape of [shared-table.md](shared-table.md), the plan and record of Play's online table, and it borrows as much as it can from that work and from Libretto's sync ([Libretto's `docs/cloud.md`](../../Libretto_Electron/docs/cloud.md)).
 
 **How big is it?** About as big as the whole shared table again (its phases 0 to 8), not counting a phone app. The first useful piece, your own writing on your own two computers, is about a quarter of that.
 
@@ -119,7 +119,16 @@ Each has options, a recommendation and why. The owner decides.
    - A full web app (sign in on a website and write) is not planned: it conflicts with decision 4.
 
 10. **Room and cost. Not decided; needs the owner.** No repository says which Supabase plan the project is on.
-    - Words are small. A 100,000-word novel is under 1 MB as plain text, and an estimated 2 to 4 MB as Ballad stores it (to be measured in phase 0). Revisions are the multiplier: each is a full copy of a scene.
+    - Words are small. A 100,000-word novel is under 1 MB as plain text, and 1.6 MB as Ballad stores it. Revisions are the multiplier: each is a full copy of a scene.
+    - Measured in phase 0 (made-up text that packs slightly worse than English; `main/sync/sizes.test.ts`, `SYNC_TALK=1` says the numbers). Sealed records are packed first, so the cloud holds much less than the vault does:
+
+      | Project | In the vault | In the cloud, sealed | One change sends |
+      |---|---|---|---|
+      | A novel of 100,000 words, 50 scenes, 120 entries | 1.6 MB | 0.43 MB | 7.5 KB (a 2,000-word scene, whole) |
+      | A feature script, 110 scenes, 400 shots | 1.0 MB | 0.30 MB | 1.9 KB |
+      | A board of 500 cards | 0.13 MB | 0.05 MB | 45 KB (the board, whole) |
+
+      So a novel with 20 revisions of every scene is about 8 MB, and the free plan's 0.5 GB of database would hold some 60 of those. A board is the costly one to change, since a moved card sends it whole: paced in phase 1, by card in phase 2.
     - Sealed records live in the **database**, which is the scarce room on any plan. Pictures and audio live in **file storage**, which is cheaper and larger.
     - Proposed limits, matching Libretto's: all of a person's own projects together, 1 GB of records and 10 GB of files; each shared project, 256 MB and 2 GB, counted against its owner; 50 MB a file. The suite already promises each person more than a free plan holds in total, so these are ceilings, not what the plan can carry for many people. From memory, Supabase's free plan is about 500 MB of database and 1 GB of files, and its paid plan about 8 GB and 100 GB for about $25 a month: **check the pricing page before deciding**.
     - Recommended to keep room down: automatic revisions sync only the newest few per scene (hand-saved ones always); media can be left out per project.
@@ -162,7 +171,7 @@ The window (vault store)  ──IPC──  main: ProjectSync (one per synced pro
 - **Files** go as the table's and own-sync's do: sealed, named by a keyed hash of their bytes, sent once, checked on arrival.
 - **Sharing** adds people to a project's space: an invite link, a hello, the owner's computer letting them in with a sealed copy of the key, and the owner's signed list of who's who. Every record is signed by its writer, so "Changed By Ana" is true and a reader can't pass for a co-writer.
 - **Live** (phase 5) opens a temporary shared document for one scene while two or more people are in it, over the table's kind of channel. When they leave, it's saved as an ordinary scene.
-- **`VAULT_VERSION`** should change at most once (phase 0, if deletes are recorded in the vault). Everything else sync needs is kept beside the vault, as the table's state is.
+- **`VAULT_VERSION`** changed once, in phase 0 (deletes and the sync's mark are recorded in the vault). Everything else sync needs is kept beside the vault, as the table's state is.
 
 ## Phases
 
@@ -174,6 +183,15 @@ Sizes compare with the table's phases: its phase 0 (the seam) was **small**; 1, 
    - *How it's tested:* on the fake server. Two and three make-believe computers with real-sized projects (a 100,000-word novel, a script, a board with 500 cards) make thousands of random edits, go offline, crash mid-save, restore an old backup, delete and undelete. After every run: all computers hold the same project, and **every word anyone typed is in the project, a revision, a copy, or the journal**. Run with many seeds, like the table's crowd test. Also measures real sizes for decision 10.
    - *Migration:* none.
    - *Left unsolved:* everything visible. No real server yet.
+   - **Built (January 1, 2027).** `main/sync`: `project.ts` (which records are a project's), `engine.ts` (the loop), `merge.ts`, `journal.ts` (and undo), `server.ts` (what the real server must do), `fakeServer.ts` and `bench.ts` (the make-believe computers). The window's side is `takeSync` in `stores/vault.ts` and the open editors. Nothing in the app runs the engine; `BALLAD_TEST_SYNC=1` only lets a test hand the window what a sync would. `VAULT_VERSION` is 7: `deleted` (Delete Forever, remembered 180 days) and `synced` (the mark, below).
+   - *What the random edits found, now rules of the engine:*
+     - **Dates can't tell that a backup was put back** if something was written in it before it synced. So each sync writes a mark in the vault first; a vault whose mark is behind was put back. What was written in it goes on, and the newer version it would have replaced is kept as a revision or a copy.
+     - **What was deleted after that backup comes back with it.** Nobody can tell whether you restored it for that; bringing it back loses nothing.
+     - **What the window wouldn't take isn't sent either.** Somebody typing in a scene as sync corrected it had its old text sent over the newer one.
+     - **A part or book deleted for good comes back if a live scene is still in it**, as it last was.
+     - **A change is always stamped later than what it changes**, so a computer whose clock is behind isn't taken for an old backup.
+   - *Checked:* each run of the tests plays 48 made-up histories of 150 edits; the finished engine also played 1,080 others, and none lost a word. A person's own deletions, and what was never on the disk when a computer went down, don't count as lost.
+   - *For phase 1 to settle:* the music a campaign uses belongs to the account's sync, not the project's; the words counted each day are the account's, added up; records from an older Ballad need bringing up to date as they arrive, from the first version after 7; importing a backup while a project syncs; a field being typed in outside the manuscript (a worldbuilding entry) has no "somebody's typing" yet; an online campaign's records must be left to the table. A Ballad from before version 7 doesn't know to refuse a newer vault, so everybody updates before sync goes on.
 
 1. **Your projects on your computers.** *Large (about the table's phase 5 and a half again).*
    - *Gets:* the Sync switch on a project; it appears on your other computer with its pictures; a status line (In Step, Syncing, Waiting, Offline); Undo Last Sync; room used.

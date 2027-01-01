@@ -50,6 +50,7 @@ export function registerIpcHandlers() {
     version: app.getVersion(),
     userName: os.userInfo().username,
     devTools: !app.isPackaged || process.env.BALLAD_DEV_TOOLS === '1',
+    testSync: process.env.BALLAD_TEST_SYNC === '1',
     installTheme: installed && { theme: installed.value, style: installerStyle(), at: installed.at },
   };
 

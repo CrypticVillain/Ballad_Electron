@@ -108,6 +108,8 @@ export type AppConfig = {
   starter: boolean;
   /** On in development, off in installed builds (or BALLAD_DEV_TOOLS=1). */
   devTools: boolean;
+  /** Project sync's test-only switch (BALLAD_TEST_SYNC=1): nothing in the app syncs a project yet (docs/writing-sync.md, phase 0). */
+  testSync: boolean;
   /** The app icon picked in the installer or Settings (main/appIcon.ts). */
   appIcon: AppIconChoice;
   /** The theme picked in the installer, and when (installed copies; main/installChoices.ts). The renderer takes it if it's newer than yours. */
