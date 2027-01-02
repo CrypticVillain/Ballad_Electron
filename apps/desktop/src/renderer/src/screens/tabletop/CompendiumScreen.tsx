@@ -51,6 +51,7 @@ import {
   useSpells,
   type Listed,
 } from '@/lib/compendium';
+import { changedFields } from '@/lib/draft';
 import { useCharacter } from '@/lib/hooks';
 import { sourceName } from '@/lib/library';
 import { ITEM_CATEGORIES, RARITIES, type Item, type ItemInfo, type PlayerCharacter, type SpellInfo } from '@/lib/model';
@@ -326,10 +327,11 @@ export function SpellDetail({ spell, pc, onEdit }: { spell: Listed<SpellInfo>; p
 
 function SpellEditor({ spell: entry, fresh, onDone }: { spell: Listed<SpellInfo>; fresh: boolean; onDone: () => void }) {
   // Edits wait in a draft: Save writes what changed, Cancel drops it (and a new entry with it).
-  const [spell, setDraft] = useState(entry);
+  const [draft, setDraft] = useState<Partial<SpellInfo>>({});
+  const spell = { ...entry, ...draft };
   const set = (changes: Partial<SpellInfo>) => setDraft((d) => ({ ...d, ...changes }));
   const save = () => {
-    const changed = Object.fromEntries(Object.entries(spell).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify((entry as Record<string, unknown>)[key]))) as Partial<SpellInfo>;
+    const changed: Partial<SpellInfo> = changedFields(entry, spell);
     if (Object.keys(changed).length) editEntry('spells', entry, changed);
     onDone();
   };
@@ -777,10 +779,11 @@ export function ItemDetail({ item, pc, onEdit }: { item: Listed<ItemInfo>; pc: P
 
 function ItemEditor({ item: entry, fresh, onDone }: { item: Listed<ItemInfo>; fresh: boolean; onDone: () => void }) {
   // Edits wait in a draft: Save writes what changed, Cancel drops it (and a new entry with it).
-  const [item, setDraft] = useState(entry);
+  const [draft, setDraft] = useState<Partial<ItemInfo>>({});
+  const item = { ...entry, ...draft };
   const set = (changes: Partial<ItemInfo>) => setDraft((d) => ({ ...d, ...changes }));
   const save = () => {
-    const changed = Object.fromEntries(Object.entries(item).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify((entry as Record<string, unknown>)[key]))) as Partial<ItemInfo>;
+    const changed: Partial<ItemInfo> = changedFields(entry, item);
     if (Object.keys(changed).length) editEntry('items', entry, changed);
     onDone();
   };

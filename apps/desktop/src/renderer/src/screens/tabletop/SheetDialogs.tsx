@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { updateRecord } from '@/lib/actions';
+import { saveInList } from '@/lib/draft';
 import { levelLabel, matches, nameRank, sameName, spellLine, useItems, useSpells } from '@/lib/compendium';
 import { classesOf, isMulticlass } from '@/lib/multiclass';
 import { modifier, signed } from '@/lib/tabletop';
@@ -21,7 +22,8 @@ import { INVOCATION_SOURCE, invocationFeature, PACT_BOON_SOURCE, pactBoonFeature
  * The sheet's add and edit dialogs for items, spells, features and attacks.
  * Adding opens on Find: search the library (the SRD's and your homebrew) and
  * pick one to fill in the details, or go to Custom and type it all. Editing
- * opens on the details. Nothing changes on the sheet until Save.
+ * opens on the details. Nothing changes on the sheet until Save, and then only
+ * what was changed here (lib/draft).
  */
 
 type Row = { id: string; name: string; meta: string; text: string };
@@ -175,7 +177,8 @@ function Toggle({ on, onClick, children }: { on: boolean; onClick: () => void; c
 export function ItemDialog({ pc, index, onClose }: { pc: PlayerCharacter; index?: number; onClose: () => void }) {
   const items = useItems();
   const adding = index === undefined;
-  const [draft, setDraft] = useState<Item>(() => (adding ? { name: '', qty: 1, weight: 0 } : { ...pc.inventory[index]! }));
+  const [opened] = useState<Item>(() => (adding ? { name: '', qty: 1, weight: 0 } : { ...pc.inventory[index]! }));
+  const [draft, setDraft] = useState(opened);
   const set = (changes: Partial<Item>) => setDraft((d) => ({ ...d, ...changes }));
   const info = items.find((i) => !i.hidden && sameName(i.name, draft.name));
   const rows = (query: string) =>
@@ -185,7 +188,7 @@ export function ItemDialog({ pc, index, onClose }: { pc: PlayerCharacter; index?
       .map((i) => ({ id: i.id, name: i.name, meta: [i.rarity ? `${i.rarity} ${i.type.split(',')[0]}` : i.type, i.cost, i.weight ? `${i.weight} lb` : ''].filter(Boolean).join(' · '), text: [i.stats, i.text].filter(Boolean).join('\n\n') }));
   const save = () => {
     const item = { ...draft, name: draft.name.trim() };
-    updateRecord('pcs', pc.id, { inventory: adding ? [...pc.inventory, item] : pc.inventory.map((it, i) => (i === index ? item : it)) });
+    updateRecord('pcs', pc.id, { inventory: adding ? [...pc.inventory, item] : saveInList(pc.inventory, index, opened, item) });
     if (adding) toast('Added To Inventory', { description: item.name });
     onClose();
   };
@@ -241,7 +244,8 @@ export function SpellDialog({ pc, index, onClose }: { pc: PlayerCharacter; index
   const multi = isMulticlass(pc);
   const lists = classes.filter((c) => (multi ? rules.multiclass.castingAbility(c) : rules.classOf(c))).map((c) => ({ from: c.className, list: rules.multiclass.spellListOf(c) }));
   const adding = index === undefined;
-  const [draft, setDraft] = useState<PlayerCharacter['spells'][number]>(() => (adding ? { name: '', level: 1, prepared: true } : { ...pc.spells[index]! }));
+  const [opened] = useState<PlayerCharacter['spells'][number]>(() => (adding ? { name: '', level: 1, prepared: true } : { ...pc.spells[index]! }));
+  const [draft, setDraft] = useState(opened);
   const [only, setOnly] = useState<{ from: string; list: string } | null>(lists[0] ?? null);
   const set = (changes: Partial<typeof draft>) => setDraft((d) => ({ ...d, ...changes }));
   const info = spells.find((s) => !s.hidden && sameName(s.name, draft.name));
@@ -252,7 +256,7 @@ export function SpellDialog({ pc, index, onClose }: { pc: PlayerCharacter; index
       .map((s) => ({ id: s.id, name: s.name, meta: `${spellLine(s)} · ${s.castingTime}`, text: [s.text, s.higher && `***At Higher Levels.*** ${s.higher}`].filter(Boolean).join('\n\n') }));
   const save = () => {
     const spell = { ...draft, name: draft.name.trim() };
-    updateRecord('pcs', pc.id, { spells: adding ? [...pc.spells, spell] : pc.spells.map((s, i) => (i === index ? spell : s)) });
+    updateRecord('pcs', pc.id, { spells: adding ? [...pc.spells, spell] : saveInList(pc.spells, index, opened, spell) });
     if (adding) toast('Spell Added', { description: spell.name });
     onClose();
   };
@@ -329,7 +333,8 @@ export function AttackDialog({ pc, index, onClose }: { pc: PlayerCharacter; inde
   const rules = useCharacterRuleset(pc);
   const items = useItems();
   const adding = index === undefined;
-  const [draft, setDraft] = useState<Attack>(() => (adding ? { name: '', bonus: rules.proficiencyBonus(pc.level) + modifier(pc.abilities.str), damage: '1d8' } : { ...pc.attacks[index]! }));
+  const [opened] = useState<Attack>(() => (adding ? { name: '', bonus: rules.proficiencyBonus(pc.level) + modifier(pc.abilities.str), damage: '1d8' } : { ...pc.attacks[index]! }));
+  const [draft, setDraft] = useState(opened);
   const set = (changes: Partial<Attack>) => setDraft((d) => ({ ...d, ...changes }));
   const weapons = items.filter((i) => !i.hidden && i.category === 'Weapon');
   const carried = (name: string) => pc.inventory.some((it) => sameName(it.name, name));
@@ -344,7 +349,7 @@ export function AttackDialog({ pc, index, onClose }: { pc: PlayerCharacter; inde
       });
   const save = () => {
     const attack = { ...draft, name: draft.name.trim() };
-    updateRecord('pcs', pc.id, { attacks: adding ? [...pc.attacks, attack] : pc.attacks.map((a, i) => (i === index ? attack : a)) });
+    updateRecord('pcs', pc.id, { attacks: adding ? [...pc.attacks, attack] : saveInList(pc.attacks, index, opened, attack) });
     onClose();
   };
   return (
@@ -385,7 +390,8 @@ export function FeatureDialog({ pc, id, onClose }: { pc: PlayerCharacter; id?: s
   const classes = classesOf(pc);
   const own = (source: string) => Number(classes.some((c) => c.className === source));
   const adding = id === undefined;
-  const [draft, setDraft] = useState<Feature>(() => (adding ? { id: newId(), name: '', source: 'Other', text: '', action: 'passive', uses: null } : { ...(pc.traits ?? []).find((f) => f.id === id)! }));
+  const [opened] = useState<Feature>(() => (adding ? { id: newId(), name: '', source: 'Other', text: '', action: 'passive', uses: null } : { ...(pc.traits ?? []).find((f) => f.id === id)! }));
+  const [draft, setDraft] = useState(opened);
   const [group, setGroup] = useState<string | null>(null);
   const set = (changes: Partial<Feature>) => setDraft((d) => ({ ...d, ...changes }));
   // The ruleset's features, and a warlock's invocations and (2014) Pact Boons, to set by hand.
@@ -404,7 +410,7 @@ export function FeatureDialog({ pc, id, onClose }: { pc: PlayerCharacter; id?: s
   const save = () => {
     const feature = { ...draft, name: draft.name.trim() };
     const traits = pc.traits ?? [];
-    updateRecord('pcs', pc.id, { traits: adding ? [...traits, feature] : traits.map((f) => (f.id === id ? feature : f)) });
+    updateRecord('pcs', pc.id, { traits: adding ? [...traits, feature] : saveInList(traits, 0, opened, feature) });
     if (adding) toast('Feature Added', { description: feature.name });
     onClose();
   };

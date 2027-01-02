@@ -232,8 +232,9 @@ Sizes compare with the table's phases: its phase 0 (the seam) was **small**; 1, 
      - **Undo on a board takes back what you did**, not what came from the other computer since.
      - **A scene written in while its part went to the Trash elsewhere** brings the part back out with it.
      - **A backup put back isn't merged**: it wasn't made from what last synced, so the newer is taken whole and the other kept, as in phase 0.
+     - **A dialog with a Save saves only what was changed in it** (`lib/draft.ts`): a world's, a homebrew spell's or item's, and a sheet's items, spells, attacks and features, which are found in their list as it is by then.
    - *Checked:* 6,000 made-up pairs of changes to one scene, in which nothing that didn't meet may go missing or be there twice; two computers that keep to their own paragraphs, cards and fields, which never lose a change; phase 0's random histories, unchanged; and two copies of Ballad writing in one open scene.
-   - *Still open:* an edit dialog that was open while its record changed elsewhere (a world's name and genre) saves every field as it showed it.
+   - *Still open:* the small form that edits an effect in Play saves the whole effect.
 
 3. **Sharing a project: co-writers and readers.** *Large (the table's phase 2, plus part of 8).*
    - *Gets:* Share on a project; invite links for a co-writer or a reader; who's in it; Take Out; Leave; "Changed By"; comments from everyone.

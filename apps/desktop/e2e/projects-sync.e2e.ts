@@ -224,6 +224,19 @@ describe('a project on two computers', () => {
     await until('the other kept on both', () => [laptop, desktop].every((t) => Object.values<any>(t.vault().revisions).some((r) => r.sceneId === 'syncscene' && /Ines knocked\. Twice\./.test(r.text))));
   });
 
+  test('Edit World left open while it’s renamed on the other: it shows the new name, and Save keeps it', async () => {
+    await openWorldMenu(laptop.win);
+    await laptop.win.getByRole('menuitem', { name: 'Edit World…' }).click();
+    const edit = laptop.win.getByRole('dialog', { name: 'Edit World' });
+    await edit.getByRole('textbox', { name: 'Genre' }).fill('Sea Gothic');
+    await rename(desktop, `${NAME} At Dawn`);
+    await until('the new name on the laptop', () => (void now(desktop), void now(laptop), world(laptop).name === `${NAME} At Dawn`));
+    assert.equal(await edit.getByRole('textbox', { name: 'Name' }).inputValue(), `${NAME} At Dawn`);
+    assert.equal(await edit.getByRole('textbox', { name: 'Genre' }).inputValue(), 'Sea Gothic');
+    await edit.getByRole('button', { name: 'Save' }).click();
+    await until('both changes on both', () => (void now(laptop), void now(desktop), [laptop, desktop].every((t) => world(t).name === `${NAME} At Dawn` && world(t).genre === 'Sea Gothic')));
+  });
+
   test('taken out of the cloud, both computers keep it, and neither syncs it', async () => {
     await openSync(laptop);
     await dialog(laptop).getByRole('button', { name: 'Remove From The Cloud…' }).click();

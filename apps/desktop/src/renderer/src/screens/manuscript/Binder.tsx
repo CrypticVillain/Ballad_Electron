@@ -442,7 +442,9 @@ function BookCard({ book, words, section, journal }: { book: Book; words: number
 
 /** An inline rename field: Enter or leaving it saves, Esc cancels. */
 function RenameInput({ value, placeholder, onDone }: { value: string; placeholder: string; onDone: (value: string) => void }): ReactNode {
-  const [draft, setDraft] = useState(value);
+  // Until it's typed in, it's the name as it is now.
+  const [typed, setDraft] = useState<string | null>(null);
+  const draft = typed ?? value;
   return (
     <Input
       autoFocus

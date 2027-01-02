@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { createWorld, restore, trashWorld, updateTabletop, updateFilm, updateWorld } from '@/lib/actions';
+import { changedFields } from '@/lib/draft';
 import { useLive, useRecord, useSection } from '@/lib/hooks';
 import { FILM_FORMATS } from '@/lib/model';
 import { campaignRulesetId } from '@/lib/rulesets';
@@ -67,25 +68,29 @@ function WorldForm({ open, id, onClose }: { open: boolean; id: string | null; on
   const section = world?.section ?? worldSection(openSection);
   const info = SECTION_INFO[section];
   const blank = { name: '', genre: '', era: '', format: filmDefaults().format, ruleset: tabletopDefaults().ruleset };
-  const [draft, setDraft] = useState(blank);
+  // Only what's changed here is kept and saved: the rest shows as it is now, should it change on another computer.
+  const [changes, setChanges] = useState<Partial<typeof blank>>({});
   useEffect(() => {
-    if (!open) return;
-    setDraft(
-      world
-        ? { name: world.name, genre: world.genre, era: world.era, format: world.film?.format ?? blank.format, ruleset: world.tabletop ? campaignRulesetId(world) : blank.ruleset }
-        : blank,
-    );
-    // Only when the dialog opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (open) setChanges({});
   }, [open, id]);
+  const now = world
+    ? { name: world.name, genre: world.genre, era: world.era, format: world.film?.format ?? blank.format, ruleset: world.tabletop ? campaignRulesetId(world) : blank.ruleset }
+    : blank;
+  const draft = { ...now, ...changes };
+  const set = (more: Partial<typeof blank>) => setChanges((c) => ({ ...c, ...more }));
 
   const save = async () => {
     if (world && section === 'tabletop' && !(await confirmRulesetChange(campaignRulesetId(world), draft.ruleset))) return;
     const values = { name: draft.name.trim() || `Untitled ${info.container}`, genre: draft.genre.trim(), era: draft.era.trim() };
+    // (One deleted on another computer while this was open isn't made again.)
+    if (id && !world) return onClose();
     const target = world ?? createWorld({ ...values, section }).world;
-    if (world) updateWorld(world.id, values);
-    if (section === 'film') updateFilm(target.id, { format: draft.format });
-    if (section === 'tabletop') updateTabletop(target.id, { ruleset: draft.ruleset });
+    if (world) {
+      const changed = changedFields({ name: world.name, genre: world.genre, era: world.era }, values);
+      if (Object.keys(changed).length) updateWorld(world.id, changed);
+    }
+    if (section === 'film' && (!world || draft.format !== now.format)) updateFilm(target.id, { format: draft.format });
+    if (section === 'tabletop' && (!world || draft.ruleset !== now.ruleset)) updateTabletop(target.id, { ruleset: draft.ruleset });
     if (!world) void navigate({ to: '/' });
     onClose();
   };
@@ -116,23 +121,23 @@ function WorldForm({ open, id, onClose }: { open: boolean; id: string | null; on
           }}
         >
           <Field label="Name">
-            <Input autoFocus value={draft.name} placeholder={placeholder} maxLength={80} onChange={(e) => setDraft({ ...draft, name: e.target.value })} className={FIELD} />
+            <Input autoFocus value={draft.name} placeholder={placeholder} maxLength={80} onChange={(e) => set({ name: e.target.value })} className={FIELD} />
           </Field>
           <div className={section === 'tabletop' ? 'flex flex-col gap-3' : 'grid grid-cols-2 gap-3'}>
             <Field label="Genre">
-              <Input value={draft.genre} placeholder={section === 'film' ? 'Documentary' : 'Low Fantasy'} onChange={(e) => setDraft({ ...draft, genre: e.target.value })} className={FIELD} />
+              <Input value={draft.genre} placeholder={section === 'film' ? 'Documentary' : 'Low Fantasy'} onChange={(e) => set({ genre: e.target.value })} className={FIELD} />
             </Field>
             {section === 'film' ? (
               <Field label="Format">
-                <SelectField label="Format" value={draft.format} onChange={(format) => setDraft({ ...draft, format })} options={FILM_FORMATS.map((f) => ({ value: f as string, label: f }))} />
+                <SelectField label="Format" value={draft.format} onChange={(format) => set({ format })} options={FILM_FORMATS.map((f) => ({ value: f as string, label: f }))} />
               </Field>
             ) : section === 'tabletop' ? (
               <Field label="Ruleset">
-                <RulesetField value={draft.ruleset} onChange={(ruleset) => setDraft({ ...draft, ruleset })} />
+                <RulesetField value={draft.ruleset} onChange={(ruleset) => set({ ruleset })} />
               </Field>
             ) : (
               <Field label="Now (Its Year)">
-                <Input value={draft.era} placeholder="402 A.F." onChange={(e) => setDraft({ ...draft, era: e.target.value })} className={FIELD} />
+                <Input value={draft.era} placeholder="402 A.F." onChange={(e) => set({ era: e.target.value })} className={FIELD} />
               </Field>
             )}
           </div>
