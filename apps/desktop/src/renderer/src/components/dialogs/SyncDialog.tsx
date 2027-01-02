@@ -13,7 +13,7 @@ import { SECTION_INFO, worldSection } from '@/lib/sections';
 import { sizeText } from '@/lib/text';
 import { turnSync, useProjectSync, useSync } from '@/stores/sync';
 import { useUi } from '@/stores/ui';
-import { ACCOUNT_PROJECT, STATE_TEXT, type ProjectHere, type SyncDetail, type SyncState } from '../../../../shared/sync/status';
+import { ACCOUNT_PROJECT, STATE_TEXT, WHERE, type ProjectHere, type SyncDetail, type SyncState } from '../../../../shared/sync/status';
 
 /** How a project stands, as a light: on, something to see to, or just now. */
 export const syncTone = (state: SyncState): 'online' | 'accent' | 'muted' | 'off' => (state === 'step' || state === 'table' ? 'online' : state === 'full' || state === 'update' || state === 'problem' ? 'accent' : state === 'off' ? 'off' : 'muted');
@@ -31,7 +31,7 @@ function saidOf(p: ProjectHere): string {
     case 'syncing':
       return 'On its way.';
     case 'waiting':
-      return p.tooBig.length ? `Too big to sync: ${p.tooBig.join(', ')}. Everything else is in step.` : 'Something came for a scene you’re typing in. It waits until you pause.';
+      return p.tooBig.length ? `Too big to sync: ${p.tooBig.join(', ')}. Everything else is in step.` : 'Something came for what you’re typing in. It waits until you pause.';
     case 'offline':
       return `The cloud can’t be reached. Keep writing: it goes when it can be.${since}`;
     case 'table':
@@ -156,6 +156,18 @@ export function SyncDialog({ id, onClose }: { id: string | null; onClose: () => 
                     <CloudOffIcon /> Remove From The Cloud…
                   </Button>
                 )}
+              </div>
+            )}
+            {on && Boolean(detail?.merged.length) && (
+              <div className="flex flex-col gap-1">
+                <span className="text-[13px] font-medium">Changed On Two Computers, Brought Together</span>
+                <ul aria-label="Brought together" className="flex flex-col gap-1 text-[13px] text-muted-foreground">
+                  {detail!.merged.map((m, i) => (
+                    <li key={i}>
+                      <span className="text-foreground">{m.name}</span>, {relativeTime(m.at)}. {m.clash ? `Both changed the same place, and the newer was kept. ${WHERE[m.clash]}` : 'Both changes are there.'}
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
             {on && undo && (

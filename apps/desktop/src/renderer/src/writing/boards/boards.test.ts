@@ -8,7 +8,7 @@ import { useVault } from '@/stores/vault';
 import { campaignContents, copyCampaign, everything as everythingCampaign } from '@/tabletop/copy/copy';
 import { createSequel, everything, sequel, sequelContents } from '@/sequel/sequel';
 import { createBoard } from './actions';
-import { duplicate, erase, join, move, movingWith, newCard, newFrame, noHistory, redo, remapCards, remember, resize, undo } from './edit';
+import { duplicate, erase, join, move, movingWith, newCard, newFrame, noHistory, rebase, redo, remapCards, remember, resize, undo } from './edit';
 import { arrowhead, bounds, connect, fitView, lineShifts, toBoard, zoomAt } from './geometry';
 import { emptyContent, type BoardContent } from './model';
 
@@ -155,4 +155,14 @@ test('Copy Campaign takes the GM’s boards, pointed at the copied sessions; the
   trashWorld(world.id);
   const gone = deletions(vault()).find((d) => d.lead.collection === 'worlds')!;
   assert.ok(purgePlan(vault(), gone).some((r) => r.collection === 'boards'));
+});
+
+test('Undo after a card came from another computer takes back only what was done here; Redo does it again', () => {
+  const [a, mine, theirs] = [newCard({ x: 0, y: 0 }, { text: 'a' }), newCard({ x: 300, y: 0 }, { text: 'mine' }), newCard({ x: 0, y: 300 }, { text: 'theirs' })];
+  const first: BoardContent = { ...emptyContent(), cards: [a] };
+  const second: BoardContent = { ...first, cards: [a, mine] };
+  const came: BoardContent = { ...first, cards: [{ ...a, color: 2 }, mine, theirs] };
+  const back = undo(rebase(remember(noHistory(), first), second, came), came)!;
+  assert.deepEqual(back.content.cards.map((c) => [c.text, c.color]), [['a', 2], ['theirs', 0]]);
+  assert.deepEqual(redo(back.history, back.content)!.content, came);
 });

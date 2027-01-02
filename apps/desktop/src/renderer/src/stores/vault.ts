@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { useOpenEditors } from '@/components/editor/open';
+import { changedHere, typingIn } from './typing';
 import { migrate } from '@/lib/migrate';
 import { COLLECTIONS, emptyVault, now, VAULT_VERSION, type Collection, type RecordOf, type Vault } from '@/lib/model';
 import { canon } from '../../../shared/canon';
@@ -47,6 +48,7 @@ export const observeChanges = (fn: ((change: Observed) => void) | null) => {
 
 /** After a change: saved here and relayed to a Play window, or (a Play window) sent to the owner. */
 function changed(collection: Collection, id: string, before: unknown) {
+  changedHere(`${collection}/${id}`);
   const change: Change = { collection, id, record: useVault.getState().vault[collection][id] ?? null };
   observer?.({ collection, id, before: before ?? null, after: change.record });
   if (remote) return remote([change]);
@@ -203,7 +205,7 @@ export const useVault = create<VaultState>((set, get) => ({
       for (const { collection, id, before, record, needs } of changes) {
         const key = `${collection}/${id}`;
         if (!isCollection(collection) || (needs && !taken.has(needs))) continue;
-        if (collection === 'scenes' && editors[id]?.typing()) continue;
+        if (typingIn(key) || (collection === 'scenes' && editors[id]?.typing())) continue;
         const records = vault[collection as Collection] as Record<string, unknown>;
         if (canon(records[id] ?? null) !== canon(before)) continue;
         const map = { ...records };

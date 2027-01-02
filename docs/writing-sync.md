@@ -1,6 +1,6 @@
 # Sync and co-writing: the plan
 
-December 2026. Phases 0 and 1 are built (January 1, 2027): your own projects on your own computers, with the suite's migration `0061` live and no installer yet. The rest is a plan for the product owner to read, change and approve. It follows the shape of [shared-table.md](shared-table.md), the plan and record of Play's online table, and it borrows as much as it can from that work and from Libretto's sync ([Libretto's `docs/cloud.md`](../../Libretto_Electron/docs/cloud.md)).
+December 2026. Phases 0, 1 and 2 are built (January 1, 2027): your own projects on your own computers, and what you changed on two of them brought together, with the suite's migration `0061` live and no installer yet. The rest is a plan for the product owner to read, change and approve. It follows the shape of [shared-table.md](shared-table.md), the plan and record of Play's online table, and it borrows as much as it can from that work and from Libretto's sync ([Libretto's `docs/cloud.md`](../../Libretto_Electron/docs/cloud.md)).
 
 **How big is it?** About as big as the whole shared table again (its phases 0 to 8), not counting a phone app. The first useful piece, your own writing on your own two computers, is about a quarter of that.
 
@@ -213,7 +213,7 @@ Sizes compare with the table's phases: its phase 0 (the seam) was **small**; 1, 
      - **Importing a backup while projects sync** is taken as a backup put back: nothing newer in the cloud is lost, and a project the backup hasn't got comes back.
    - *How often:* a moment after you stop (at most every ten seconds while you write), and every minute. With nothing new, a round is one small question.
    - *Checked:* unit tests of the whole of it on a cloud in memory; 95 tests of the migration on a local database; and two copies of Ballad as one account (`e2e/projects-sync.e2e.ts`). On the live project, only that `0061`'s functions are there and refuse anybody signed out. **Not checked: a signed-in sync through the real cloud**, and two real computers.
-   - *Still open:* a field being typed in outside the manuscript (a worldbuilding entry) has no "somebody's typing", so a newer change to the same entry can replace it as you type (the journal has what it replaced). Records from an older Ballad are taken as they are, which is right until the vault's version is 8: then `engine.ts` `open()` must bring them up to date. Everybody updates to a Ballad with vault version 7 before sync goes on.
+   - *Still open:* (a field being typed in outside the manuscript: done in phase 2.) Records from an older Ballad are taken as they are, which is right until the vault's version is 8: then `engine.ts` `open()` must bring them up to date. Everybody updates to a Ballad with vault version 7 before sync goes on.
 
 2. **Finer merging.** *Medium.*
    - *Gets:* edits to different paragraphs of one scene both survive; cards added to a board on two computers are both there; two fields of one character sheet or shot changed in two places both survive.
@@ -221,6 +221,19 @@ Sizes compare with the table's phases: its phase 0 (the seam) was **small**; 1, 
    - *Tested:* the phase 0 random-edit test, now also checking that non-overlapping edits both land; merge tables for each kind of record.
    - *Migration:* none.
    - *Left unsolved:* two people rewriting the same paragraph still means one wins and one is kept aside. Only live editing avoids that.
+   - **Built (January 1, 2027); in no installer yet.** `shared/sync/merge.ts` (`mergeRecord`), which `main/sync/engine.ts` uses where a record changed in both places; `stores/typing.ts`; a board's Undo (`writing/boards/edit.ts rebase`). The base copies were there already: the engine remembers each record as it last synced.
+   - *Decided while building:*
+     - **Every record is merged, by field; every list, by what's in it**: paragraphs, cards, a sheet's spells and items, an entry's details, a calendar's months, handwriting's strokes. Some fields only mean something together and go as one: a card's place, a scene's part and order, a character's class and level, a storyboard frame and the drawing it was made from.
+     - **A paragraph is known by its editor's id**, or by its words where the two computers gave it different ones (a scene first opened on each).
+     - **A paragraph moved here and changed there** is moved and changed. Taken out here and changed there, it stays. Written at the end on both, both are there, the older first.
+     - **Only a real meeting keeps a loser**: a revision for a scene, a copy for a board whose words met (not for a card moved on both), the journal for anything else. Ballad says so when it happens; what came together whole is only listed in the project's Sync….
+     - **What you're typing in waits**, in any field that saves as you type, for five seconds after the last key. Then it's merged.
+     - **The caret stays where it was** when a scene that's open gets new text.
+     - **Undo on a board takes back what you did**, not what came from the other computer since.
+     - **A scene written in while its part went to the Trash elsewhere** brings the part back out with it.
+     - **A backup put back isn't merged**: it wasn't made from what last synced, so the newer is taken whole and the other kept, as in phase 0.
+   - *Checked:* 6,000 made-up pairs of changes to one scene, in which nothing that didn't meet may go missing or be there twice; two computers that keep to their own paragraphs, cards and fields, which never lose a change; phase 0's random histories, unchanged; and two copies of Ballad writing in one open scene.
+   - *Still open:* an edit dialog that was open while its record changed elsewhere (a world's name and genre) saves every field as it showed it.
 
 3. **Sharing a project: co-writers and readers.** *Large (the table's phase 2, plus part of 8).*
    - *Gets:* Share on a project; invite links for a co-writer or a reader; who's in it; Take Out; Leave; "Changed By"; comments from everyone.

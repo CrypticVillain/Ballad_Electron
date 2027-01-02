@@ -9,6 +9,7 @@ import { beforeEach, test } from 'node:test';
 import { registerEditor, type OpenEditor } from '@/components/editor/open';
 import { emptyVault, VAULT_VERSION, type Scene, type Vault } from '@/lib/model';
 import type { SyncChange } from '../../../shared/sync/take';
+import { keyed, TYPING_MS } from './typing';
 import { useVault } from './vault';
 
 let file: string | null = null;
@@ -115,4 +116,23 @@ test('a scene somebody’s typing in is left; one that’s open is shown its new
   assert.deepEqual(await store().takeSync([change(s1, scene('s1', 'New.'))]), { taken: ['scenes/s1'] });
   assert.deepEqual(shown, [['New.']]);
   off();
+});
+
+test('a record a field of which is being typed in is left until a pause; changed by a button, it isn’t', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-12-20T12:00:00.000Z') });
+  const now = () => store().vault.scenes.s1!;
+  const take = async () => {
+    const answer = store().takeSync([change(now(), { ...now(), title: 'From elsewhere' } as Scene)]);
+    t.mock.timers.tick(0);
+    return (await answer).taken;
+  };
+  keyed();
+  store().patch('scenes', 's1', { note: 'Typed' });
+  t.mock.timers.tick(1);
+  assert.deepEqual(await take(), []);
+  t.mock.timers.tick(TYPING_MS);
+  assert.deepEqual(await take(), ['scenes/s1']);
+  assert.equal(now().note, 'Typed');
+  store().patch('scenes', 's1', { status: 'done' as Scene['status'] });
+  assert.deepEqual(await take(), ['scenes/s1']);
 });

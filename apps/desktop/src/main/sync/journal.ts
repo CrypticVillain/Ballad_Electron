@@ -17,7 +17,9 @@ import { keyOf, recordIn } from './project';
 export type Changed = { collection: string; id: string; before: unknown; after: string | null };
 /** What lost when a record changed in two places: this computer's, or the cloud's. */
 export type LostSide = { collection: string; id: string; side: 'here' | 'cloud'; record: unknown };
-export type JournalEntry = { id: string; at: string; project: string; changes: Changed[]; lost: LostSide[]; undone?: string; undoes?: string };
+/** A record both computers changed, brought together. `clash`: some of it was changed on both, and one side's lost (shared/sync/take). */
+export type MergedHere = { collection: string; id: string; clash: 'revision' | 'copy' | 'undo' | null };
+export type JournalEntry = { id: string; at: string; project: string; changes: Changed[]; lost: LostSide[]; merged?: MergedHere[]; undone?: string; undoes?: string };
 export type JournalLine = { id: string; at: string; project: string; replaced: number; deleted: number; added: number; lost: number; undone: boolean; undo: boolean };
 
 export const JOURNAL_KEPT = 30 * 86_400_000;
@@ -44,7 +46,7 @@ export class SyncJournal {
 
   /** An entry as it turned out (some of it wasn't taken), or none if nothing was. */
   async correct(entry: JournalEntry): Promise<void> {
-    if (entry.changes.length || entry.lost.length) await this.put(entry);
+    if (entry.changes.length || entry.lost.length || entry.merged?.length) await this.put(entry);
     else await fs.promises.rm(this.file(entry.id), { force: true });
   }
 
@@ -88,6 +90,17 @@ export class SyncJournal {
       if (e && e.project === project && !e.undone && !e.undoes && e.changes.some((c) => c.before !== null)) return e;
     }
     return null;
+  }
+
+  /** What was brought together lately, newest first, each record once. */
+  async merges(project: string, most = 5): Promise<(MergedHere & { at: string })[]> {
+    const out = new Map<string, MergedHere & { at: string }>();
+    for (const id of (await this.ids()).reverse()) {
+      const e = await this.read(id);
+      if (e?.project === project) for (const m of e.merged ?? []) if (!out.has(keyOf(m.collection, m.id))) out.set(keyOf(m.collection, m.id), { ...m, at: e.at });
+      if (out.size >= most) break;
+    }
+    return [...out.values()].slice(0, most);
   }
 
   async markUndone(id: string): Promise<void> {

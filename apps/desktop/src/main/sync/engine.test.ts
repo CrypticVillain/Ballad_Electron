@@ -387,3 +387,73 @@ test('a project deleted here before its sync was turned on comes back, and isn�
   same(laptop, desktop);
   assert.equal(projectRecords(laptop.window, 'w1').size, 9);
 });
+
+test('one scene, a board and an entry changed in different places on both: everything is on both, and nothing’s kept aside', async () => {
+  for (const first of ['laptop', 'desktop'] as const) {
+    const { laptop, desktop, time, both, ...p } = pair();
+    laptop.write('s1', 'One here.\nTwo here.\nThree here.');
+    await both();
+    laptop.write('s1', 'One here, laptop.\nTwo here.\nThree here.');
+    laptop.patch('scenes', 's1', { title: 'The Lamp' });
+    laptop.patch('boards', 'bd1', { cards: [...(laptop.get('boards', 'bd1')!.cards as object[]), { id: 'l', text: 'Laptop', x: 1, y: 1, w: 1, h: 1, color: 0 }] });
+    laptop.patch('entries', 'e1', { about: 'Older stone.' });
+    time.pass();
+    desktop.write('s1', 'One here.\nTwo here.\nThree here, desktop.\nFour.');
+    desktop.patch('boards', 'bd1', { cards: [...(desktop.get('boards', 'bd1')!.cards as object[]), { id: 'd', text: 'Desktop', x: 2, y: 2, w: 1, h: 1, color: 0 }] });
+    desktop.patch('entries', 'e1', { name: 'The Old Light' });
+    const c = { laptop, desktop }[first];
+    await c.sync.run();
+    await both();
+    same(laptop, desktop);
+    assert.equal(textOf(laptop, 's1'), 'One here, laptop.\nTwo here.\nThree here, desktop.\nFour.');
+    assert.equal(laptop.get('scenes', 's1')!.title, 'The Lamp');
+    assert.equal(laptop.get('scenes', 's1')!.words, 9);
+    assert.deepEqual((laptop.get('boards', 'bd1')!.cards as { id: string }[]).map((x) => x.id).sort(), ['c1', 'd', 'l']);
+    assert.deepEqual([laptop.get('entries', 'e1')!.name, laptop.get('entries', 'e1')!.about], ['The Old Light', 'Older stone.']);
+    assert.equal(laptop.all('revisions').length + laptop.all('boards').length, 1);
+    // The one that brought them together says what, and that nothing met.
+    const other = first === 'laptop' ? desktop : laptop;
+    assert.deepEqual((await other.journal.merges('w1')).map((m) => [m.collection, m.clash]).sort(), [['boards', null], ['entries', null], ['scenes', null]]);
+    assert.ok(p.server);
+  }
+});
+
+test('the same paragraph changed on both: the rest still comes together, and the older version is a revision', async () => {
+  const { laptop, desktop, time, both } = pair();
+  laptop.write('s1', 'One here.\nTwo here.\nThree here.');
+  await both();
+  laptop.write('s1', 'One here.\nTwo here, laptop.\nThree here, laptop.');
+  time.pass();
+  desktop.write('s1', 'One here, desktop.\nTwo here, desktop.\nThree here.');
+  await desktop.sync.run();
+  await both();
+  same(laptop, desktop);
+  assert.equal(textOf(laptop, 's1'), 'One here, desktop.\nTwo here, desktop.\nThree here, laptop.');
+  assert.deepEqual(revisions(desktop, 's1').map((r) => r.text), ['One here.\nTwo here, laptop.\nThree here, laptop.']);
+  assert.deepEqual((await laptop.journal.merges('w1')).map((m) => m.clash), ['revision']);
+});
+
+test('a card moved on both isn’t worth a second board', async () => {
+  const { laptop, desktop, time, both } = pair();
+  await both();
+  const card = (x: number) => ({ cards: [{ id: 'c1', text: 'Start', x, y: 0, w: 100, h: 60, color: 0 }] });
+  laptop.patch('boards', 'bd1', card(10));
+  time.pass();
+  desktop.patch('boards', 'bd1', card(20));
+  await both();
+  same(laptop, desktop);
+  assert.deepEqual(laptop.all('boards').map((b) => (b.cards as { x: number }[])[0]!.x), [20]);
+});
+
+test('a part put in the Trash with its scenes while one was written in elsewhere: that one and the part are out of it', async () => {
+  const { laptop, desktop, time, both } = pair();
+  await both();
+  for (const id of ['s1', 's2']) laptop.trash('scenes', id);
+  laptop.trash('parts', 'p1');
+  time.pass();
+  desktop.write('s1', 'The lamp burned on.');
+  await both();
+  same(laptop, desktop);
+  assert.deepEqual([laptop.get('scenes', 's1')!.deletedAt, laptop.get('parts', 'p1')!.deletedAt], [null, null]);
+  assert.ok(laptop.get('scenes', 's2')!.deletedAt);
+});

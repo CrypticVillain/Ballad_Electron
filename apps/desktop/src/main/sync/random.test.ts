@@ -267,3 +267,52 @@ for (const computers of [2, 3]) {
     assert.ok(total > 50, 'something was written');
   });
 }
+
+test('two computers that keep to their own paragraphs, cards and fields never lose a change, nor see a word of it', async () => {
+  for (let seed = from; seed < from + runs; seed++) {
+    const random = mulberry(seed);
+    const time = new Time();
+    const keys = newKeys();
+    const server = new FakeProjectServer(7);
+    const [a, b] = ['Laptop', 'Desktop'].map((name, i) => new Computer(name, server, 'w1', keys, time, i ? undefined : smallProject(), Math.floor((random() - 0.5) * 7_200_000))) as [Computer, Computer];
+    a.write('s1', Array.from({ length: 6 }, (_, i) => `Paragraph ${i} of ${i * 13} lamps.`).join('\n'));
+    a.patch('boards', 'bd1', { cards: [0, 1, 2, 3].map((i) => ({ id: `c${i}`, text: `Card ${i}`, x: i, y: 0, w: 1, h: 1, color: 0 })) });
+    await a.sync.run();
+    await b.sync.run();
+    /** What each of a computer's own things was last made. */
+    const want = new Map<string, string>();
+    const look = (c: Computer) => {
+      const cards = Object.fromEntries((c.get('boards', 'bd1')!.cards as { id: string; text: string }[]).map((x) => [x.id, x.text]));
+      const e = c.get('entries', 'e1')!;
+      const lines = String(c.get('scenes', 's1')!.text).split('\n');
+      return { ...Object.fromEntries(lines.map((l, i) => [`p${i}`, l])), ...cards, name: e.name, about: e.about } as Record<string, string>;
+    };
+    for (let i = 0; i < 60; i++) {
+      time.pass(Math.floor(random() * 20_000));
+      const me = random() < 0.5 ? 0 : 1;
+      const c = [a, b][me]!;
+      const r = random();
+      const n = Math.floor(random() * 3) * 2 + me;
+      if (r < 0.4) {
+        const lines = String(c.get('scenes', 's1')!.text).split('\n');
+        want.set(`p${n}`, (lines[n] = `Paragraph ${n} of ${n * 13} lamps, take ${i}.`));
+        c.write('s1', lines.join('\n'));
+      } else if (r < 0.7) {
+        const id = `c${n % 4}`;
+        want.set(id, `Card ${n % 4}, take ${i}`);
+        c.patch('boards', 'bd1', { cards: (c.get('boards', 'bd1')!.cards as { id: string }[]).map((x) => (x.id === id ? { ...x, text: want.get(id) } : x)) });
+      } else {
+        const field = me ? 'name' : 'about';
+        want.set(field, `Take ${i}`);
+        c.patch('entries', 'e1', { [field]: want.get(field) });
+      }
+      if (random() < 0.3) await c.sync.run();
+    }
+    for (let i = 0; i < 3; i++) for (const c of [a, b]) await c.sync.run();
+    for (const c of [a, b]) {
+      const got = look(c);
+      for (const [k, v] of want) assert.equal(got[k], v, `seed ${seed}: ${k} on ${c.name}`);
+      assert.deepEqual([c.all('revisions').length, c.all('boards').length, String(c.get('scenes', 's1')!.text).split('\n').length], [0, 1, 6], `seed ${seed}`);
+    }
+  }
+});

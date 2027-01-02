@@ -9,7 +9,7 @@ import { useVault } from '@/stores/vault';
 import { updateBoard } from './actions';
 import { BoardPanel } from './BoardPanel';
 import { CardView, FrameView, LineView } from './BoardThings';
-import { CARD, changeCard, changeFrame, duplicate, erase, join, move, movingWith, newCard, newFrame, noHistory, redo, remember, resize, undo, type History } from './edit';
+import { CARD, changeCard, changeFrame, duplicate, erase, join, move, movingWith, newCard, newFrame, noHistory, rebase, redo, remember, resize, undo, type History } from './edit';
 import { boxBetween, connect, fitView, holds, lineShifts, toBoard, touches, zoomAt, type Point, type View } from './geometry';
 import { contentOf, type Board, type BoardContent, type CardRef } from './model';
 import { PickThing } from './PickThing';
@@ -56,9 +56,18 @@ export function BoardCanvas({ board, world }: { board: Board; world: World }) {
   const content = live ?? contentOf(board);
   /** Everything on it now, read from the vault: two changes in one moment build on each other. */
   const current = () => contentOf(useVault.getState().vault.boards[board.id] ?? board);
+  /** The board as this canvas last had it. Anything else there came from elsewhere, and the history goes on from that. */
+  const seen = useRef(contentOf(board));
+  useEffect(() => {
+    const [was, now] = [seen.current, contentOf(board)];
+    if (was.cards === now.cards && was.frames === now.frames && was.lines === now.lines) return;
+    seen.current = now;
+    setHistory((h) => (h.past.length || h.future.length ? rebase(h, was, now) : h));
+  }, [board]);
   const commit = (next: BoardContent, key?: string) => {
     const before = current();
     setHistory((h) => remember(h, before, key));
+    seen.current = next;
     updateBoard(board.id, next);
   };
 
@@ -155,6 +164,7 @@ export function BoardCanvas({ board, world }: { board: Board; world: World }) {
     const made = which(history, current());
     if (!made) return;
     setHistory(made.history);
+    seen.current = made.content;
     updateBoard(board.id, made.content);
     setEditing(null);
     const there = new Set([...made.content.cards, ...made.content.frames, ...made.content.lines].map((t) => t.id));
@@ -243,7 +253,11 @@ export function BoardCanvas({ board, world }: { board: Board; world: World }) {
         setSelected(new Set([card.id]));
         setEditing(card.id);
       }
-    } else if (live) commit(live);
+    } else if (live && (d.kind === 'move' || d.kind === 'resize')) {
+      // (On the board as it is now: a card may have come from elsewhere since it was last moved.)
+      const at = local(e);
+      commit((d.kind === 'move' ? move : resize)(current(), d.ids, (at.x - d.start.x) / view.k, (at.y - d.start.y) / view.k));
+    }
     else if (d.kind === 'move' && selected.size > 1) setSelected(new Set([d.clicked]));
     cancel();
   };

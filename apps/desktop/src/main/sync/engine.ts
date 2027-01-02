@@ -4,9 +4,10 @@
  *
  *   pull    what changed in the project since the last time, opened and checked
  *   settle  each record against what's here and what both were made from (`known`: the record as it last synced).
- *           Changed on one side: that side's. On both: the newer wins, and the one that lost is kept where you'd look
- *           (a scene's as a revision, a board's as a copy beside it) and in the journal; the project's own record is
- *           merged field by field. A change always beats a delete, and what a change sits in stays with it
+ *           Changed on one side: that side's. On both: brought together (shared/sync/merge), paragraph by paragraph,
+ *           card by card, field by field. Where both changed the same one the newer wins, and the one that lost is kept
+ *           where you'd look (a scene's as a revision, a board's as a copy beside it) and in the journal. A change
+ *           always beats a delete, and what a change sits in stays with it
  *   journal what's about to be replaced or deleted here, on the disk first (journal.ts)
  *   take    the window takes what was settled, each only if nothing changed there meanwhile and nobody's typing in it;
  *           the rest waits and is settled again. It answers once it's on the disk
@@ -24,12 +25,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { canon } from '../../shared/canon';
 import { openRecord, recordId, sealRecord, latestEpoch, type SpaceKeys } from '../../shared/cloud/seal';
+import { mergeRecord } from '../../shared/sync/merge';
 import { stampAfter, type Deleted, type SyncChange, type SyncMark, type SyncTaken } from '../../shared/sync/take';
 import { walkable } from '../../shared/table/check';
 import { VAULT_VERSION } from '../../shared/vaultVersion';
 import type { VaultFile } from '../table/transport';
-import { printOf, undoChanges, type Changed, type LostSide, type SyncJournal } from './journal';
-import { mergeFields } from './merge';
+import { printOf, undoChanges, type Changed, type LostSide, type MergedHere, type SyncJournal } from './journal';
 import { ACCOUNT, homeOf, inward, keyOf, outward, parentsOf, PLACE, projectRecords, recordIn, splitKey, WRITING, type Rec } from './project';
 import type { ProjectServer, SealedPut } from './server';
 
@@ -115,6 +116,9 @@ const lastOf = (key: string, before: Known | undefined, print: string | null) =>
 const text = (r: Rec | null, k: string) => (typeof r?.[k] === 'string' ? (r[k] as string) : '');
 /** What of a record is somebody's writing, for whether losing it loses words. */
 const writing = (c: string, r: Rec) => (c === 'boards' ? canon([r.cards, r.frames, r.lines]) : canon([r.content, r.text]));
+/** …and whether it's in where two changes met: a card moved in two places isn't worth a second board. */
+const WORDS: Record<string, RegExp> = { scenes: /^content/, boards: /^(name$|.*\.(text|label|ref))/ };
+const meetInWords = (c: string, clashes: string[]) => clashes.some((at) => WORDS[c]?.test(at));
 /** Who comes first when sending: what holds others. (Deletes go the other way.) */
 const RANK = ['worlds', 'books', 'parts', 'research', 'entries', 'playScenes', 'shares', 'scenes'];
 const rank = (c: string) => (RANK.includes(c) ? RANK.indexOf(c) : RANK.length);
@@ -274,6 +278,7 @@ export class ProjectSync {
     const changes = new Map<string, SyncChange>();
     const known = new Map<string, Known>();
     const lost: LostSide[] = [];
+    const merged: MergedHere[] = [];
     /** Changed here since it last synced, or arrived now: what these sit in stays. */
     const fresh = new Set<string>();
     const deleted = (vault.deleted ?? {}) as Deleted;
@@ -294,14 +299,15 @@ export class ProjectSync {
     };
     const here = (r: Rec, c: string) => canon(this.out(c, r));
 
-    /** What lost is kept where you'd look for it: a scene's as a revision, a board's as a copy. (Named by what's in it: settled twice, it's kept once.) */
+    /** What lost is kept where you'd look for it: a scene's as a revision, a board's as a copy. Says where. (Named by what's in it: settled twice, it's kept once.) */
     const beside = (c: string, winner: Rec, loser: Rec, device: string, needs?: string) => {
-      if ((c !== 'scenes' && c !== 'boards') || writing(c, winner) === writing(c, loser)) return;
+      if ((c !== 'scenes' && c !== 'boards') || writing(c, winner) === writing(c, loser)) return null;
       const id = createHash('sha256').update(`${c}/${loser.id}/${printOf(loser)}`).digest('base64url').slice(0, 24);
       const into = c === 'scenes' ? 'revisions' : 'boards';
-      if (recordIn(vault, into, id)) return;
+      if (recordIn(vault, into, id)) return keyOf(into, id);
       const at = this.stamp();
       put(into, id, c === 'scenes' ? this.revision(work, loser, id) : { ...loser, id, name: copyName(text(loser, 'name'), device), createdAt: at, updatedAt: at, deletedAt: null }, needs);
+      return keyOf(into, id);
     };
 
     // 1. What came: each record against what's here.
@@ -341,16 +347,6 @@ export class ProjectSync {
       }
       // Changed in both places.
       const newer = text(r, 'updatedAt') >= text(now, 'updatedAt');
-      if (c === 'worlds') {
-        // (A backup's wasn't made from what it was last synced as, so that says nothing of who changed what.)
-        const merged = mergeFields(restored ? undefined : base(key), this.out(c, now), r, newer) as Rec;
-        merged.updatedAt = newer ? r.updatedAt : now.updatedAt;
-        lost.push({ collection: c, id, side: newer ? 'here' : 'cloud', record: newer ? now : theirs });
-        // (Different from either side: a change of its own, later than both.)
-        if (canon(merged) !== print) merged.updatedAt = stampAfter(now, stampAfter(r, this.stamp()));
-        put(c, id, inward(c, merged, now, this.deps.local, this.deps.me));
-        continue;
-      }
       if (c === 'days') {
         // (Words written that day, on both: added up. In a backup, what was there was counted already.)
         const words = (x: Rec | null) => (typeof x?.words === 'number' ? x.words : 0);
@@ -359,6 +355,28 @@ export class ProjectSync {
         continue;
       }
       const [winner, loser] = newer ? [theirs, now] : [now, theirs];
+      // (A backup's wasn't made from what it was last synced as, so that says nothing of who changed what: then, as
+      // where nothing's known that both were made from, the newer is taken whole. The project's own record, by field.)
+      const from = restored ? null : base(key);
+      if (from || c === 'worlds') {
+        const { record, clashes } = mergeRecord(c, from ?? {}, this.out(c, now), r, newer ? 'theirs' : 'mine');
+        const same = (x: Rec) => canon({ ...x, updatedAt: null }) === canon({ ...record, updatedAt: null });
+        // (Different from either side: a change of its own, later than both.)
+        record.updatedAt = same(r) ? r.updatedAt : same(this.out(c, now)) ? now.updatedAt : stampAfter(now, stampAfter(r, this.stamp()));
+        const made = inward(c, record as Rec, now, this.deps.local, this.deps.me);
+        put(c, id, made);
+        let clash: MergedHere['clash'] = null;
+        if (clashes.length) {
+          lost.push({ collection: c, id, side: newer ? 'here' : 'cloud', record: loser });
+          const kept = meetInWords(c, clashes) ? beside(c, made, loser, newer ? this.deps.device : d, changes.has(key) ? key : undefined) : null;
+          clash = kept ? (c === 'scenes' ? 'revision' : 'copy') : 'undo';
+          const change = changes.get(key) ?? (kept ? changes.get(kept) : undefined);
+          if (change) change.clash = clash;
+        }
+        // (What only one side really changed, the other having been touched, isn't worth saying.)
+        if (clash || (!same(r) && !same(this.out(c, now)))) merged.push({ collection: c, id, clash });
+        continue;
+      }
       lost.push({ collection: c, id, side: newer ? 'here' : 'cloud', record: loser });
       if (newer) put(c, id, theirs);
       beside(c, winner, loser, newer ? this.deps.device : d, newer ? key : undefined);
@@ -432,7 +450,13 @@ export class ProjectSync {
       }
     }
 
-    return { changes: [...changes.values()].filter((c) => !c.needs || changes.has(c.needs)), known, lost };
+    // 5. A scene written in here while its part went to the Trash elsewhere (which takes its scenes along): the part comes out with it.
+    for (const r of Object.values((work.scenes ?? {}) as Record<string, Rec>)) {
+      const part = r && !r.deletedAt && fresh.has(keyOf('scenes', r.id)) ? recordIn(work, 'parts', text(r, 'partId')) : null;
+      if (part?.deletedAt && !r.sample && homeOf(work, 'scenes', r) === this.deps.project) put('parts', part.id, { ...part, deletedAt: null, updatedAt: stampAfter(part, this.stamp()) });
+    }
+
+    return { changes: [...changes.values()].filter((c) => !c.needs || changes.has(c.needs)), known, lost, merged };
   }
 
   /** What can't go: of `gone`, what a fresh record sits in, or any writing that isn't in the Trash. */
@@ -460,20 +484,20 @@ export class ProjectSync {
   // ── Journal, then take ────────────────────────────────────────────────────
 
   /** What was settled, into the vault: written down first, then taken by the window. Which were (and `vault` is then as it is there). */
-  private async take(vault: VaultFile, { changes, lost }: { changes: SyncChange[]; lost: LostSide[] }, mark?: SyncMark, undoes?: string): Promise<Set<string>> {
-    if (!changes.length && !lost.length) {
+  private async take(vault: VaultFile, { changes, lost, merged = [] }: { changes: SyncChange[]; lost: LostSide[]; merged?: MergedHere[] }, mark?: SyncMark, undoes?: string): Promise<Set<string>> {
+    if (!changes.length && !lost.length && !merged.length) {
       if (mark) await this.deps.take([], mark);
       return new Set();
     }
     const written: Changed[] = changes.map((c) => ({ collection: c.collection, id: c.id, before: c.before, after: c.record === null ? null : printOf(c.record) }));
-    const entry = await this.deps.journal.write({ project: this.deps.project, changes: written, lost, ...(undoes ? { undoes } : {}) });
+    const entry = await this.deps.journal.write({ project: this.deps.project, changes: written, lost, ...(merged.length ? { merged } : {}), ...(undoes ? { undoes } : {}) });
     if (!changes.length && !mark) return new Set();
     const took = new Set((await this.deps.take(changes, mark)).taken);
     // (What was left isn't something this sync did: it'll be written down when it's taken.)
     if (took.size < changes.length) {
       const left = new Set(changes.map((c) => keyOf(c.collection, c.id)).filter((k) => !took.has(k)));
       const was = (x: { collection: string; id: string }) => !left.has(keyOf(x.collection, x.id));
-      await this.deps.journal.correct({ ...entry, changes: written.filter(was), lost: lost.filter(was) });
+      await this.deps.journal.correct({ ...entry, changes: written.filter(was), lost: lost.filter(was), ...(merged.length ? { merged: merged.filter(was) } : {}) });
     }
     for (const c of changes) {
       if (!took.has(keyOf(c.collection, c.id))) continue;

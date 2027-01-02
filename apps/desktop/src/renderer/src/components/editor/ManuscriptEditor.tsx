@@ -15,6 +15,7 @@ import { DualToggle, ScriptAssist, type ScriptAssistHandle } from '@/film/script
 import { useWorldEntries } from '@/lib/shared';
 import { editPending, editSaved } from '@/lib/idle';
 import { InkPageContext } from './InkBlock';
+import { TYPING_MS } from '@/stores/typing';
 import { registerEditor, setActiveEditor } from './open';
 
 /** A manuscript needs prose blocks, not media or tables: the slash menu keeps these. */
@@ -36,9 +37,6 @@ const PLACEHOLDER: Record<Section, string> = {
   tabletop: 'What happened at the table? @ names an NPC or place, # a piece of lore.',
   play: 'What happened at the table? @ names an NPC or place, # a piece of lore.',
 };
-
-/** How long after the last key somebody's still taken to be typing: what sync brought for the scene waits that long. */
-const TYPING_MS = 5000;
 
 /** The editors on the page, by scene: what each holds now, ids and all (Read Aloud reads the script from here). */
 const open = new Map<string, () => unknown[]>();
@@ -124,6 +122,7 @@ export function ManuscriptEditor({ scene, worldId, section, placeholder, paper =
       const typing = () => timer.current !== null || Date.now() - typedAt.current < TYPING_MS;
       const reload = (content: unknown[]) => {
         const at = editor.getTextCursorPosition().block.id;
+        const into = editor.prosemirrorState.selection.$from.parentOffset;
         const blocks = content.length ? content : [{ type: script ? 'sceneHeading' : 'paragraph' }];
         reloading.current = true;
         try {
@@ -131,8 +130,12 @@ export function ManuscriptEditor({ scene, worldId, section, placeholder, paper =
             tr.setMeta('addToHistory', false);
             editor.replaceBlocks(editor.document, blocks as never);
           });
-          // The caret stays in the paragraph it was in, if that's still there.
-          if (editor.getBlock(at)) editor.setTextCursorPosition(at, 'end');
+          // The caret stays in the paragraph it was in, if that's still there, and as far into it.
+          if (editor.getBlock(at)) {
+            editor.setTextCursorPosition(at, 'start');
+            const { from, $from } = editor.prosemirrorState.selection;
+            editor._tiptapEditor.commands.setTextSelection(from + Math.min(into, $from.parent.content.size));
+          }
         } finally {
           reloading.current = false;
         }

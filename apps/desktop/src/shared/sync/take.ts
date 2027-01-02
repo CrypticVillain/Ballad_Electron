@@ -13,6 +13,8 @@ export type SyncChange = {
   record: unknown;
   /** Taken only if that other change (`<collection>/<id>`) was: a scene's revision goes with the scene. */
   needs?: string;
+  /** The same thing in it was changed on two computers: where the one that lost is (a scene's revisions, a copy of the board, or only what Undo Last Sync keeps). */
+  clash?: 'revision' | 'copy' | 'undo';
 };
 
 /** Which were taken, by `<collection>/<id>`, once they're on the disk. The rest were left. */

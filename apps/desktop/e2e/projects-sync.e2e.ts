@@ -3,8 +3,9 @@
  * and a desktop (two profiles signed in to the same made-up Monospace account), through a cloud in memory this test
  * serves (nothing real, nothing leaves the computer). Nothing syncs until the laptop turns a project on; then the
  * desktop has it, with its picture; a change on either reaches the other, the screen included; Undo Last Sync puts
- * back what it replaced; offline it says so and catches up after; and taken out of the cloud, both keep it. Every
- * window stays behind yours (app.ts).
+ * back what it replaced; offline it says so and catches up after; one scene written in on both has both, and where the
+ * same paragraph was changed it says so and keeps the other (phase 2); and taken out of the cloud, both keep it.
+ * Every window stays behind yours (app.ts).
  */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -15,12 +16,13 @@ import { fileURLToPath } from 'node:url';
 import { makeAccount, toBase64 } from '../src/shared/cloud/seal';
 import { FakeTableCloud } from '../src/main/table/cloud/fakeServer';
 import { serveFakeCloud } from '../src/main/table/cloud/wire';
-import { focusedWindows, launch, openWorldMenu, userDataDir, type Launched } from './app';
+import { focusedWindows, go, launch, openWorldMenu, userDataDir, type Launched } from './app';
 
 const LIBRARY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/renderer/public/library');
 const PICTURE = `${randomUUID()}.png`;
 const bytes = Buffer.concat([readFileSync(path.join(LIBRARY, 'maps/5-room-river.png')), Buffer.from(`The isles ${process.pid}`)]);
 const NAME = 'The Salt Road';
+const WRITTEN = ['The gate was shut.', 'Ines knocked.', 'Nobody came.'];
 
 describe('a project on two computers', () => {
   const cloud = new FakeTableCloud();
@@ -73,6 +75,11 @@ describe('a project on two computers', () => {
     const map = Object.values<any>(vault.maps ?? {})[0] ?? {};
     const mapId = randomUUID();
     vault.maps = { ...vault.maps, [mapId]: { ...map, sample: undefined, id: mapId, worldId: id, characterId: null, name: 'The Isles', image: PICTURE, createdAt: at, updatedAt: at, deletedAt: null } };
+    const of = (more: object) => ({ createdAt: at, updatedAt: at, deletedAt: null, ...more });
+    vault.books.syncbook = of({ id: 'syncbook', worldId: id, title: 'The Road', partNoun: 'Chapter', targetWords: 0, order: 0 });
+    vault.parts.syncpart = of({ id: 'syncpart', bookId: 'syncbook', title: 'One', order: 0 });
+    const content = WRITTEN.map((text, i) => ({ id: `para${i}`, type: 'paragraph', props: { backgroundColor: 'default', textColor: 'default', textAlignment: 'left' }, content: [{ type: 'text', text, styles: {} }], children: [] }));
+    vault.scenes.syncscene = of({ id: 'syncscene', bookId: 'syncbook', partId: 'syncpart', title: 'The Gate', status: 'draft', order: 0, povId: null, placeId: null, when: '', note: '', targetWords: 0, content, text: WRITTEN.join('\n'), words: 9, links: [] });
     mkdirSync(path.dirname(pictureOn('laptop')), { recursive: true });
     writeFileSync(pictureOn('laptop'), bytes);
     [laptop, desktop] = await Promise.all([launch(vault, true, { profile: 'laptop', env }), launch(undefined, false, { profile: 'desktop', env })]);
@@ -153,6 +160,68 @@ describe('a project on two computers', () => {
     await status(laptop, 'In Step');
     await syncNow(desktop);
     await until('the name on the desktop', () => world(desktop).name === `${NAME} By Night`);
+  });
+
+  const scene = (t: Launched) => t.vault().scenes.syncscene as { text: string };
+  const editor = (t: Launched) => t.win.locator('main [contenteditable="true"]').first();
+  /** Writes at the end of the paragraph that says this. */
+  const writeAfter = async (t: Launched, says: string, more: string) => {
+    await editor(t).getByText(says).click();
+    await t.win.keyboard.press('End');
+    await t.win.keyboard.type(more);
+    await t.saved();
+  };
+  const now = (t: Launched) => t.win.evaluate(() => void (window as any).api.sync.now());
+  /** Both write with the cloud out of reach; then the laptop's goes first, and the desktop brings the two together. */
+  const apart = async (write: () => Promise<void>, desktopHas: RegExp) => {
+    cloud.down = true;
+    await write();
+    cloud.down = false;
+    const before = scene(laptop).text;
+    await until('the laptop’s in the cloud', () => (void now(laptop), true));
+    await status(laptop, 'In Step');
+    assert.equal(scene(laptop).text, before);
+    await until('both on the desktop', () => (void now(desktop), desktopHas.test(scene(desktop).text)));
+    await status(desktop, 'In Step');
+    await until('both on the laptop', () => (void now(laptop), scene(laptop).text === scene(desktop).text));
+  };
+
+  test('one scene, open and written in on both: both changes are there, on both screens, and the caret stays put', async () => {
+    for (const t of [laptop, desktop]) {
+      await go(t.win, '/manuscript/syncscene');
+      await editor(t).getByText(WRITTEN[2]!).waitFor();
+    }
+    await apart(async () => {
+      await writeAfter(laptop, WRITTEN[0]!, ' It had been for years.');
+      await writeAfter(desktop, WRITTEN[2]!, ' Then a lamp.');
+      // (In the middle of a paragraph: 'Then a' | ' lamp.')
+      for (let i = 0; i < 6; i++) await desktop.win.keyboard.press('ArrowLeft');
+    }, /for years[\s\S]*Then a lamp/);
+    assert.equal(scene(laptop).text, 'The gate was shut. It had been for years.\nInes knocked.\nNobody came. Then a lamp.');
+    for (const t of [laptop, desktop]) {
+      await editor(t).getByText('It had been for years.').waitFor();
+      await editor(t).getByText('Then a lamp.').waitFor();
+    }
+    assert.equal(Object.values<any>(desktop.vault().revisions ?? {}).filter((r) => r.sceneId === 'syncscene' && r.label).length, 0);
+    await desktop.win.keyboard.type(' small');
+    await desktop.saved();
+    assert.match(scene(desktop).text, /Then a small lamp\./);
+    await openSync(desktop);
+    await dialog(desktop).getByRole('list', { name: 'Brought together' }).getByText('Both changes are there.').waitFor();
+    if (process.env.BALLAD_E2E_SHOT) await desktop.win.screenshot({ path: process.env.BALLAD_E2E_SHOT });
+    await desktop.win.keyboard.press('Escape');
+  });
+
+  test('the same paragraph changed on both: it says so, and the other is in the scene’s revisions', async () => {
+    await now(desktop);
+    await until('in step again', () => (void now(laptop), /small/.test(scene(laptop).text)));
+    await apart(async () => {
+      await writeAfter(laptop, WRITTEN[1]!, ' Twice.');
+      await writeAfter(desktop, WRITTEN[1]!, ' Softly.');
+    }, /knocked\. (Twice|Softly)\./);
+    await desktop.win.getByText('“The Gate” was changed in the same place on two computers').waitFor();
+    assert.match(scene(laptop).text, /Ines knocked\. Softly\./);
+    await until('the other kept on both', () => [laptop, desktop].every((t) => Object.values<any>(t.vault().revisions).some((r) => r.sceneId === 'syncscene' && /Ines knocked\. Twice\./.test(r.text))));
   });
 
   test('taken out of the cloud, both computers keep it, and neither syncs it', async () => {

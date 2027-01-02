@@ -589,7 +589,14 @@ export class Projects {
     const rooms = id ? await this.deps.server.projectRooms().catch(() => null) : null;
     const room = id ? rooms?.projects[id] : undefined;
     const undo = await this.deps.journal.lastToUndo(project);
+    const merges = await this.deps.journal.merges(project);
+    const vault = merges.length ? await this.deps.vault() : null;
+    const merged = merges.flatMap(({ collection, id: of, at, clash }) => {
+      const r = vault && recordIn(vault, collection, of);
+      return r ? [{ name: text(r.title) || text(r.name) || text(r.item) || text(r.description).slice(0, 60) || 'Untitled', at, clash }] : [];
+    });
     return {
+      merged,
       room: room && rooms ? { records: room.bytes, files: room.fileBytes, most: rooms.most } : null,
       undo: undo && { at: undo.at, replaced: undo.changes.filter((c) => c.before !== null && c.after !== null).length, deleted: undo.changes.filter((c) => c.after === null).length },
     };

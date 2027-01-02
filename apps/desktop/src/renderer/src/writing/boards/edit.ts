@@ -1,4 +1,5 @@
 import { newId, type Vault } from '@/lib/model';
+import { mergeBoard } from '../../../../shared/sync/merge';
 import { bounds, holds } from './geometry';
 import type { BoardCard, BoardContent, BoardFrame, BoardLine, Box, CardRef } from './model';
 
@@ -104,6 +105,15 @@ export function undo(history: History, now: BoardContent): { history: History; c
 export function redo(history: History, now: BoardContent): { history: History; content: BoardContent } | null {
   const [content, ...future] = history.future;
   return content ? { content, history: { past: [...history.past, now], future, key: null } } : null;
+}
+
+/**
+ * The board changed from elsewhere (`was` → `now`: what sync brought from your other computer): each step back or
+ * forward is made again on top of that, so undoing takes back what you did here and nothing anyone else did.
+ */
+export function rebase(history: History, was: BoardContent, now: BoardContent): History {
+  const on = (then: BoardContent) => mergeBoard(was, then, now);
+  return { past: history.past.map(on), future: history.future.map(on), key: null };
 }
 
 // ── Copying a world ─────────────────────────────────────────────────────
